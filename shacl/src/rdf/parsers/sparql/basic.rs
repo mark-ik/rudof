@@ -34,21 +34,9 @@ impl<RDF: FocusRDF> RDFNodeParse<RDF> for BasicSparqlConstraintParser<RDF> {
                 .optional()
                 .parse_focused(rdf)?;
 
-            let mut pm = PrefixMap::new();
-            let prefix_nodes = ValuesPropertyParser::new(ShaclVocab::sh_prefixes())
-                .parse_focused(rdf)
-                .unwrap_or_default();
-
-            for pn in prefix_nodes {
-                // Changes focus node, should be restored afterwards
-                collect_prefixes(rdf, &pn, &mut pm, &mut HashSet::new());
-            }
-            rdf.set_focus(&node);
-
-            let prefixes_opt = if pm.is_empty() { None } else { Some(pm) };
-
             result.push(ASTComponent::BasicSparql {
-                prefixes: prefixes_opt,
+                source: RDF::term_as_object(&node)?,
+                prefixes: prefixes_at(rdf, &node)?,
                 deactivated,
                 select,
                 message,
@@ -58,6 +46,17 @@ impl<RDF: FocusRDF> RDFNodeParse<RDF> for BasicSparqlConstraintParser<RDF> {
         rdf.set_focus(&fshape);
         Ok(result)
     }
+}
+
+pub(super) fn prefixes_at<RDF: FocusRDF>(rdf: &mut RDF, node: &RDF::Term) -> Result<Option<PrefixMap>, RDFError> {
+    rdf.set_focus(node);
+    let mut pm = PrefixMap::new();
+    let mut visited = HashSet::new();
+    for prefix_node in ValuesPropertyParser::new(ShaclVocab::sh_prefixes()).parse_focused(rdf)? {
+        collect_prefixes(rdf, &prefix_node, &mut pm, &mut visited);
+    }
+    rdf.set_focus(node);
+    Ok((!pm.is_empty()).then_some(pm))
 }
 
 /// Collects `(prefix, namespace)` pairs from a SHACL prefix ontology node.

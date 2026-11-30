@@ -2,6 +2,7 @@ use crate::ast::{ASTNodeExpr, ASTSchema, ASTShape};
 use crate::rdf::State;
 use crate::rdf::error::ShaclParserError;
 use crate::rdf::parsers::node_expr::node_expr_from_term;
+use crate::rdf::parsers::sparql::custom::CustomComponents;
 use crate::rdf::parsers::{list_with_budget, node_shape, property_shape};
 use rudof_rdf::rdf_core::parser::RDFParse;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{ParseBudget, SuccessParser};
@@ -31,20 +32,29 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
 
         // A path, node expression or list shared by many shapes is parsed for each of them, so they share one budget
         let budget = Arc::default();
-        let mut state: State = self.shapes_candidates(&budget)?.into();
+        let mut custom = CustomComponents::parse(self.rdf_parser.rdf_mut())?;
+        let mut state: State = self.shapes_candidates(&budget, &mut custom)?.into();
         let parser = shape(budget);
         while let Some(node) = state.pop_pending() {
             if !self.shapes.contains_key(&node) {
-                self.rdf_parser.rdf_mut().set_focus(&node.clone().into());
+                let focus: RDF::Term = node.clone().into();
+                self.rdf_parser.rdf_mut().set_focus(&focus);
                 // rudof_rdf parses a SHACL path without a check, in about 300 KiB at the depth limit in a debug build
-                let shape = crate::with_stack(|| parser.parse_focused(self.rdf_parser.rdf_mut()))?;
+                let mut shape = crate::with_stack(|| parser.parse_focused(self.rdf_parser.rdf_mut()))?;
+                let is_property = matches!(shape, ASTShape::PropertyShape(_));
+                let invocations = custom.invocations(self.rdf_parser.rdf(), &focus, is_property)?;
+                match &mut shape {
+                    ASTShape::NodeShape(shape) => shape.extend_components(invocations),
+                    ASTShape::PropertyShape(shape) => shape.extend_components(invocations),
+                }
                 self.shapes.insert(node, shape);
             }
         }
 
-        Ok(
-            ASTSchema::new().with_prefixmap(pm).with_shapes(self.shapes.clone()), // TODO - Maybe avoid the shapes clone
-        )
+        Ok(ASTSchema::new()
+                .with_prefixmap(pm)
+                .with_shapes(self.shapes.clone()) // TODO - Maybe avoid the shapes clone
+                .with_custom_component_definitions(custom.into_definitions()))
     }
 
     /// Parses a node expression from `term`.
@@ -64,7 +74,11 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
     /// - s is subject of a triple that has a parameter as predicate.
     /// - s is a value of a shape-expecting, non-list-taking parameter such as sh:node,
     ///   or a member of a SHACL list that is a value of a shape-expecting and list-taking parameter such as sh:or.
-    fn shapes_candidates(&mut self, budget: &Arc<ParseBudget>) -> Result<Vec<Object>, ShaclParserError> {
+    fn shapes_candidates(
+        &mut self,
+        budget: &Arc<ParseBudget>,
+        custom: &mut CustomComponents,
+    ) -> Result<Vec<Object>, ShaclParserError> {
         // instances of `sh:NodeShape`
         let mut node_shapes_instances = self.get_triples::<_, RDF::IRI, RDF::Term>(
             &Any,
@@ -157,6 +171,7 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
         node_shapes_instances.extend(shnex_filter_shape_values);
         node_shapes_instances.extend(shnex_find_first_values);
         node_shapes_instances.extend(shnex_match_all_values);
+        node_shapes_instances.extend(custom.candidates(self.rdf_parser.rdf())?);
 
         Ok(node_shapes_instances
             .into_iter()

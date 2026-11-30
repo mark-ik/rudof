@@ -21,6 +21,7 @@ pub struct ValidationResult {
     path: Option<SHACLPath>,
     value: Option<Object>,
     source: Option<Object>,
+    source_constraint: Option<Object>,
     /// Nested results that caused this one, serialized as `sh:detail`
     /// (e.g. the violations that made a value node fail its `sh:node` shape).
     details: Vec<ValidationResult>,
@@ -37,6 +38,7 @@ impl ValidationResult {
             path: None,
             value: None,
             source: None,
+            source_constraint: None,
             details: Vec::new(),
             message: Default::default(),
         }
@@ -58,6 +60,15 @@ impl ValidationResult {
     pub fn with_details(mut self, details: Vec<ValidationResult>) -> Self {
         self.details = details;
         self
+    }
+
+    pub fn with_source_constraint(mut self, constraint: Option<Object>) -> Self {
+        self.source_constraint = constraint;
+        self
+    }
+
+    pub fn source_constraint(&self) -> Option<&Object> {
+        self.source_constraint.as_ref()
     }
 
     /// The same result without its nested `sh:detail` results, at any depth.
@@ -149,12 +160,14 @@ impl ValidationResult {
         let path = crate::with_stack(|| store.get_path_for(validation_result, &ShaclVocab::sh_result_path().into()))?;
 
         let source = store.object_for(validation_result, &ShaclVocab::sh_source_shape().into())?;
+        let constraint = store.object_for(validation_result, &ShaclVocab::sh_source_constraint().into())?;
 
         let value = store.object_for(validation_result, &ShaclVocab::sh_value().into())?;
 
         Ok(ValidationResult::new(focus_node, constraint_component, severity)
             .with_path(path)
             .with_source(source)
+            .with_source_constraint(constraint)
             .with_value(value))
     }
 
@@ -200,6 +213,14 @@ impl ValidationResult {
                 .add_triple(report_node.clone(), ShaclVocab::sh_source_shape(), term)
                 .map_err(error_mapper::<RDF>("Error adding source to validation result"))?;
         }
+        if let Some(constraint) = &self.source_constraint {
+            let term: RDF::Term = constraint.clone().into();
+            writer
+                .add_triple(report_node.clone(), ShaclVocab::sh_source_constraint(), term)
+                .map_err(error_mapper::<RDF>(
+                    "Error adding source constraint to validation result",
+                ))?;
+        }
 
         if let Some(path) = &self.path {
             // rudof_rdf writes a SHACL path without a check, in about 410 KiB at the depth limit in a debug build
@@ -238,7 +259,7 @@ impl Display for ValidationResult {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "ValidationResult(focus_node: {}, constraint_component: {}, severity: {}, message: {:?}, path: {:?}, value: {:?}, source: {:?}, details: {:?})",
+            "ValidationResult(focus_node: {}, constraint_component: {}, severity: {}, message: {:?}, path: {:?}, value: {:?}, source: {:?}, source_constraint: {:?}, details: {:?})",
             self.focus_node,
             self.constraint_component,
             self.severity,
@@ -246,6 +267,7 @@ impl Display for ValidationResult {
             self.path,
             self.value,
             self.source,
+            self.source_constraint,
             self.details
         )
     }
@@ -259,6 +281,7 @@ impl PartialEq for ValidationResult {
             && self.path == other.path
             && self.value == other.value
             && self.source == other.source
+            && self.source_constraint == other.source_constraint
             && self.details == other.details
     }
 }
@@ -271,6 +294,7 @@ impl Hash for ValidationResult {
         self.path.hash(state);
         self.value.hash(state);
         self.source.hash(state);
+        self.source_constraint.hash(state);
         self.details.hash(state);
     }
 }

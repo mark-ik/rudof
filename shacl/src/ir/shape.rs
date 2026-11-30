@@ -134,6 +134,12 @@ impl IRShape {
                 IRShape::property_shape(shape)
             },
         };
+        #[cfg(feature = "sparql-constraints")]
+        for component in shape.components() {
+            if let IRComponent::BasicSparql(query) = component {
+                query.check_syntax(shape.path())?;
+            }
+        }
         Ok(shape)
     }
 }

@@ -30,7 +30,7 @@ mod unique_lang;
 mod xone;
 
 pub use and::And;
-pub use basic_sparql::BasicSparql;
+pub use basic_sparql::{BasicSparql, SparqlInvocation};
 pub use class::Class;
 pub use closed::Closed;
 pub use datatype::Datatype;

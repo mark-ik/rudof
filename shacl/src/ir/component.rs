@@ -142,15 +142,28 @@ impl IRComponent {
                 IRComponent::Deactivated(Deactivated::new(d))
             },
             ASTComponent::BasicSparql {
+                source,
                 select,
                 deactivated,
                 prefixes,
                 message,
             } => IRComponent::BasicSparql(
                 BasicSparql::new(select)
+                    .with_source(source)
                     .with_deactivated(deactivated)
                     .with_prefixes(prefixes)
                     .with_message(message),
+            ),
+            ASTComponent::CustomSparql {
+                invocation,
+                query,
+                message,
+                prefixes,
+            } => IRComponent::BasicSparql(
+                BasicSparql::new(query)
+                    .with_invocation(invocation)
+                    .with_message(message)
+                    .with_prefixes(prefixes),
             ),
         };
 
@@ -315,12 +328,24 @@ impl IRComponent {
                 Ok(())
             },
             IRComponent::BasicSparql(sparql) => {
+                if let Some(invocation) = sparql.invocation() {
+                    return invocation.parameters.values().try_for_each(|(path, value)| {
+                        if let Some(value) = value {
+                            register_term(&value.clone().into(), path.clone(), id, graph)?;
+                        }
+                        Ok(())
+                    });
+                }
                 // Create a blank node to hold the constraint properties
-                let bn = graph
-                    .add_bnode()
-                    .map_err(|e| IRError::from_rdf_err::<RDF>("add_bnode for sh:sparql", e))?;
-                let bn_subj: RDF::Subject = bn.into();
-                let bn_term: RDF::Term = bn_subj.clone().into();
+                let bn_term: RDF::Term = if let Some(source) = sparql.source() {
+                    source.clone().into()
+                } else {
+                    let bn = graph
+                        .add_bnode()
+                        .map_err(|e| IRError::from_rdf_err::<RDF>("add_bnode for sh:sparql", e))?;
+                    let subject: RDF::Subject = bn.into();
+                    subject.into()
+                };
                 let bn_obj = RDF::term_as_object(&bn_term)?;
 
                 // Register bnode stuff
@@ -542,7 +567,11 @@ impl From<&IRComponent> for IriS {
             IRComponent::QualifiedValueShape(_) => ShaclVocab::sh_qualified_value_shape_constraint_component(),
             IRComponent::Closed(_) => ShaclVocab::sh_closed_constraint_component(),
             IRComponent::Deactivated(_) => ShaclVocab::sh_deactivated_constraint_component(),
-            IRComponent::BasicSparql(_) => ShaclVocab::sh_sparql_constraint_component(),
+            IRComponent::BasicSparql(sparql) => sparql
+                .invocation()
+                .map_or_else(ShaclVocab::sh_sparql_constraint_component, |invocation| {
+                    invocation.component.clone()
+                }),
         }
     }
 }

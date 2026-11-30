@@ -59,6 +59,10 @@ impl ASTNodeShape {
         self
     }
 
+    pub(crate) fn extend_components(&mut self, components: Vec<ASTComponent>) {
+        self.components.extend(components);
+    }
+
     pub fn with_message(mut self, message: Option<MessageMap>) -> Self {
         self.message = message;
         self

@@ -13,6 +13,7 @@ pub struct ASTSchema {
     shapes: HashMap<Object, ASTShape>,
     prefixmap: PrefixMap,
     base: Option<IriS>,
+    custom_component_definitions: Vec<(Object, IriS, Object)>,
 }
 
 impl ASTSchema {
@@ -21,6 +22,7 @@ impl ASTSchema {
             shapes: HashMap::new(),
             prefixmap: PrefixMap::new(),
             base: None,
+            custom_component_definitions: Vec::new(),
         }
     }
 
@@ -36,6 +38,15 @@ impl ASTSchema {
     pub fn with_shapes(mut self, shapes: HashMap<Object, ASTShape>) -> Self {
         self.shapes = shapes;
         self
+    }
+
+    pub(crate) fn with_custom_component_definitions(mut self, triples: Vec<(Object, IriS, Object)>) -> Self {
+        self.custom_component_definitions = triples;
+        self
+    }
+
+    pub(crate) fn custom_component_definitions(&self) -> &[(Object, IriS, Object)] {
+        &self.custom_component_definitions
     }
 
     pub fn prefixmap(&self) -> &PrefixMap {

@@ -29,6 +29,7 @@ pub struct IRSchema {
     base: Option<IriS>,
     dependency_graph: DependencyGraph,
     shape_label_counter: usize,
+    custom_component_definitions: Vec<(Object, IriS, Object)>,
 }
 
 impl IRSchema {
@@ -41,6 +42,7 @@ impl IRSchema {
             base: None,
             dependency_graph: DependencyGraph::new(),
             shape_label_counter: 0,
+            custom_component_definitions: Vec::new(),
         }
     }
 
@@ -247,6 +249,7 @@ impl IRSchema {
     /// time. See [`RecursionSemantics`].
     pub fn compile_with_recursion(ast: &ASTSchema, recursion_semantics: RecursionSemantics) -> Result<Self, IRError> {
         let mut schema_ir = Self::new(ast.prefixmap().clone()).with_base(ast.base().cloned());
+        schema_ir.custom_component_definitions = ast.custom_component_definitions().to_vec();
 
         for (id, shape) in ast.iter() {
             schema_ir.register_shape(id, Some(shape), ast)?;
@@ -364,6 +367,13 @@ impl IRSchema {
         graph.add_prefix("sh", ShaclVocab::base_iri());
 
         graph.add_base(&self.base().cloned());
+
+        for (subject, predicate, object) in &self.custom_component_definitions {
+            let subject = RDF::term_as_subject(&subject.clone().into())?;
+            graph
+                .add_triple(subject, predicate.clone(), object.clone())
+                .map_err(|err| IRError::from_rdf_err::<RDF>("custom SPARQL component definition", err))?;
+        }
 
         self.labels_idx_map.iter().try_for_each(|(_, idx)| {
             let shape = self.shapes.get(idx).ok_or(IRError::ShapeNotFound(*idx))?;

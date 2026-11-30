@@ -11,11 +11,12 @@ repository.workspace = true
 
 [features]
 default = ["sparql"]
+query-algebra = ["dep:spargebra"]
 sparql = [
     "dep:oxigraph",
     "dep:reqwest",
     "dep:tokio",
-    "dep:spargebra",
+    "query-algebra",
     "dep:sparesults",
     "dep:futures",
     "rudof_iri/http",

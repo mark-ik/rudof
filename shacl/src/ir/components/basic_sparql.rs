@@ -1,9 +1,24 @@
 use crate::types::MessageMap;
 use prefixmap::PrefixMap;
+use rudof_iri::IriS;
+use rudof_rdf::rdf_core::term::Object;
+use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
+
+/// The component and parameter values selected by the shapes graph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SparqlInvocation {
+    pub component: IriS,
+    pub ask: bool,
+    /// Parameter name to its path and optional value. An absent optional
+    /// value still reserves the name during SHACL query validation.
+    pub parameters: BTreeMap<String, (IriS, Option<Object>)>,
+}
 
 #[derive(Debug, Clone)]
 pub struct BasicSparql {
+    source: Option<Object>,
+    invocation: Option<SparqlInvocation>,
     select: String,
     message: Option<MessageMap>,
     deactivated: Option<bool>,
@@ -13,6 +28,8 @@ pub struct BasicSparql {
 impl BasicSparql {
     pub fn new(select: String) -> Self {
         Self {
+            source: None,
+            invocation: None,
             select,
             message: None,
             deactivated: None,
@@ -20,9 +37,27 @@ impl BasicSparql {
         }
     }
 
+    pub fn with_invocation(mut self, invocation: SparqlInvocation) -> Self {
+        self.invocation = Some(invocation);
+        self
+    }
+
+    pub fn invocation(&self) -> Option<&SparqlInvocation> {
+        self.invocation.as_ref()
+    }
+
     pub fn with_message(mut self, message: Option<MessageMap>) -> Self {
         self.message = message;
         self
+    }
+
+    pub fn with_source(mut self, source: Object) -> Self {
+        self.source = Some(source);
+        self
+    }
+
+    pub fn source(&self) -> Option<&Object> {
+        self.source.as_ref()
     }
 
     pub fn with_deactivated(mut self, deactivated: Option<bool>) -> Self {

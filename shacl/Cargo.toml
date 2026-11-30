@@ -13,8 +13,8 @@ repository.workspace = true
 [features]
 default = ["sparql"]
 # `sh:sparql` constraints and the SPARQL engine, over any store that implements
-# `rudof_rdf`'s `QueryRDF`; brings no SPARQL implementation of its own.
-sparql-constraints = []
+# `rudof_rdf`'s `QueryRDF`. Rewrites parsed algebra and uses the store's evaluator.
+sparql-constraints = ["dep:spargebra", "rudof_rdf/query-algebra"]
 sparql = ["sparql-constraints", "dep:sparql_service", "sparql_service/sparql", "rudof_rdf/sparql"]
 
 [dependencies]
@@ -28,6 +28,7 @@ rudof_rdf.workspace = true
 rudof_rdf_sink.workspace = true
 rudof_config.workspace = true
 oxrdf.workspace = true
+spargebra = { workspace = true, optional = true }
 rudof_iri.workspace = true
 rudof_typing.workspace = true
 rust_decimal.workspace = true

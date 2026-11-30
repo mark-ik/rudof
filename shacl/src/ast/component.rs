@@ -1,4 +1,5 @@
 use crate::ast::node_expr::ASTNodeExpr;
+use crate::ir::components::SparqlInvocation;
 use crate::types::{MessageMap, NodeKind, Value};
 use prefixmap::{IriRef, PrefixMap};
 use rudof_iri::IriS;
@@ -53,9 +54,16 @@ pub enum ASTComponent {
     },
     Deactivated(ASTNodeExpr),
     BasicSparql {
+        source: Object,
         select: String,
         message: Option<MessageMap>,
         deactivated: Option<bool>,
+        prefixes: Option<PrefixMap>,
+    },
+    CustomSparql {
+        invocation: SparqlInvocation,
+        query: String,
+        message: Option<MessageMap>,
         prefixes: Option<PrefixMap>,
     },
 }
@@ -145,7 +153,11 @@ impl Display for ASTComponent {
                 )
             },
             ASTComponent::Deactivated(b) => write!(f, "deactivated({b})"),
+            ASTComponent::CustomSparql { invocation, query, .. } => {
+                write!(f, "custom SPARQL component {}: {query}", invocation.component)
+            },
             ASTComponent::BasicSparql {
+                source: _,
                 prefixes,
                 message,
                 deactivated,
@@ -206,6 +218,7 @@ impl From<ASTComponent> for IriS {
             ASTComponent::QualifiedValueShape { .. } => ShaclVocab::sh_qualified_value_shape(),
             ASTComponent::Deactivated(_) => ShaclVocab::sh_deactivated(),
             ASTComponent::BasicSparql { .. } => ShaclVocab::sh_sparql(),
+            ASTComponent::CustomSparql { invocation, .. } => invocation.component,
         }
     }
 }

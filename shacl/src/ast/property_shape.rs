@@ -105,6 +105,10 @@ impl ASTPropertyShape {
         self
     }
 
+    pub(crate) fn extend_components(&mut self, components: Vec<ASTComponent>) {
+        self.components.extend(components);
+    }
+
     pub fn with_closed(mut self, closed: bool) -> Self {
         self.closed = closed;
         self

@@ -7,7 +7,7 @@ mod other;
 mod property_pair;
 mod shape_based;
 mod shape_type;
-mod sparql;
+pub(crate) mod sparql;
 mod state;
 mod string_based;
 mod targets;
