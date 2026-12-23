@@ -8,8 +8,8 @@ mod test;
 
 use crate::error::ValidationError;
 use crate::ir::components::{
-    And, Datatype, Deactivated, Expression, HasValue, In, LanguageIn, MaxCount, MinCount, Node, NodeByExpression,
-    Nodekind, Not, Or, QualifiedValueShape, SubsetOf, UniqueLang, Xone,
+    And, Datatype, Deactivated, Disjoint, Equals, Expression, HasValue, In, LanguageIn, LessThan, LessThanOrEquals,
+    MaxCount, MinCount, Node, NodeByExpression, Nodekind, Not, Or, QualifiedValueShape, SubsetOf, UniqueLang, Xone,
 };
 use crate::ir::{IRComponent, IRSchema, IRShape};
 use crate::types::MessageMap;
@@ -148,6 +148,10 @@ impl_validators_via_validate!(LanguageIn);
 impl_validators_via_validate!(UniqueLang);
 impl_validators_via_validate!(Datatype);
 impl_validators_via_validate!(Nodekind);
+impl_validators_via_validate!(Equals);
+impl_validators_via_validate!(Disjoint);
+impl_validators_via_validate!(LessThan);
+impl_validators_via_validate!(LessThanOrEquals);
 impl_validators_via_validate!(SubsetOf);
 impl_validators_via_validate!(Expression);
 impl_validators_via_validate!(NodeByExpression);
@@ -331,27 +335,6 @@ fn validate_with_message<S: Rdf, I: IterationStrategy<S>>(
         strategy,
         |_, item| Ok(evaluator(item)),
         msg,
-        maybe_path,
-    )
-}
-
-/// Validate with a boolean evaluator. If the evaluator returns true, it means that there is a violation
-fn validate_with_focus<S: Rdf, I: IterationStrategy<S>>(
-    component: &IRComponent,
-    shape: &IRShape,
-    value_nodes: &ValueNodes<S>,
-    strategy: I,
-    evaluator: impl Fn(&S::Term, &I::Item) -> bool,
-    msg: &str,
-    maybe_path: Option<&SHACLPath>,
-) -> Result<ValidationOutcome, ValidationError> {
-    apply(
-        component,
-        shape,
-        value_nodes,
-        strategy,
-        |f, i| Ok(evaluator(f, i)),
-        |_| msg.to_owned(),
         maybe_path,
     )
 }

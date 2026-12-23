@@ -1,28 +1,28 @@
-use rudof_iri::IriS;
+use rudof_rdf::rdf_core::SHACLPath;
 use std::fmt::{Display, Formatter};
 
 /// sh:disjoint specifies the condition that the set of value nodes is disjoint
-/// with the set of objects of the triples that have the focus node as subject
-/// and the value of sh:disjoint as predicate.
+/// with the set of nodes that can be reached from the focus node via the SHACL
+/// property path that is the value of sh:disjoint.
 ///
-/// https://www.w3.org/TR/shacl/#DisjointConstraintComponent
+/// https://www.w3.org/TR/shacl12-core/#DisjointConstraintComponent
 #[derive(Debug, Clone)]
 pub struct Disjoint {
-    iri: IriS,
+    path: SHACLPath,
 }
 
 impl Disjoint {
-    pub fn new(iri: IriS) -> Self {
-        Disjoint { iri }
+    pub fn new(path: SHACLPath) -> Self {
+        Disjoint { path }
     }
 
-    pub fn iri(&self) -> &IriS {
-        &self.iri
+    pub fn path(&self) -> &SHACLPath {
+        &self.path
     }
 }
 
 impl Display for Disjoint {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Disjoint: {}", self.iri())
+        write!(f, "Disjoint: {}", self.path())
     }
 }

@@ -38,7 +38,7 @@ impl<S: NeighsRDF + Debug + 'static> NativeValidator<S> for MaxInclusive {
             ValueNodeIteration,
             |n| match S::term_as_sliteral(n) {
                 Ok(lit) => lit
-                    .partial_cmp(self.max_inclusive())
+                    .compare_values(self.max_inclusive())
                     .map(Ordering::is_gt)
                     .unwrap_or(true),
                 Err(_) => true,

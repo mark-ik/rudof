@@ -75,7 +75,9 @@ mod tests {
             :TestShape-property1 a sh:PropertyShape ; sh:path :p ;
                 sh:in ( 1 "one"@en "eins"@de :one ) ; sh:languageIn ( "en" "de" ) ; sh:minInclusive 1.5 ;
                 sh:or ( :S :T ) ; sh:and ( :T :S ) ; sh:xone ( :S :T :U ) ;
-                sh:class :C, ( :D :E ) ; sh:datatype ( :d :e ) ; sh:nodeKind ( sh:IRI sh:TripleTerm ) .
+                sh:class :C, ( :D :E ) ; sh:datatype ( :d :e ) ; sh:nodeKind ( sh:IRI sh:TripleTerm ) ;
+                sh:equals ( :p :q ) ; sh:disjoint [ sh:inversePath :p ] ; sh:lessThan :q, ( :q :r ) ;
+                sh:lessThanOrEquals [ sh:alternativePath ( :q :r ) ] .
             :T a sh:NodeShape . :U a sh:NodeShape .
         "#;
         let mut before = property_shape(shapes).components().clone();

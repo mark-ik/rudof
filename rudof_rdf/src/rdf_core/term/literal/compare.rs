@@ -1,0 +1,148 @@
+//! The order of literals by their values, which SHACL takes from the `<` operator of SPARQL.
+
+use super::literal::check_literal_datatype;
+use super::{ConcreteLiteral, NumericLiteral};
+use crate::rdf_core::vocabs::XsdVocab;
+use oxsdatatypes::{
+    Date, DayTimeDuration, Duration, GDay, GMonth, GMonthDay, GYear, GYearMonth, Time, YearMonthDuration,
+};
+use std::borrow::Cow;
+use std::cmp::Ordering;
+use std::str::FromStr;
+
+impl ConcreteLiteral {
+    /// Compares the values of two literals as the `<` operator of SPARQL does. Returns `None` if the
+    /// operator is an error for them.
+    ///
+    /// SPARQL compares numbers of all the numeric datatypes, strings, booleans and `xsd:dateTime` values.
+    /// This method also compares strings of the same language, and the other dates, times and durations.
+    /// SPARQL lets an implementation add such rows to its table of operators.
+    ///
+    /// See: <https://www.w3.org/TR/sparql12-query/#OperatorMapping>
+    pub fn compare_values(&self, other: &Self) -> Option<Ordering> {
+        match (&*self.typed()?, &*other.typed()?) {
+            (Self::NumericLiteral(a), Self::NumericLiteral(b)) => a.compare_values(b),
+            (Self::BooleanLiteral(a), Self::BooleanLiteral(b)) => Some(a.cmp(b)),
+            (Self::DatetimeLiteral(a), Self::DatetimeLiteral(b)) => a.partial_cmp(b),
+            (
+                Self::StringLiteral {
+                    lexical_form: a,
+                    lang: a_lang,
+                    direction: a_direction,
+                },
+                Self::StringLiteral {
+                    lexical_form: b,
+                    lang: b_lang,
+                    direction: b_direction,
+                },
+            ) => (a_lang == b_lang && a_direction == b_direction).then(|| a.cmp(b)),
+            (
+                Self::DatatypeLiteral {
+                    lexical_form: a,
+                    datatype: a_datatype,
+                },
+                Self::DatatypeLiteral {
+                    lexical_form: b,
+                    datatype: b_datatype,
+                },
+            ) => compare_times(
+                (a, a_datatype.get_iri().ok()?.as_str()),
+                (b, b_datatype.get_iri().ok()?.as_str()),
+            ),
+            _ => None,
+        }
+    }
+
+    /// The literal as the variant of its value, if there is one.
+    fn typed(&self) -> Option<Cow<'_, Self>> {
+        let Self::DatatypeLiteral { lexical_form, datatype } = self else {
+            return Some(Cow::Borrowed(self));
+        };
+        let typed = match datatype.get_iri().ok()?.as_str() {
+            XsdVocab::XSD_INT => Self::integer(Self::parse_int(lexical_form).ok()?.into()),
+            XsdVocab::XSD_DATE_TIME_STAMP => Self::datetime(Self::parse_datetime(lexical_form).ok()?),
+            XsdVocab::XSD_STRING => Self::str(lexical_form),
+            _ => check_literal_datatype(lexical_form, datatype).ok()?,
+        };
+        Some(Cow::Owned(typed))
+    }
+}
+
+/// Compares two dates, times or durations, each given as its lexical form and its datatype.
+fn compare_times((a, a_datatype): (&str, &str), (b, b_datatype): (&str, &str)) -> Option<Ordering> {
+    fn compare<T: FromStr + PartialOrd>(a: &str, b: &str) -> Option<Ordering> {
+        a.parse::<T>().ok()?.partial_cmp(&b.parse().ok()?)
+    }
+    fn duration(lexical_form: &str, datatype: &str) -> Option<Duration> {
+        match datatype {
+            XsdVocab::XSD_DURATION => lexical_form.parse().ok(),
+            XsdVocab::XSD_YEAR_MONTH_DURATION => Some(lexical_form.parse::<YearMonthDuration>().ok()?.into()),
+            XsdVocab::XSD_DAY_TIME_DURATION => Some(lexical_form.parse::<DayTimeDuration>().ok()?.into()),
+            _ => None,
+        }
+    }
+    match a_datatype {
+        _ if a_datatype != b_datatype => duration(a, a_datatype)?.partial_cmp(&duration(b, b_datatype)?),
+        XsdVocab::XSD_DATE => compare::<Date>(a, b),
+        XsdVocab::XSD_TIME => compare::<Time>(a, b),
+        XsdVocab::XSD_G_YEAR => compare::<GYear>(a, b),
+        XsdVocab::XSD_G_YEAR_MONTH => compare::<GYearMonth>(a, b),
+        XsdVocab::XSD_G_MONTH => compare::<GMonth>(a, b),
+        XsdVocab::XSD_G_MONTH_DAY => compare::<GMonthDay>(a, b),
+        XsdVocab::XSD_G_DAY => compare::<GDay>(a, b),
+        _ => duration(a, a_datatype)?.partial_cmp(&duration(b, b_datatype)?),
+    }
+}
+
+impl NumericLiteral {
+    /// Compares two numbers as the `<` operator of SPARQL does: as doubles if one of them is an `xsd:double`,
+    /// else as floats if one of them is an `xsd:float`, and else exactly. Nothing is comparable with `NaN`.
+    pub fn compare_values(&self, other: &Self) -> Option<Ordering> {
+        match (self, other) {
+            (Self::Double(_), _) | (_, Self::Double(_)) => self.to_double()?.partial_cmp(&other.to_double()?),
+            (Self::Float(_), _) | (_, Self::Float(_)) => self.to_float()?.partial_cmp(&other.to_float()?),
+            _ => match (self.to_integer(), other.to_integer()) {
+                (Some(a), Some(b)) => Some(a.cmp(&b)),
+                _ => self.to_decimal()?.partial_cmp(&other.to_decimal()?),
+            },
+        }
+    }
+
+    fn to_double(&self) -> Option<f64> {
+        match self {
+            Self::Double(n) => Some(*n),
+            Self::Float(n) => Some((*n).into()),
+            // The text of a decimal gives the double nearest to it
+            _ => self
+                .to_integer()
+                .map(|n| n as f64)
+                .or_else(|| self.to_string().parse().ok()),
+        }
+    }
+
+    fn to_float(&self) -> Option<f32> {
+        match self {
+            Self::Float(n) => Some(*n),
+            _ => self
+                .to_integer()
+                .map(|n| n as f32)
+                .or_else(|| self.to_string().parse().ok()),
+        }
+    }
+
+    /// The value of a number of an integer datatype.
+    fn to_integer(&self) -> Option<i128> {
+        match self {
+            Self::Integer(n) | Self::NegativeInteger(n) | Self::NonPositiveInteger(n) => Some(*n),
+            Self::NonNegativeInteger(n) | Self::PositiveInteger(n) => i128::try_from(*n).ok(),
+            Self::Long(n) => Some((*n).into()),
+            Self::Short(n) => Some((*n).into()),
+            Self::Byte(n) => Some((*n).into()),
+            Self::UnsignedLong(n) => Some((*n).into()),
+            Self::UnsignedInt(n) => Some((*n).into()),
+            Self::UnsignedShort(n) => Some((*n).into()),
+            Self::UnsignedByte(n) => Some((*n).into()),
+            Self::Decimal(_) | Self::Double(_) | Self::Float(_) => None,
+        }
+    }
+}

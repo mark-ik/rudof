@@ -95,6 +95,7 @@ pub(crate) fn prefetch(
                     next.entry(*referenced).or_default().extend(values.iter().cloned());
                 }
             };
+            let follow = |path| crate::with_stack(|| path_values(store, &nodes, path)).map(|_| ());
             for ps in shape.property_shapes() {
                 refer(ps);
             }
@@ -112,13 +113,11 @@ pub(crate) fn prefetch(
                         }
                     },
                     IRComponent::Class(_) => class_data(store, &values)?,
-                    IRComponent::Equals(c) => outgoing(store, &nodes, c.iri())?,
-                    IRComponent::Disjoint(c) => outgoing(store, &nodes, c.iri())?,
-                    IRComponent::LessThan(c) => outgoing(store, &nodes, c.iri())?,
-                    IRComponent::LessThanOrEquals(c) => outgoing(store, &nodes, c.iri())?,
-                    IRComponent::SubsetOf(c) => {
-                        crate::with_stack(|| path_values(store, &nodes, c.path()))?;
-                    },
+                    IRComponent::Equals(c) => follow(c.path())?,
+                    IRComponent::Disjoint(c) => follow(c.path())?,
+                    IRComponent::LessThan(c) => follow(c.path())?,
+                    IRComponent::LessThanOrEquals(c) => follow(c.path())?,
+                    IRComponent::SubsetOf(c) => follow(c.path())?,
                     _ => {},
                 }
             }
@@ -177,13 +176,6 @@ fn first_step(path: &SHACLPath, forwards: &mut Vec<OxNamedNode>, backwards: &mut
         SHACLPath::OneOrMore { path } => first_step(path, forwards, backwards),
         SHACLPath::ZeroOrMore { .. } | SHACLPath::ZeroOrOne { .. } => {},
     }
-}
-
-/// Fetches the `pred` values of `nodes`.
-fn outgoing(store: &CachedRdfData, nodes: &[OxTerm], pred: &rudof_iri::IriS) -> Result<(), ValidationError> {
-    store
-        .prefetch_outgoing(nodes, &[OxNamedNode::new_unchecked(pred.as_str())])
-        .map_err(ValidationError::new_graph_error::<CachedRdfData>)
 }
 
 /// Fetches the data an `sh:class` check of `nodes` reads: their `rdf:type`s,

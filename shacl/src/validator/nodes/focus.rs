@@ -26,6 +26,10 @@ impl<RDF: Rdf> FocusNodes<RDF> {
         self.set.is_empty()
     }
 
+    pub fn contains(&self, node: &RDF::Term) -> bool {
+        self.set.contains(node)
+    }
+
     pub fn len(&self) -> usize {
         self.set.len()
     }

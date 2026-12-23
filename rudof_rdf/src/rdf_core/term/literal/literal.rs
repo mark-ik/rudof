@@ -1006,6 +1006,7 @@ impl Default for ConcreteLiteral {
 /// - Datetime literals are compared chronologically.
 ///
 /// If two literals are not comparable under these rules, `None` is returned.
+/// [`ConcreteLiteral::compare_values`] is the order that constraints use.
 ///
 /// See: <https://www.w3.org/TR/sparql11-query/#OperatorMapping>
 #[expect(clippy::non_canonical_partial_ord_impl)]
@@ -1238,7 +1239,7 @@ where
 /// # Errors
 ///
 /// Returns `RDFError` if the datatype IRI itself is invalid.
-fn check_literal_datatype(lexical_form: &str, datatype: &IriRef) -> Result<ConcreteLiteral, RDFError> {
+pub(super) fn check_literal_datatype(lexical_form: &str, datatype: &IriRef) -> Result<ConcreteLiteral, RDFError> {
     // Resolve the IRI
     let iri = datatype.get_iri().map_err(|_| RDFError::IriRefError {
         iri_ref: datatype.to_string(),

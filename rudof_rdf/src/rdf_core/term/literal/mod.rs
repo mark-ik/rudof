@@ -1,3 +1,4 @@
+mod compare;
 mod direction;
 mod lang;
 #[expect(clippy::module_inception)]
@@ -13,6 +14,7 @@ pub use xsd_datetime::{XsdDateTime, XsdDateTimeParseError};
 
 #[cfg(test)]
 mod tests {
+    mod compare_tests;
     mod literal_tests;
     mod numeric_literal_tests;
 }

@@ -121,12 +121,13 @@ fn results(graph: &str) -> Vec<String> {
 }
 
 fn summary(result: &ValidationResult) -> String {
-    let local = |object: &Object| {
-        if matches!(object, Object::Triple { .. }) {
-            return "triple".to_owned();
-        }
-        let text = object.to_string();
-        text.rsplit(['#', '/']).next().unwrap().trim_end_matches('>').to_owned()
+    let local = |object: &Object| match object {
+        Object::Triple { .. } => "triple".to_owned(),
+        Object::Literal(literal) if literal.numeric_value().is_some() => literal.lexical_form().to_owned(),
+        _ => {
+            let text = object.to_string();
+            text.rsplit(['#', '/']).next().unwrap().trim_end_matches('>').to_owned()
+        },
     };
     let mut parts = vec![local(result.focus_node()), local(result.constraint_component())];
     parts.extend(result.value().map(local));
@@ -285,4 +286,70 @@ fn a_value_type_that_is_not_an_iri_or_a_list_of_them_is_an_error() {
         let rdf = RdfData::from_str(&graph, &RDFFormat::Turtle, None, &ReaderMode::Strict).unwrap();
         assert!(ShaclParser::new(rdf).parse().is_err(), "{constraint}");
     }
+}
+
+#[test]
+fn constraints_on_two_properties_follow_a_property_path() {
+    let data = ":a :p 1, 2, 3 ; :b [ :c 2, 3, 4 ] .";
+    let violations = |constraint: &str| {
+        results(&format!(
+            ":S a sh:NodeShape ; sh:targetNode :a ; sh:property [ sh:path :p ; {constraint} ( :b :c ) ] . {data}"
+        ))
+    };
+    assert_eq!(
+        violations("sh:equals"),
+        ["a Equals 1 Violation", "a Equals 4 Violation"]
+    );
+    assert_eq!(violations("sh:subsetOf"), ["a SubsetOf 1 Violation"]);
+    assert_eq!(
+        violations("sh:disjoint"),
+        ["a Disjoint 2 Violation", "a Disjoint 3 Violation"]
+    );
+    // One result for each pair of values
+    assert_eq!(
+        violations("sh:lessThan"),
+        [
+            "a LessThan 2 Violation",
+            "a LessThan 3 Violation",
+            "a LessThan 3 Violation"
+        ]
+    );
+    assert_eq!(violations("sh:lessThanOrEquals"), ["a LessThanOrEquals 3 Violation"]);
+}
+
+#[test]
+fn a_focus_node_or_a_value_node_of_a_pair_constraint_can_be_any_term() {
+    // The value node is the focus node itself, and a literal has no properties
+    let graph = ":S a sh:NodeShape ; sh:targetNode 1, :a ; sh:equals :self . :a :self :a .";
+    assert_eq!(results(graph), ["1 Equals 1 Violation"]);
+    let graph = ":S a sh:NodeShape ; sh:targetNode :a ; sh:property [ sh:path :p ; sh:disjoint :q ; sh:equals :q ] .
+         :a :p _:b, <<( :a :p :b )>> ; :q _:b, <<( :a :p :b )>> .";
+    assert_eq!(results(graph).len(), 2);
+}
+
+#[test]
+fn values_are_compared_as_sparql_compares_them() {
+    let less = |a: &str, b: &str| {
+        let graph = format!(
+            ":S a sh:NodeShape ; sh:targetNode :a ; sh:property [ sh:path :p ; sh:lessThan :q ] . :a :p {a} ; :q {b} ."
+        );
+        let pair = results(&graph).is_empty();
+        let graph = format!(
+            ":S a sh:NodeShape ; sh:targetNode :a ; sh:property [ sh:path :p ; sh:maxExclusive {b} ] . :a :p {a} ."
+        );
+        assert_eq!(results(&graph).is_empty(), pair, "{a} < {b}");
+        pair
+    };
+    assert!(less("\"9\"^^xsd:int", "10"));
+    assert!(less("9", "1e300"));
+    assert!(less("\"a\"@en", "\"b\"@en"));
+    assert!(less(
+        "\"2026-01-01T12:00:00Z\"^^xsd:dateTime",
+        "\"2026-01-01T09:00:00-05:00\"^^xsd:dateTime"
+    ));
+    assert!(less("\"0999-12-31\"^^xsd:date", "\"12026-01-01\"^^xsd:date"));
+    assert!(!less("10", "\"9\"^^xsd:int"));
+    assert!(!less("1", "\"2\""));
+    assert!(!less("\"a\"@en", "\"b\"@de"));
+    assert!(!less("\"NaN\"^^xsd:double", "1"));
 }

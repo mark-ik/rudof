@@ -1,30 +1,28 @@
-use rudof_iri::IriS;
+use rudof_rdf::rdf_core::SHACLPath;
 use std::fmt::{Display, Formatter};
 
-/// LessThanOrEquals Constraint Component.
-///
 /// sh:lessThanOrEquals specifies the condition that each value node is smaller
-/// than or equal to all the objects of the triples that have the focus node
-/// as subject and the value of sh:lessThanOrEquals as predicate.
+/// than or equal to all the nodes that can be reached from the focus node via
+/// the SHACL property path that is the value of sh:lessThanOrEquals.
 ///
-/// https://www.w3.org/TR/shacl/#LessThanOrEqualsConstraintComponent
+/// https://www.w3.org/TR/shacl12-core/#LessThanOrEqualsConstraintComponent
 #[derive(Debug, Clone)]
 pub struct LessThanOrEquals {
-    iri: IriS,
+    path: SHACLPath,
 }
 
 impl LessThanOrEquals {
-    pub fn new(iri: IriS) -> Self {
-        LessThanOrEquals { iri }
+    pub fn new(path: SHACLPath) -> Self {
+        LessThanOrEquals { path }
     }
 
-    pub fn iri(&self) -> &IriS {
-        &self.iri
+    pub fn path(&self) -> &SHACLPath {
+        &self.path
     }
 }
 
 impl Display for LessThanOrEquals {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "LessThanOrEquals: {}", self.iri())
+        write!(f, "LessThanOrEquals: {}", self.path())
     }
 }
