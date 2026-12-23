@@ -1,7 +1,9 @@
 mod core;
 mod sparql;
+pub(crate) use core::Owners;
 pub(crate) use sparql::inject_values_into_where;
-#[cfg(all(test, feature = "sparql", not(target_family = "wasm")))]
+#[cfg(test)]
+#[cfg(all(feature = "sparql", not(target_family = "wasm")))]
 mod shacl12_test;
 #[cfg(feature = "sparql")]
 mod test;
@@ -9,15 +11,16 @@ mod test;
 use crate::error::ValidationError;
 use crate::ir::components::{
     And, Datatype, Deactivated, Disjoint, Equals, Expression, HasValue, In, LanguageIn, LessThan, LessThanOrEquals,
-    MaxCount, MinCount, Node, NodeByExpression, Nodekind, Not, Or, QualifiedValueShape, SubsetOf, UniqueLang, Xone,
+    MaxCount, MaxListLength, MemberShape, MinCount, MinListLength, Node, NodeByExpression, Nodekind, Not, Or,
+    QualifiedValueShape, RootClass, SingleLine, SomeValue, SubsetOf, UniqueLang, UniqueMembers, UniqueValuesFor, Xone,
 };
 use crate::ir::{IRComponent, IRSchema, IRShape};
 use crate::types::MessageMap;
-use crate::validator::engine::Engine;
+use crate::validator::engine::{Engine, Validate};
 use crate::validator::iteration::IterationStrategy;
 #[cfg(feature = "sparql-constraints")]
 use crate::validator::iteration::ValueNodeIteration;
-use crate::validator::nodes::ValueNodes;
+use crate::validator::nodes::{FocusNodes, ValueNodes};
 use crate::validator::report::{Evidence, ValidationOutcome, ValidationResult};
 #[cfg(feature = "sparql-constraints")]
 use rudof_rdf::rdf_core::query::QueryRDF;
@@ -143,9 +146,17 @@ impl_validators_via_validate!(Deactivated);
 impl_validators_via_validate!(In);
 impl_validators_via_validate!(HasValue);
 impl_validators_via_validate!(Node);
+impl_validators_via_validate!(SomeValue);
+impl_validators_via_validate!(RootClass);
+impl_validators_via_validate!(UniqueValuesFor);
+impl_validators_via_validate!(MemberShape);
+impl_validators_via_validate!(MinListLength);
+impl_validators_via_validate!(MaxListLength);
+impl_validators_via_validate!(UniqueMembers);
 impl_validators_via_validate!(QualifiedValueShape);
 impl_validators_via_validate!(LanguageIn);
 impl_validators_via_validate!(UniqueLang);
+impl_validators_via_validate!(SingleLine);
 impl_validators_via_validate!(Datatype);
 impl_validators_via_validate!(Nodekind);
 impl_validators_via_validate!(Equals);
@@ -197,6 +208,11 @@ impl<'a, S: NeighsRDF + Debug + 'static> ValidatorDeref<'a, dyn NativeValidator<
             IRComponent::MaxLength(inner) => inner,
             IRComponent::Pattern(inner) => inner,
             IRComponent::UniqueLang(inner) => inner,
+            IRComponent::SingleLine(inner) => inner,
+            IRComponent::MemberShape(inner) => inner,
+            IRComponent::MinListLength(inner) => inner,
+            IRComponent::MaxListLength(inner) => inner,
+            IRComponent::UniqueMembers(inner) => inner,
             IRComponent::LanguageIn(inner) => inner,
             IRComponent::Equals(inner) => inner,
             IRComponent::Disjoint(inner) => inner,
@@ -208,8 +224,11 @@ impl<'a, S: NeighsRDF + Debug + 'static> ValidatorDeref<'a, dyn NativeValidator<
             IRComponent::Not(inner) => inner,
             IRComponent::Xone(inner) => inner,
             IRComponent::Node(inner) => inner,
+            IRComponent::SomeValue(inner) => inner,
             IRComponent::HasValue(inner) => inner,
             IRComponent::In(inner) => inner,
+            IRComponent::RootClass(inner) => inner,
+            IRComponent::UniqueValuesFor(inner) => inner,
             IRComponent::QualifiedValueShape(inner) => inner,
             IRComponent::Closed(inner) => inner,
             IRComponent::Deactivated(inner) => inner,
@@ -239,6 +258,11 @@ impl<'a, S: QueryRDF + NeighsRDF + Debug + 'static> ValidatorDeref<'a, dyn Basic
             IRComponent::MaxLength(inner) => inner,
             IRComponent::Pattern(inner) => inner,
             IRComponent::UniqueLang(inner) => inner,
+            IRComponent::SingleLine(inner) => inner,
+            IRComponent::MemberShape(inner) => inner,
+            IRComponent::MinListLength(inner) => inner,
+            IRComponent::MaxListLength(inner) => inner,
+            IRComponent::UniqueMembers(inner) => inner,
             IRComponent::LanguageIn(inner) => inner,
             IRComponent::Equals(inner) => inner,
             IRComponent::Disjoint(inner) => inner,
@@ -250,8 +274,11 @@ impl<'a, S: QueryRDF + NeighsRDF + Debug + 'static> ValidatorDeref<'a, dyn Basic
             IRComponent::Not(inner) => inner,
             IRComponent::Xone(inner) => inner,
             IRComponent::Node(inner) => inner,
+            IRComponent::SomeValue(inner) => inner,
             IRComponent::HasValue(inner) => inner,
             IRComponent::In(inner) => inner,
+            IRComponent::RootClass(inner) => inner,
+            IRComponent::UniqueValuesFor(inner) => inner,
             IRComponent::QualifiedValueShape(inner) => inner,
             IRComponent::Closed(inner) => inner,
             IRComponent::Deactivated(inner) => inner,
@@ -260,6 +287,58 @@ impl<'a, S: QueryRDF + NeighsRDF + Debug + 'static> ValidatorDeref<'a, dyn Basic
             IRComponent::BasicSparql(inner) => inner,
         }
     }
+}
+
+/// Makes the results and evidences of one constraint of a shape.
+struct Reporter<'a> {
+    component: Object,
+    shape: &'a IRShape,
+    path: Option<&'a SHACLPath>,
+}
+
+impl<'a> Reporter<'a> {
+    fn new(component: &IRComponent, shape: &'a IRShape, path: Option<&'a SHACLPath>) -> Self {
+        Self {
+            component: Object::iri(component.into()),
+            shape,
+            path,
+        }
+    }
+
+    fn result(&self, focus: Object, value: Option<Object>, message: String) -> ValidationResult {
+        ValidationResult::new(focus, self.component.clone(), self.shape.severity().clone())
+            .with_source(Some(self.shape.id().clone()))
+            .with_message(MessageMap::from(message))
+            .with_path(self.path.cloned())
+            .with_value(value)
+    }
+
+    fn evidence(&self, focus: Object, value: Option<Object>) -> Evidence {
+        Evidence::new(focus, self.component.clone())
+            .with_source(Some(self.shape.id().clone()))
+            .with_path(self.path.cloned())
+            .with_value(value)
+    }
+}
+
+/// The results that keep `node` from conforming to `shape`, which `parent` refers to, or `None` if it conforms.
+fn failed_checks<S: NeighsRDF + Debug>(
+    node: &S::Term,
+    shape: &IRShape,
+    parent: &IRShape,
+    store: &S,
+    engine: &mut dyn Engine<S>,
+    shapes_graph: &IRSchema,
+) -> Result<Option<Vec<ValidationResult>>, ValidationError> {
+    let node = FocusNodes::single(node.clone());
+    let outcome = shape.validate(store, engine, Some(&node), Some(parent), shapes_graph)?;
+    if engine.conforms(&outcome) {
+        return Ok(None);
+    }
+    let (results, _) = outcome.into_parts();
+    Ok(Some(
+        results.into_iter().map(ValidationResult::without_details).collect(),
+    ))
 }
 
 /// Adds a result to the outcome for each item that `violates` is true for, and an evidence for the others.
@@ -272,26 +351,15 @@ fn apply<S: Rdf, I: IterationStrategy<S>>(
     msg: impl Fn(&I::Item) -> String,
     maybe_path: Option<&SHACLPath>,
 ) -> Result<ValidationOutcome, ValidationError> {
+    let report = Reporter::new(component, shape, maybe_path);
     let mut outcome = ValidationOutcome::new();
     for (focus_node, item) in strategy.iterate(value_nodes) {
         let focus = S::term_as_object(focus_node)?;
-        let component_iri = Object::iri(component.into());
         let value = strategy.to_object(item);
         if violates(focus_node, item)? {
-            outcome.push_violation(
-                ValidationResult::new(focus, component_iri, shape.severity().clone())
-                    .with_source(Some(shape.id().clone()))
-                    .with_message(MessageMap::from(msg(item).as_str()))
-                    .with_path(maybe_path.cloned())
-                    .with_value(value),
-            );
+            outcome.push_violation(report.result(focus, value, msg(item)));
         } else {
-            outcome.push_evidence(
-                Evidence::new(focus, component_iri)
-                    .with_source(Some(shape.id().clone()))
-                    .with_path(maybe_path.cloned())
-                    .with_value(value),
-            );
+            outcome.push_evidence(report.evidence(focus, value));
         }
     }
     Ok(outcome)

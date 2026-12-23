@@ -4,7 +4,7 @@
 use crate::ast::{ASTComponent, ASTNodeExpr};
 use crate::rdf::parsers::node_expr::NodeExprsPropertyParser;
 use crate::rdf::parsers::non_shape::message;
-use crate::types::{MessageMap, Overrides, Severity};
+use crate::types::{Overrides, Severity};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::ParseBudget;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
@@ -22,6 +22,19 @@ pub(crate) fn constraint_per_value<P>(parameter: IriS, budget: Arc<ParseBudget>,
         parameter,
         budget,
         parser,
+        at_most_one: false,
+    }
+}
+
+/// Like [`constraint_per_value`], for a parameter that a shape can have only one value for.
+pub(crate) fn constraint_of_one_value<P>(
+    parameter: IriS,
+    budget: Arc<ParseBudget>,
+    parser: P,
+) -> ConstraintPerValue<P> {
+    ConstraintPerValue {
+        at_most_one: true,
+        ..constraint_per_value(parameter, budget, parser)
     }
 }
 
@@ -29,6 +42,7 @@ pub(crate) struct ConstraintPerValue<P> {
     parameter: IriS,
     budget: Arc<ParseBudget>,
     parser: P,
+    at_most_one: bool,
 }
 
 impl<RDF: FocusRDF, P: RDFNodeParse<RDF, Output = ASTComponent>> RDFNodeParse<RDF> for ConstraintPerValue<P> {
@@ -36,8 +50,14 @@ impl<RDF: FocusRDF, P: RDFNodeParse<RDF, Output = ASTComponent>> RDFNodeParse<RD
 
     fn parse_focused(&self, rdf: &mut RDF) -> Result<Self::Output, RDFError> {
         let shape = rdf.get_focus().cloned().ok_or(RDFError::NoFocusNodeError)?;
+        let values = rdf.objects_for(&shape, &self.parameter.clone().into())?;
+        if self.at_most_one && values.len() > 1 {
+            return Err(RDFError::DefaultError {
+                msg: format!("{shape} has more than one value for {}", self.parameter),
+            });
+        }
         let mut constraints = Vec::new();
-        for value in rdf.objects_for(&shape, &self.parameter.clone().into())? {
+        for value in values {
             rdf.set_focus(&value);
             let component = self.parser.parse_focused(rdf)?;
             let overrides = overrides_of(rdf, &shape, [(self.parameter.clone(), value)], &self.budget)?;
@@ -168,7 +188,7 @@ pub(crate) fn add_declarations<RDF: FocusRDF>(
     }
     rdf.set_focus(node);
     if let Some(messages) = message().optional().parse_focused(rdf)? {
-        overrides.message = Some(messages.merge(overrides.message.take().unwrap_or_else(MessageMap::new), false));
+        overrides.message = Some(messages.merge(overrides.message.take().unwrap_or_default(), false));
     }
     rdf.set_focus(node);
     let deactivated = NodeExprsPropertyParser::new(ShaclVocab::sh_deactivated(), budget.clone()).parse_focused(rdf)?;

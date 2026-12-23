@@ -95,6 +95,7 @@ pub(crate) fn prefetch(
                     next.entry(*referenced).or_default().extend(values.iter().cloned());
                 }
             };
+            let mut members = Vec::new();
             let follow = |path| crate::with_stack(|| path_values(store, &nodes, path)).map(|_| ());
             for ps in shape.property_shapes() {
                 refer(ps);
@@ -102,6 +103,7 @@ pub(crate) fn prefetch(
             for component in shape.components() {
                 match component {
                     IRComponent::Node(c) => refer(c.shape()),
+                    IRComponent::SomeValue(c) => refer(c.shape()),
                     IRComponent::Not(c) => refer(c.shape()),
                     IRComponent::And(c) => c.shapes().iter().for_each(&mut refer),
                     IRComponent::Or(c) => c.shapes().iter().for_each(&mut refer),
@@ -113,6 +115,21 @@ pub(crate) fn prefetch(
                         }
                     },
                     IRComponent::Class(_) => class_data(store, &values)?,
+                    IRComponent::RootClass(_) => superclasses(store, values.clone())?,
+                    IRComponent::UniqueValuesFor(c) => {
+                        let targets: Vec<OxTerm> =
+                            shape.focus_nodes(recorder, runner, schema)?.iter().cloned().collect();
+                        let properties: Vec<OxNamedNode> = c.properties().iter().cloned().map(Into::into).collect();
+                        for nodes in [&targets, &values] {
+                            store
+                                .prefetch_outgoing(nodes, &properties)
+                                .map_err(ValidationError::new_graph_error::<CachedRdfData>)?;
+                        }
+                    },
+                    IRComponent::MemberShape(c) => members.push((*c.shape(), list_data(store, &values)?)),
+                    IRComponent::MinListLength(_) | IRComponent::MaxListLength(_) | IRComponent::UniqueMembers(_) => {
+                        list_data(store, &values)?;
+                    },
                     IRComponent::Equals(c) => follow(c.path())?,
                     IRComponent::Disjoint(c) => follow(c.path())?,
                     IRComponent::LessThan(c) => follow(c.path())?,
@@ -120,6 +137,9 @@ pub(crate) fn prefetch(
                     IRComponent::SubsetOf(c) => follow(c.path())?,
                     _ => {},
                 }
+            }
+            for (member_shape, members) in members {
+                next.entry(member_shape).or_default().extend(members);
             }
             if shape.closed() && is_node_shape {
                 store
@@ -182,10 +202,14 @@ fn first_step(path: &SHACLPath, forwards: &mut Vec<OxNamedNode>, backwards: &mut
 /// and the `rdfs:subClassOf` ancestors of those types.
 fn class_data(store: &CachedRdfData, nodes: &[OxTerm]) -> Result<(), ValidationError> {
     let rdf_type: OxNamedNode = RdfVocab::rdf_type().into();
+    superclasses(store, step(store, nodes, &rdf_type, false)?)
+}
+
+/// Fetches the `rdfs:subClassOf` ancestors of `classes`.
+fn superclasses(store: &CachedRdfData, classes: Vec<OxTerm>) -> Result<(), ValidationError> {
     let subclass_of: OxNamedNode = RdfsVocab::rdfs_subclass_of_str().into();
-    let types = step(store, nodes, &rdf_type, false)?;
-    let mut seen: HashSet<OxTerm> = types.iter().cloned().collect();
-    let mut level = types;
+    let mut seen: HashSet<OxTerm> = classes.iter().cloned().collect();
+    let mut level = classes;
     while !level.is_empty() {
         level = step(store, &level, &subclass_of, false)?
             .into_iter()
@@ -193,6 +217,26 @@ fn class_data(store: &CachedRdfData, nodes: &[OxTerm]) -> Result<(), ValidationE
             .collect();
     }
     Ok(())
+}
+
+/// Fetches the cells of the lists that start at `nodes`, and returns their members.
+fn list_data(store: &CachedRdfData, nodes: &[OxTerm]) -> Result<Vec<OxTerm>, ValidationError> {
+    let first: OxNamedNode = RdfVocab::rdf_first().into();
+    let rest: OxNamedNode = RdfVocab::rdf_rest().into();
+    let mut seen: HashSet<OxTerm> = nodes.iter().cloned().collect();
+    let mut level = nodes.to_vec();
+    let mut members = Vec::new();
+    while !level.is_empty() {
+        store
+            .prefetch_outgoing(&level, &[first.clone(), rest.clone()])
+            .map_err(ValidationError::new_graph_error::<CachedRdfData>)?;
+        members.extend(step(store, &level, &first, false)?);
+        level = step(store, &level, &rest, false)?
+            .into_iter()
+            .filter(|cell| seen.insert(cell.clone()))
+            .collect();
+    }
+    Ok(dedup(members))
 }
 
 /// Fetches the data needed to follow `path` from `nodes`, one batch of queries

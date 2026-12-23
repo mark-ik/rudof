@@ -122,7 +122,8 @@ impl IRShape {
                     outcome.extend(node_outcome);
                 },
                 Err(e) => {
-                    tracker.reset_stack();
+                    // Only this pair, as sh:someValue goes on with the next value node
+                    tracker.exit(false);
                     return Err(e);
                 },
             }

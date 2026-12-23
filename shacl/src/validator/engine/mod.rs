@@ -14,9 +14,11 @@ use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::error::{NodeExprEvalError, ValidationError};
 use crate::types::ConstraintIdx;
+use crate::validator::constraints::Owners;
 use crate::validator::nodes::{FocusNodes, ValueNodes};
 use crate::validator::report::ValidationOutcome;
 use crate::validator::subgraph::SubgraphTracker;
@@ -168,7 +170,7 @@ impl Default for Retention {
     }
 }
 
-/// What evaluating node expressions keeps for one validation run.
+/// What evaluating node expressions and some constraints keeps for one validation run.
 #[derive(Debug, Default)]
 pub struct NodeExprState {
     /// Expressions evaluated for the current focus node.
@@ -178,6 +180,8 @@ pub struct NodeExprState {
     /// Whether each shape, or constraint of a shape, whose `sh:deactivated` does not read the focus
     /// node is deactivated.
     pub(crate) deactivated: HashMap<(ShapeLabelIdx, Option<ConstraintIdx>), bool>,
+    /// The target nodes of each shape by their values for the properties of a `sh:uniqueValuesFor`.
+    pub(crate) owners: HashMap<(Object, Vec<IriS>), Arc<Owners>>,
 }
 
 #[cfg(feature = "sparql-constraints")]

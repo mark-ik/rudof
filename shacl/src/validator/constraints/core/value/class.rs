@@ -6,6 +6,7 @@ use crate::validator::engine::Engine;
 use crate::validator::iteration::ValueNodeIteration;
 use crate::validator::nodes::ValueNodes;
 use crate::validator::report::ValidationOutcome;
+#[cfg(feature = "sparql-constraints")]
 use rudof_rdf::rdf_core::term::Term;
 use rudof_rdf::rdf_core::vocabs::{RdfVocab, RdfsVocab};
 use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
@@ -98,10 +99,18 @@ fn is_shacl_instance<S: NeighsRDF>(store: &S, node: &S::Term, classes: &[S::Term
         return Ok(false);
     }
     let rdf_type: S::IRI = RdfVocab::rdf_type().into();
-    let subclass_of: S::IRI = RdfsVocab::rdfs_subclass_of_str().into();
+    is_subclass(store, store.objects_for(node, &rdf_type)?, classes)
+}
 
-    let mut seen: HashSet<S::Term> = store.objects_for(node, &rdf_type)?;
-    let mut pending: Vec<S::Term> = seen.iter().cloned().collect();
+/// Whether one of `nodes` is one of `classes`, or has `rdfs:subClassOf+` it.
+pub(crate) fn is_subclass<S: NeighsRDF>(
+    store: &S,
+    nodes: HashSet<S::Term>,
+    classes: &[S::Term],
+) -> Result<bool, ValidationError> {
+    let subclass_of: S::IRI = RdfsVocab::rdfs_subclass_of_str().into();
+    let mut pending: Vec<S::Term> = nodes.iter().cloned().collect();
+    let mut seen = nodes;
 
     while let Some(current) = pending.pop() {
         if classes.contains(&current) {

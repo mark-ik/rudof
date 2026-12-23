@@ -1,17 +1,21 @@
 //! What SHACL 1.2 changes or adds, where the W3C suite has no test for it.
 
+use crate::error::ValidationError;
 use crate::ir::IRSchema;
 use crate::rdf::ShaclParser;
 use crate::types::Severity;
-use crate::validator::processor::{DataValidation, ShaclProcessor};
+use crate::validator::processor::{CachedDataValidation, DataValidation, GraphValidation, ShaclProcessor};
 use crate::validator::report::{ValidationReport, ValidationResult};
-use crate::validator::{ShaclConfig, ShaclEdition, ShaclValidationMode};
+use crate::validator::store::Graph;
+use crate::validator::{FetchStrategy, ShaclConfig, ShaclEdition, ShaclValidationMode};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::vocabs::ShaclVocab;
 use rudof_rdf::rdf_core::{NeighsRDF, RDFFormat};
 use rudof_rdf::rdf_impl::{OxigraphInMemory, ReaderMode};
+use rudof_rdf_sink::{GraphSink, TriplesSink};
 use sparql_service::RdfData;
+use std::sync::{Arc, Mutex};
 
 const PREFIXES: &str = "
 prefix sh: <http://www.w3.org/ns/shacl#>
@@ -22,27 +26,45 @@ prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 prefix : <http://example.org/>
 ";
 
-/// The report of each engine for a graph that holds both the shapes and the data.
-fn reports(graph: &str, config: &ShaclConfig) -> [ValidationReport; 2] {
-    let rdf = RdfData::from_str(
+fn parse(graph: &str) -> RdfData {
+    RdfData::from_str(
         &format!("{PREFIXES}{graph}"),
         &RDFFormat::Turtle,
         None,
         &ReaderMode::Strict,
     )
-    .unwrap();
-    let schema: IRSchema = ShaclParser::new(rdf.clone()).parse().unwrap().try_into().unwrap();
-    [ShaclValidationMode::Native, ShaclValidationMode::Sparql].map(|mode| {
-        let mut validator: DataValidation = rdf.clone().into();
-        validator.validate(&schema, &mode, config).unwrap()
-    })
+    .unwrap()
 }
 
-/// Whether the data conforms, on which both engines have to agree.
+/// The report of each engine for a graph that holds both the shapes and the data, and of the native
+/// engine if it fetches the data ahead or tells the valid from the invalid triples.
+fn try_reports(graph: &str, config: &ShaclConfig) -> [Result<ValidationReport, ValidationError>; 4] {
+    let rdf = parse(graph);
+    let schema: IRSchema = ShaclParser::new(rdf.clone()).parse().unwrap().try_into().unwrap();
+    let validate = |mode, config: &ShaclConfig| {
+        let mut validator: DataValidation = rdf.clone().into();
+        validator.validate(&schema, &mode, config)
+    };
+    let ahead = config.clone().with_fetch_strategy(FetchStrategy::ByShape);
+    let sink = Arc::new(Mutex::new(GraphSink::new(OxigraphInMemory::new())));
+    let tracked = config.clone().with_valid_sink(TriplesSink::new(sink));
+    [
+        validate(ShaclValidationMode::Native, config),
+        validate(ShaclValidationMode::Sparql, config),
+        CachedDataValidation::new(rdf.clone()).validate(&schema, &ShaclValidationMode::Native, &ahead),
+        GraphValidation::from(Graph::from(rdf.clone())).validate(&schema, &ShaclValidationMode::Native, &tracked),
+    ]
+}
+
+fn reports(graph: &str, config: &ShaclConfig) -> [ValidationReport; 4] {
+    try_reports(graph, config).map(Result::unwrap)
+}
+
+/// Whether the data conforms, on which all the reports have to agree.
 fn conforms(graph: &str, config: &ShaclConfig) -> bool {
-    let [native, sparql] = reports(graph, config);
-    assert_eq!(native.conforms(), sparql.conforms(), "{graph}");
-    native.conforms()
+    let [native, others @ ..] = reports(graph, config).map(|report| report.conforms());
+    assert!(others.iter().all(|other| *other == native), "{graph}");
+    native
 }
 
 fn edition(edition: ShaclEdition) -> ShaclConfig {
@@ -107,17 +129,21 @@ fn a_filter_shape_looks_at_the_node_and_not_at_the_focus_nodes_of_the_results() 
     assert!(conforms(&format!("{graph} :c :r 1 ."), &ShaclConfig::default()));
 }
 
-/// The results of a graph as `focus component value severity "message"@lang…`, sorted, on which both
-/// engines have to agree. Names are local, and what a result does not have is left out. Messages that
+/// The results of a graph as `focus component value severity "message"@lang…`, sorted, on which all the
+/// reports have to agree. Names are local, and what a result does not have is left out. Messages that
 /// the validator makes up are left out too.
 fn results(graph: &str) -> Vec<String> {
-    let [native, sparql] = reports(graph, &ShaclConfig::default()).map(|report| {
-        let mut results: Vec<_> = report.results().iter().map(summary).collect();
-        results.sort();
-        results
-    });
-    assert_eq!(native, sparql, "{graph}");
+    let [native, others @ ..] = reports(graph, &ShaclConfig::default()).map(|report| summaries(report.results()));
+    for other in others {
+        assert_eq!(native, other, "{graph}");
+    }
     native
+}
+
+fn summaries(results: &[ValidationResult]) -> Vec<String> {
+    let mut results: Vec<_> = results.iter().map(summary).collect();
+    results.sort();
+    results
 }
 
 fn summary(result: &ValidationResult) -> String {
@@ -352,4 +378,162 @@ fn values_are_compared_as_sparql_compares_them() {
     assert!(!less("1", "\"2\""));
     assert!(!less("\"a\"@en", "\"b\"@de"));
     assert!(!less("\"NaN\"^^xsd:double", "1"));
+}
+
+/// Whether the shapes graph `:S a sh:NodeShape ; {constraint}` is refused.
+fn refused(constraint: &str) -> bool {
+    ShaclParser::new(parse(&format!(":S a sh:NodeShape ; {constraint} .")))
+        .parse()
+        .is_err()
+}
+
+#[test]
+fn the_list_constraints_need_a_shacl_list() {
+    let violations = |constraint: &str| {
+        let graph = format!(
+            ":S a sh:NodeShape ; sh:targetObjectsOf :p ; {constraint} .
+             :a :p (), ( 1 ), :extra, \"x\", :none, :open, :cycle, :two .
+             :extra rdf:first 1 ; rdf:rest () ; :q 2 .
+             :open rdf:first 1 .
+             :cycle rdf:first 1 ; rdf:rest [ rdf:first 2 ; rdf:rest :cycle ] .
+             :two rdf:first 1, 2 ; rdf:rest () ."
+        );
+        results(&graph)
+            .iter()
+            .map(|result| result.split(' ').next().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    for constraint in [
+        "sh:minListLength 0",
+        "sh:maxListLength 1",
+        "sh:uniqueMembers true",
+        "sh:uniqueMembers false",
+        "sh:memberShape [ sh:nodeKind sh:Literal ]",
+    ] {
+        assert_eq!(
+            violations(constraint),
+            ["\"x\"", "cycle", "none", "open", "two"],
+            "{constraint}"
+        );
+    }
+    assert_eq!(violations("sh:minListLength 1").len(), 6);
+    assert_eq!(violations("sh:maxListLength 0").len(), 7);
+}
+
+#[test]
+fn a_result_about_a_list_has_a_detail_for_each_bad_member() {
+    let details = |constraint: &str| {
+        let graph = format!(
+            ":S a sh:NodeShape ; sh:targetNode :a ; sh:property [ sh:path :p ; {constraint} ] .
+             :a :p ( 1 :b :b :c 1 1 ) ."
+        );
+        let [native, others @ ..] = reports(&graph, &ShaclConfig::default()).map(|report| {
+            assert_eq!(report.results().len(), 1);
+            summaries(report.results()[0].details())
+        });
+        assert!(others.iter().all(|other| *other == native));
+        native
+    };
+    assert_eq!(
+        details("sh:memberShape [ sh:nodeKind sh:IRI ]"),
+        ["1 NodeKind 1 Violation"]
+    );
+    assert_eq!(
+        details("sh:uniqueMembers true"),
+        ["a UniqueMembers 1 Violation", "a UniqueMembers b Violation"]
+    );
+    assert!(details("sh:maxListLength 5").is_empty());
+}
+
+#[test]
+fn a_single_line_has_no_line_break() {
+    let violations = |value: &str| {
+        results(&format!(
+            ":S a sh:NodeShape ; sh:targetObjectsOf :p ; sh:singleLine {value} .
+             :a :p \"\\n\", \"a\\rb\", \"a\\u000Bb\", \"a\\fb\", \"a\\nb\"@en, \"a\\tb\", \"a\\u2028b\", \"\", :b, [] ."
+        ))
+        .len()
+    };
+    assert_eq!(violations("true"), 5);
+    assert_eq!(violations("false"), 0);
+}
+
+#[test]
+fn some_value_ignores_a_failure_if_another_value_conforms() {
+    let validate = |values: &str| {
+        let graph = format!(
+            ":S a sh:NodeShape ; sh:targetNode :a ; sh:property [ sh:path :p ; sh:someValue :T ] .
+             :T a sh:NodeShape ; sh:class :C ;
+                sh:sparql [ sh:select \"SELECT $this ?failure {{ $this <http://example.org/q> ?o BIND(true AS ?failure) }}\" ] .
+             :a :p {values} .
+             :good a :C . :fails1 a :C ; :q 1 . :fails2 :q 1 ."
+        );
+        try_reports(&graph, &ShaclConfig::default()).map(|report| report.map(|report| summaries(report.results())))
+    };
+    for report in validate(":fails1, :good, :bad, :fails2") {
+        assert!(report.unwrap().is_empty());
+    }
+    for report in validate(":fails1, :bad, :fails2") {
+        assert!(report.is_err());
+    }
+    for report in validate(":bad") {
+        assert_eq!(report.unwrap(), ["a SomeValue Violation"]);
+    }
+}
+
+#[test]
+fn a_root_class_is_the_top_of_a_class_hierarchy() {
+    let violations = |classes: &str| {
+        results(&format!(
+            ":S a sh:NodeShape ; sh:targetNode :a ; sh:property [ sh:path :p ; sh:rootClass {classes} ] .
+             :a :p :C, :D, :D1, :D2, :E, \"C\" .
+             :D1 rdfs:subClassOf :D . :D2 rdfs:subClassOf :X, :D1 . :X rdfs:subClassOf :X ."
+        ))
+    };
+    assert_eq!(
+        violations("( :C :D )"),
+        ["a RootClass \"C\" Violation", "a RootClass E Violation"]
+    );
+    assert_eq!(violations(":D").len(), 3);
+    assert_eq!(violations(":D, ( :C :E )").len(), 3 + 4);
+    let graph = ":S a sh:NodeShape ; sh:targetSubjectsOf rdfs:subClassOf ; sh:rootClass :C . [] rdfs:subClassOf :C .";
+    assert_eq!(results(graph).len(), 1);
+}
+
+#[test]
+fn unique_values_are_the_same_terms_for_all_the_properties() {
+    let graph = ":S a sh:NodeShape ; sh:targetClass :C ; sh:targetNode :c ; sh:uniqueValuesFor ( :p :q ) .
+         :a a :C ; :p 1, 2 ; :q \"x\" .
+         :b a :C ; :p 2, 1 ; :q \"x\" .
+         :c a :C ; :p 2, 1 .
+         :d a :C ; :p 2, 1.0 ; :q \"x\" .
+         :e a :C ; :p 1, 2, 3 ; :q \"x\" .
+         :f :p 1, 2 ; :q \"x\" .
+         :g a :C . :h a :C .";
+    assert_eq!(
+        results(graph),
+        ["a UniqueValuesFor Violation", "b UniqueValuesFor Violation"]
+    );
+    // The value nodes are other nodes than the targets here
+    let graph = ":S a sh:PropertyShape ; sh:targetNode :a, 1 ; sh:path :r ; sh:uniqueValuesFor :p .
+         :a :p 1 ; :r :a, :b, :c, 1 . :b :p 1 . :c :p 2 .";
+    assert_eq!(results(graph), ["a UniqueValuesFor Violation"]);
+}
+
+#[test]
+fn a_malformed_value_of_a_new_parameter_is_an_error() {
+    for constraint in [
+        "sh:minListLength 1, 2",
+        "sh:maxListLength -1",
+        "sh:maxListLength \"1\"",
+        "sh:uniqueMembers 1",
+        "sh:uniqueMembers true, false",
+        "sh:singleLine \"true\"",
+        "sh:rootClass \"C\"",
+        "sh:rootClass ( :C [] )",
+        "sh:uniqueValuesFor ( :p 1 )",
+    ] {
+        assert!(refused(constraint), "{constraint}");
+    }
+    assert!(!refused("sh:minListLength 1 ; sh:rootClass :C, ( :D :E )"));
 }

@@ -82,6 +82,8 @@ vocab_term!(ShaclVocab, SH_ENTAILMENT, "entailment");
 vocab_term!(ShaclVocab, SH_HAS_VALUE, "hasValue");
 vocab_term!(ShaclVocab, SH_IGNORED_PROPERTIES, "ignoredProperties");
 vocab_term!(ShaclVocab, SH_IN, "in");
+vocab_term!(ShaclVocab, SH_ROOT_CLASS, "rootClass"); // SHACL 1.2
+vocab_term!(ShaclVocab, SH_UNIQUE_VALUES_FOR, "uniqueValuesFor"); // SHACL 1.2
 vocab_term!(ShaclVocab, SH_TEXT, "text");
 
 // String based
@@ -91,6 +93,13 @@ vocab_term!(ShaclVocab, SH_LANGUAGE_IN, "languageIn");
 vocab_term!(ShaclVocab, SH_MIN_LENGTH, "minLength");
 vocab_term!(ShaclVocab, SH_MAX_LENGTH, "maxLength");
 vocab_term!(ShaclVocab, SH_UNIQUE_LANG, "uniqueLang");
+vocab_term!(ShaclVocab, SH_SINGLE_LINE, "singleLine"); // SHACL 1.2
+
+// List based
+vocab_term!(ShaclVocab, SH_MEMBER_SHAPE, "memberShape"); // SHACL 1.2
+vocab_term!(ShaclVocab, SH_MIN_LIST_LENGTH, "minListLength"); // SHACL 1.2
+vocab_term!(ShaclVocab, SH_MAX_LIST_LENGTH, "maxListLength"); // SHACL 1.2
+vocab_term!(ShaclVocab, SH_UNIQUE_MEMBERS, "uniqueMembers"); // SHACL 1.2
 
 // Cardinality
 vocab_term!(ShaclVocab, SH_MIN_COUNT, "minCount");
@@ -114,6 +123,7 @@ vocab_term!(
     SH_QUALIFIED_VALUE_SHAPES_DISJOINT,
     "qualifiedValueShapesDisjoint"
 );
+vocab_term!(ShaclVocab, SH_SOME_VALUE, "someValue"); // SHACL 1.2
 vocab_term!(ShaclVocab, SH_REIFICATION_REQUIRED, "reificationRequired"); // SHACL 1.2
 vocab_term!(ShaclVocab, SH_REIFIER_SHAPE, "reifierShape"); // SHACL 1.2
 vocab_term!(ShaclVocab, SH_NODE_BY_EXPRESSION, "nodeByExpression"); // SHACL 1.2
@@ -214,6 +224,16 @@ vocab_term!(
     "HasValueConstraintComponent"
 );
 vocab_term!(ShaclVocab, SH_IN_CONSTRAINT_COMPONENT, "InConstraintComponent");
+vocab_term!(
+    ShaclVocab,
+    SH_ROOT_CLASS_CONSTRAINT_COMPONENT,
+    "RootClassConstraintComponent"
+); // SHACL 1.2
+vocab_term!(
+    ShaclVocab,
+    SH_UNIQUE_VALUES_FOR_CONSTRAINT_COMPONENT,
+    "UniqueValuesForConstraintComponent"
+); // SHACL 1.2
 
 vocab_term!(
     ShaclVocab,
@@ -240,6 +260,32 @@ vocab_term!(
     SH_UNIQUE_LANG_CONSTRAINT_COMPONENT,
     "UniqueLangConstraintComponent"
 );
+vocab_term!(
+    ShaclVocab,
+    SH_SINGLE_LINE_CONSTRAINT_COMPONENT,
+    "SingleLineConstraintComponent"
+); // SHACL 1.2
+
+vocab_term!(
+    ShaclVocab,
+    SH_MEMBER_SHAPE_CONSTRAINT_COMPONENT,
+    "MemberShapeConstraintComponent"
+); // SHACL 1.2
+vocab_term!(
+    ShaclVocab,
+    SH_MIN_LIST_LENGTH_CONSTRAINT_COMPONENT,
+    "MinListLengthConstraintComponent"
+); // SHACL 1.2
+vocab_term!(
+    ShaclVocab,
+    SH_MAX_LIST_LENGTH_CONSTRAINT_COMPONENT,
+    "MaxListLengthConstraintComponent"
+); // SHACL 1.2
+vocab_term!(
+    ShaclVocab,
+    SH_UNIQUE_MEMBERS_CONSTRAINT_COMPONENT,
+    "UniqueMembersConstraintComponent"
+); // SHACL 1.2
 
 vocab_term!(
     ShaclVocab,
@@ -289,6 +335,11 @@ vocab_term!(
     SH_QUALIFIED_MAX_COUNT_CONSTRAINT_COMPONENT,
     "QualifiedMaxCountConstraintComponent"
 );
+vocab_term!(
+    ShaclVocab,
+    SH_SOME_VALUE_CONSTRAINT_COMPONENT,
+    "SomeValueConstraintComponent"
+); // SHACL 1.2
 vocab_term!(
     ShaclVocab,
     SH_REIFIER_SHAPE_CONSTRAINT_COMPONENT,

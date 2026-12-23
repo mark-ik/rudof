@@ -5,11 +5,9 @@ mod less_than_or_equals;
 mod subset_of;
 
 use crate::error::ValidationError;
-use crate::ir::{IRComponent, IRShape};
-use crate::types::MessageMap;
+use crate::validator::constraints::Reporter;
 use crate::validator::nodes::ValueNodes;
-use crate::validator::report::{Evidence, ValidationOutcome, ValidationResult};
-use rudof_rdf::rdf_core::term::Object;
+use crate::validator::report::ValidationOutcome;
 use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -31,18 +29,14 @@ fn leads_to<S: NeighsRDF>(store: &S, path: &SHACLPath) -> impl Fn(&S::Term, &S::
 
 /// Adds a result for each pair of a value node and a node that `path` leads to if `accepts` refuses their
 /// order, or if they have none.
-#[expect(clippy::too_many_arguments)]
 fn validate_order<S: NeighsRDF>(
-    component: &IRComponent,
-    shape: &IRShape,
+    report: &Reporter<'_>,
     store: &S,
     value_nodes: &ValueNodes<S>,
-    maybe_path: Option<&SHACLPath>,
     path: &SHACLPath,
     accepts: fn(Ordering) -> bool,
     relation: &str,
 ) -> Result<ValidationOutcome, ValidationError> {
-    let component = Object::iri(component.into());
     let mut outcome = ValidationOutcome::new();
     for (focus, nodes) in value_nodes.iter() {
         let others = store.objects_for_shacl_path(focus, path)?;
@@ -65,21 +59,11 @@ fn validate_order<S: NeighsRDF>(
                 }
                 conforms = false;
                 let relation = if order.is_some() { relation } else { "comparable with" };
-                outcome.push_violation(
-                    ValidationResult::new(focus.clone(), component.clone(), shape.severity().clone())
-                        .with_source(Some(shape.id().clone()))
-                        .with_message(MessageMap::from(format!("{node} is not {relation} {other}")))
-                        .with_path(maybe_path.cloned())
-                        .with_value(Some(value.clone())),
-                );
+                let message = format!("{node} is not {relation} {other}");
+                outcome.push_violation(report.result(focus.clone(), Some(value.clone()), message));
             }
             if conforms {
-                outcome.push_evidence(
-                    Evidence::new(focus.clone(), component.clone())
-                        .with_source(Some(shape.id().clone()))
-                        .with_path(maybe_path.cloned())
-                        .with_value(Some(value)),
-                );
+                outcome.push_evidence(report.evidence(focus.clone(), Some(value)));
             }
         }
     }

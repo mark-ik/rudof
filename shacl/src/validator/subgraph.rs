@@ -60,9 +60,20 @@ struct TrackerState {
 
 #[derive(Debug)]
 struct Frame {
-    pair: Pair,
+    /// `None` for what is read once for many pairs.
+    pair: Option<Pair>,
     reads: IndexSet<OxTriple>,
     children: IndexSet<Pair>,
+}
+
+impl Frame {
+    fn new(pair: Option<Pair>) -> Self {
+        Self {
+            pair,
+            reads: IndexSet::new(),
+            children: IndexSet::new(),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -129,11 +140,14 @@ impl SubgraphTracker {
                 state.top.insert(pair.clone());
             },
         }
-        state.stack.push(Frame {
-            pair,
-            reads: IndexSet::new(),
-            children: IndexSet::new(),
-        });
+        state.stack.push(Frame::new(Some(pair)));
+    }
+
+    /// Starts reading what many pairs need, such as the target nodes of a shape that are compared with
+    /// each other. Until [`Self::exit`], the reads are attributed to no pair, so that the subgraphs do not
+    /// depend on which pair needs them first.
+    pub fn enter_shared(&self) {
+        self.state().stack.push(Frame::new(None));
     }
 
     /// Ends validating the innermost pair being validated, which `conforms` or not.
@@ -142,20 +156,16 @@ impl SubgraphTracker {
         let Some(frame) = state.stack.pop() else {
             return;
         };
+        let Some(pair) = frame.pair else {
+            return;
+        };
         // A pair may be entered again: from the cache, or as a recursive
         // reference cut further down its own validation. The outermost exit,
         // the last one, is the one that says whether it conforms.
-        let info = state.pairs.entry(frame.pair).or_default();
+        let info = state.pairs.entry(pair).or_default();
         info.conforms = conforms;
         info.reads.extend(frame.reads);
         info.children.extend(frame.children);
-    }
-
-    /// Leaves every pair still being validated, after an error.
-    pub fn reset_stack(&self) {
-        let mut state = self.state();
-        state.stack.clear();
-        state.selecting = None;
     }
 
     /// Whether `pair` was validated and conforms.

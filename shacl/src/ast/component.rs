@@ -31,7 +31,12 @@ pub enum ASTComponent {
         flags: Option<String>,
     },
     UniqueLang(bool),
+    SingleLine(bool),
     LanguageIn(Vec<Lang>),
+    MemberShape(Object),
+    MinListLength(usize),
+    MaxListLength(usize),
+    UniqueMembers(bool),
     Equals(SHACLPath),
     Disjoint(SHACLPath),
     LessThan(SHACLPath),
@@ -46,8 +51,13 @@ pub enum ASTComponent {
         ignored_properties: HashSet<IriS>,
     },
     Node(Object),
+    SomeValue(Object),
     HasValue(Value),
     In(Vec<Value>),
+    /// The classes of which a value node is one, or a subclass of one.
+    RootClass(Vec<IriS>),
+    /// The properties that no two target nodes have the same values for.
+    UniqueValuesFor(Vec<IriS>),
     QualifiedValueShape {
         shape: Object,
         q_min_count: Option<isize>,
@@ -103,10 +113,15 @@ impl Display for ASTComponent {
                 Some(flags) => write!(f, "pattern({pattern}, {flags})"),
             },
             ASTComponent::UniqueLang(l) => write!(f, "uniqueLang({l})"),
+            ASTComponent::SingleLine(b) => write!(f, "singleLine({b})"),
             ASTComponent::LanguageIn(l) => {
                 let str = joined(l);
                 write!(f, "languageIn[{str}]")
             },
+            ASTComponent::MemberShape(obj) => write!(f, "memberShape({obj})"),
+            ASTComponent::MinListLength(l) => write!(f, "minListLength({l})"),
+            ASTComponent::MaxListLength(l) => write!(f, "maxListLength({l})"),
+            ASTComponent::UniqueMembers(b) => write!(f, "uniqueMembers({b})"),
             ASTComponent::Equals(path) => write!(f, "equals({path})"),
             ASTComponent::Disjoint(path) => write!(f, "disjoint({path})"),
             ASTComponent::LessThan(path) => write!(f, "lessThan({path})"),
@@ -138,11 +153,14 @@ impl Display for ASTComponent {
                 }
             ),
             ASTComponent::Node(obj) => write!(f, "node({obj})"),
+            ASTComponent::SomeValue(obj) => write!(f, "someValue({obj})"),
             ASTComponent::HasValue(v) => write!(f, "hasValue({v})"),
             ASTComponent::In(v) => {
                 let str = joined(v);
                 write!(f, "in[{str}]")
             },
+            ASTComponent::RootClass(classes) => write!(f, "rootClass({})", joined(classes)),
+            ASTComponent::UniqueValuesFor(properties) => write!(f, "uniqueValuesFor({})", joined(properties)),
             ASTComponent::QualifiedValueShape {
                 shape,
                 disjoint,
@@ -211,7 +229,12 @@ impl From<ASTComponent> for IriS {
             ASTComponent::MaxLength(_) => ShaclVocab::sh_max_length(),
             ASTComponent::Pattern { .. } => ShaclVocab::sh_pattern(),
             ASTComponent::UniqueLang(_) => ShaclVocab::sh_unique_lang(),
+            ASTComponent::SingleLine(_) => ShaclVocab::sh_single_line(),
             ASTComponent::LanguageIn(_) => ShaclVocab::sh_language_in(),
+            ASTComponent::MemberShape(_) => ShaclVocab::sh_member_shape(),
+            ASTComponent::MinListLength(_) => ShaclVocab::sh_min_list_length(),
+            ASTComponent::MaxListLength(_) => ShaclVocab::sh_max_list_length(),
+            ASTComponent::UniqueMembers(_) => ShaclVocab::sh_unique_members(),
             ASTComponent::Equals(_) => ShaclVocab::sh_equals(),
             ASTComponent::Disjoint(_) => ShaclVocab::sh_disjoint(),
             ASTComponent::LessThan(_) => ShaclVocab::sh_less_than(),
@@ -223,8 +246,11 @@ impl From<ASTComponent> for IriS {
             ASTComponent::Xone(_) => ShaclVocab::sh_xone(),
             ASTComponent::Closed { .. } => ShaclVocab::sh_closed(),
             ASTComponent::Node(_) => ShaclVocab::sh_node(),
+            ASTComponent::SomeValue(_) => ShaclVocab::sh_some_value(),
             ASTComponent::HasValue(_) => ShaclVocab::sh_has_value(),
             ASTComponent::In(_) => ShaclVocab::sh_in(),
+            ASTComponent::RootClass(_) => ShaclVocab::sh_root_class(),
+            ASTComponent::UniqueValuesFor(_) => ShaclVocab::sh_unique_values_for(),
             ASTComponent::QualifiedValueShape { .. } => ShaclVocab::sh_qualified_value_shape(),
             ASTComponent::Deactivated(_) => ShaclVocab::sh_deactivated(),
             ASTComponent::Expression { .. } => ShaclVocab::sh_expression(),

@@ -239,6 +239,14 @@ impl Builder<'_> {
                     target: self.shape_box(*node.shape()),
                     qualified: None,
                 }),
+                IRComponent::SomeValue(some) => arrows.push(Arrow {
+                    target: self.shape_box(*some.shape()),
+                    qualified: Some("some value".to_owned()),
+                }),
+                IRComponent::MemberShape(members) => arrows.push(Arrow {
+                    target: self.shape_box(*members.shape()),
+                    qualified: Some("list members".to_owned()),
+                }),
                 IRComponent::QualifiedValueShape(q) => {
                     let min = q.qualified_min_count().unwrap_or(0);
                     let max = q.qualified_max_count().map_or("*".to_owned(), |max| max.to_string());
@@ -297,6 +305,15 @@ impl Builder<'_> {
         Some((order, format!("{path} : {rest}")))
     }
 
+    /// An arrow in place of a line.
+    fn decorated_arrow(&mut self, owner: BoxId, shape: ShapeLabelIdx, decoration: &str) -> Option<String> {
+        let target = self.shape_box(shape);
+        self.diagram.add_connector(
+            Connector::new(owner, target, ConnectorKind::Association).with_target_decoration(decoration),
+        );
+        None
+    }
+
     /// The line of a component of a node shape, as in `closed=true`, or `None` if it is an arrow.
     fn node_component(&mut self, owner: BoxId, component: &IRComponent) -> Option<String> {
         if let Some((name, members)) = logical_parts(component) {
@@ -316,6 +333,8 @@ impl Builder<'_> {
                     .add_connector(Connector::new(owner, target, ConnectorKind::Generalization));
                 None
             },
+            IRComponent::SomeValue(some) => self.decorated_arrow(owner, *some.shape(), "some value"),
+            IRComponent::MemberShape(members) => self.decorated_arrow(owner, *members.shape(), "list members"),
             IRComponent::Class(_) | IRComponent::Datatype(_) | IRComponent::NodeKind(_) => {
                 let name = match component {
                     IRComponent::Class(_) => "class",
@@ -452,6 +471,20 @@ fn param_text(component: &IRComponent, pm: &PrefixMap) -> Option<String> {
             None => format!("pattern={:?}", c.pattern()),
         },
         IRComponent::UniqueLang(c) if c.unique_lang() => "uniqueLang=true".to_owned(),
+        IRComponent::SingleLine(c) if c.single_line() => "singleLine=true".to_owned(),
+        IRComponent::MinListLength(c) => format!("minListLength={}", c.min_list_length()),
+        IRComponent::MaxListLength(c) => format!("maxListLength={}", c.max_list_length()),
+        IRComponent::UniqueMembers(c) => format!("uniqueMembers={}", c.unique_members()),
+        IRComponent::RootClass(c) => {
+            format!(
+                "rootClass={}",
+                alternatives(c.classes().iter().map(|class| pm.qualify(class)))
+            )
+        },
+        IRComponent::UniqueValuesFor(c) => {
+            let properties: Vec<_> = c.properties().iter().map(|property| pm.qualify(property)).collect();
+            format!("uniqueValuesFor=[{}]", properties.join(" "))
+        },
         IRComponent::LanguageIn(c) => format!(
             "languageIn=[{}]",
             c.langs().iter().map(|l| l.to_string()).collect::<Vec<_>>().join(" ")
@@ -704,6 +737,33 @@ prefix rdf:    <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
         assert_eq!(arrow.kind(), ConnectorKind::Generalization);
         assert_eq!(title_of(&diagram, arrow.source()), ":Student");
         assert_eq!(title_of(&diagram, arrow.target()), ":Person");
+    }
+
+    #[test]
+    fn the_shape_of_list_members_or_of_some_value_is_a_decorated_arrow() {
+        let diagram = diagram_of(
+            r#"
+:S a sh:NodeShape ; sh:memberShape :T ; sh:uniqueMembers true ;
+  sh:property [ sh:path :p ; sh:someValue :T ; sh:rootClass ( :C :D ) ] .
+:T a sh:NodeShape .
+"#,
+        );
+        assert_eq!(
+            box_titled(&diagram, ":S").compartments(),
+            ["uniqueMembers=true".to_owned(), ":p : * rootClass=:C OR :D".to_owned()]
+        );
+        let mut arrows: Vec<_> = diagram
+            .connectors()
+            .map(|c| (c.label(), c.target_decoration(), title_of(&diagram, c.target())))
+            .collect();
+        arrows.sort();
+        assert_eq!(
+            arrows,
+            [
+                (None, Some("list members"), ":T".to_owned()),
+                (Some(":p"), Some("some value"), ":T".to_owned())
+            ]
+        );
     }
 
     #[test]
