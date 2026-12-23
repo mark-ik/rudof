@@ -63,3 +63,9 @@ pub use qualified_value_shape::QualifiedValueShape;
 pub use subset_of::SubsetOf;
 pub use unique_lang::UniqueLang;
 pub use xone::Xone;
+
+/// The alternatives of a constraint, as in `ex:Cat or ex:Dog`.
+pub(crate) fn joined(alternatives: &[impl std::fmt::Display]) -> String {
+    let alternatives: Vec<_> = alternatives.iter().map(ToString::to_string).collect();
+    alternatives.join(" or ")
+}

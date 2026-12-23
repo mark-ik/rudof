@@ -74,7 +74,8 @@ mod tests {
             :S a sh:NodeShape ; sh:closed true ; sh:ignoredProperties ( :a :b ) .
             :TestShape-property1 a sh:PropertyShape ; sh:path :p ;
                 sh:in ( 1 "one"@en "eins"@de :one ) ; sh:languageIn ( "en" "de" ) ; sh:minInclusive 1.5 ;
-                sh:or ( :S :T ) ; sh:and ( :T :S ) ; sh:xone ( :S :T :U ) .
+                sh:or ( :S :T ) ; sh:and ( :T :S ) ; sh:xone ( :S :T :U ) ;
+                sh:class :C, ( :D :E ) ; sh:datatype ( :d :e ) ; sh:nodeKind ( sh:IRI sh:TripleTerm ) .
             :T a sh:NodeShape . :U a sh:NodeShape .
         "#;
         let mut before = property_shape(shapes).components().clone();

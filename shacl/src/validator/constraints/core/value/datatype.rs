@@ -1,5 +1,5 @@
 use crate::error::ValidationError;
-use crate::ir::components::Datatype;
+use crate::ir::components::{Datatype, joined};
 use crate::ir::{IRComponent, IRSchema, IRShape};
 use crate::validator::constraints::{Validator, validate_with};
 use crate::validator::engine::Engine;
@@ -22,25 +22,25 @@ impl<S: NeighsRDF + Debug> Validator<S> for Datatype {
         maybe_path: Option<&SHACLPath>,
         shapes_graph: &IRSchema,
     ) -> Result<ValidationOutcome, ValidationError> {
+        let prefixes = shapes_graph.prefix_map_for_messages();
+        let names: Vec<_> = self.datatypes().iter().map(|d| prefixes.qualify(d)).collect();
         validate_with(
             component,
             shape,
             value_nodes,
             ValueNodeIteration,
             |vn| {
-                if let Ok(lit) = S::term_as_literal(vn) {
-                    match TryInto::<ConcreteLiteral>::try_into(lit.clone()) {
-                        Ok(ConcreteLiteral::WrongDatatypeLiteral { .. }) | Err(_) => true,
-                        Ok(_) => lit.datatype().get_iri().unwrap().as_str() != self.datatype().as_str(),
-                    }
-                } else {
-                    true
-                }
+                let Ok(lit) = S::term_as_literal(vn) else {
+                    return true;
+                };
+                let datatype = lit.datatype();
+                !datatype.get_iri().is_ok_and(|iri| self.datatypes().contains(iri))
+                    || matches!(
+                        TryInto::<ConcreteLiteral>::try_into(lit),
+                        Ok(ConcreteLiteral::WrongDatatypeLiteral { .. }) | Err(_)
+                    )
             },
-            &format!(
-                "Expected Datatype: {}",
-                shapes_graph.prefix_map_for_messages().qualify(self.datatype())
-            ),
+            &format!("Expected Datatype: {}", joined(&names)),
             maybe_path,
         )
     }

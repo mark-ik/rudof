@@ -23,12 +23,6 @@ pub enum ShaclParserError {
 
     #[error("An error occured while searching triples: {0}")]
     TriplesLookupError(String),
-
-    #[error("Expected NodeKind, found: {0}")]
-    ExpectedNodeKind(String),
-
-    #[error("Unknown NodeKind, found: {0}")]
-    UnknownNodeKind(String),
 }
 
 impl From<ASTError> for ShaclParserError {

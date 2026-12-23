@@ -65,9 +65,12 @@ impl IRComponent {
     // TODO - Update comment to match current behaviour
     pub fn compile(component: &ASTComponent, ast: &ASTSchema, ir: &mut IRSchema) -> Result<Self, IRError> {
         let result = match component.clone() {
-            ASTComponent::Class(object) => IRComponent::Class(Class::new(object)),
-            ASTComponent::Datatype(iri) => IRComponent::Datatype(Datatype::new(convert_iri_ref(iri)?)),
-            ASTComponent::NodeKind(nk) => IRComponent::NodeKind(Nodekind::new(nk)),
+            ASTComponent::Class(classes) => IRComponent::Class(Class::new(classes)),
+            ASTComponent::Datatype(iris) => {
+                let datatypes = iris.into_iter().map(convert_iri_ref).collect::<Result<_, _>>()?;
+                IRComponent::Datatype(Datatype::new(datatypes))
+            },
+            ASTComponent::NodeKind(node_kinds) => IRComponent::NodeKind(Nodekind::new(node_kinds)),
             ASTComponent::MinCount(n) => IRComponent::MinCount(MinCount::new(n)),
             ASTComponent::MaxCount(n) => IRComponent::MaxCount(MaxCount::new(n)),
             ASTComponent::MinExclusive(lit) => IRComponent::MinExclusive(MinExclusive::new(lit)),
@@ -193,18 +196,19 @@ impl IRComponent {
         shape_map: &HashMap<ShapeLabelIdx, IRShape>,
     ) -> Result<(), IRError> {
         match self {
-            IRComponent::Class(c) => register_term(&c.class_rule().clone().into(), ShaclVocab::sh_class(), id, graph),
-            IRComponent::Datatype(iri) => register_iri(iri.datatype(), ShaclVocab::sh_datatype(), id, graph),
+            IRComponent::Class(c) => register_iris(c.classes(), ShaclVocab::sh_class(), id, graph),
+            IRComponent::Datatype(d) => register_iris(d.datatypes(), ShaclVocab::sh_datatype(), id, graph),
             IRComponent::NodeKind(nk) => {
-                let iri = match nk.node_kind() {
-                    NodeKind::Iri => ShaclVocab::sh_iri_ref(),
-                    NodeKind::Lit => ShaclVocab::sh_literal_ref(),
-                    NodeKind::BNode => ShaclVocab::sh_blank_node_ref(),
-                    NodeKind::BNodeOrIri => ShaclVocab::sh_blank_node_or_iri_ref(),
-                    NodeKind::BNodeOrLit => ShaclVocab::sh_blank_node_or_literal_ref(),
-                    NodeKind::IriOrLit => ShaclVocab::sh_iri_or_literal_ref(),
-                };
-                register_iri(iri, ShaclVocab::sh_node_kind(), id, graph)
+                let iris = nk.node_kinds().iter().map(|node_kind| match node_kind {
+                    NodeKind::Iri => ShaclVocab::sh_iri(),
+                    NodeKind::Lit => ShaclVocab::sh_literal(),
+                    NodeKind::BNode => ShaclVocab::sh_blank_node(),
+                    NodeKind::BNodeOrIri => ShaclVocab::sh_blank_node_or_iri(),
+                    NodeKind::BNodeOrLit => ShaclVocab::sh_blank_node_or_literal(),
+                    NodeKind::IriOrLit => ShaclVocab::sh_iri_or_literal(),
+                    NodeKind::TripleTerm => ShaclVocab::sh_triple_term(),
+                });
+                register_iris(&iris.collect::<Vec<_>>(), ShaclVocab::sh_node_kind(), id, graph)
             },
             IRComponent::MinCount(mc) => {
                 register_integer(mc.min_count() as isize, ShaclVocab::sh_min_count(), id, graph)
@@ -511,6 +515,14 @@ fn register_literal<RDF: BuildRDF>(
 
 fn register_iri<RDF: BuildRDF>(value: &IriS, predicate: IriS, node: &Object, graph: &mut RDF) -> Result<(), IRError> {
     register_term(&value.clone().into(), predicate, node, graph)
+}
+
+/// Writes a parameter whose value is an IRI or a list of them.
+fn register_iris<RDF: BuildRDF>(iris: &[IriS], predicate: IriS, node: &Object, graph: &mut RDF) -> Result<(), IRError> {
+    match iris {
+        [iri] => register_iri(iri, predicate, node, graph),
+        _ => register_list(iris.iter().cloned().map(Object::Iri), predicate, node, graph),
+    }
 }
 
 fn register_list<RDF: BuildRDF>(

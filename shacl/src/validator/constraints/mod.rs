@@ -8,8 +8,8 @@ mod test;
 
 use crate::error::ValidationError;
 use crate::ir::components::{
-    And, Datatype, Deactivated, Expression, HasValue, In, LanguageIn, MaxCount, MinCount, Node, NodeByExpression, Not,
-    Or, QualifiedValueShape, SubsetOf, UniqueLang, Xone,
+    And, Datatype, Deactivated, Expression, HasValue, In, LanguageIn, MaxCount, MinCount, Node, NodeByExpression,
+    Nodekind, Not, Or, QualifiedValueShape, SubsetOf, UniqueLang, Xone,
 };
 use crate::ir::{IRComponent, IRSchema, IRShape};
 use crate::types::MessageMap;
@@ -147,6 +147,7 @@ impl_validators_via_validate!(QualifiedValueShape);
 impl_validators_via_validate!(LanguageIn);
 impl_validators_via_validate!(UniqueLang);
 impl_validators_via_validate!(Datatype);
+impl_validators_via_validate!(Nodekind);
 impl_validators_via_validate!(SubsetOf);
 impl_validators_via_validate!(Expression);
 impl_validators_via_validate!(NodeByExpression);

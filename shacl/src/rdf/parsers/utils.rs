@@ -60,6 +60,24 @@ pub(crate) fn take_steps(term: &impl Display, steps: &mut usize, n: usize) -> Re
     Ok(())
 }
 
+/// Parses the values that the focus node stands for: itself if it is an IRI, or the IRIs of the SHACL
+/// list that it is.
+pub(crate) fn iri_or_list<RDF: FocusRDF>(budget: Arc<ParseBudget>) -> impl RDFNodeParse<RDF, Output = Vec<IriS>> {
+    ApplyRdfParser::new(move |rdf: &mut RDF| {
+        let focus = rdf.get_focus().cloned().ok_or(RDFError::NoFocusNodeError)?;
+        let terms = if focus.is_iri() {
+            vec![focus]
+        } else {
+            list_with_budget(budget.clone()).parse_focused(rdf)?
+        };
+        let iris = terms.iter().map(|term| match RDF::term_as_object(term)? {
+            Object::Iri(iri) => Ok(iri),
+            _ => Err(RDFError::ExpectedIRIError { term: term.to_string() }),
+        });
+        iris.collect()
+    })
+}
+
 /// Parses the RDF list at the focus node, taking a step from `budget` for each member once the free
 /// ones run out, so a list shared by many shapes cannot multiply the work.
 pub(crate) fn list_with_budget<RDF: FocusRDF>(

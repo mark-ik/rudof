@@ -15,8 +15,8 @@ use std::sync::Arc;
 pub(crate) fn components<RDF: FocusRDF>(budget: Arc<ParseBudget>) -> impl RDFNodeParse<RDF, Output = Vec<Constraint>> {
     let parsers: Vec<Box<dyn RDFNodeParse<RDF, Output = Vec<Constraint>>>> = vec![
         // Value type
-        Box::new(constraint([ShaclVocab::sh_node_kind()], &budget, node_kind())),
-        Box::new(constraint([ShaclVocab::sh_datatype()], &budget, datatype())),
+        Box::new(node_kind(budget.clone())),
+        Box::new(datatype(budget.clone())),
         // Cardinality
         Box::new(constraint([ShaclVocab::sh_min_count()], &budget, min_count())),
         Box::new(constraint([ShaclVocab::sh_max_count()], &budget, max_count())),

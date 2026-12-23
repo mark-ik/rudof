@@ -12,9 +12,12 @@ use std::fmt::{Display, Formatter};
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub enum ASTComponent {
-    Class(Object),
-    Datatype(IriRef),
-    NodeKind(NodeKind),
+    /// The classes of which a value node has one.
+    Class(Vec<IriS>),
+    /// The datatypes of which a value node has one.
+    Datatype(Vec<IriRef>),
+    /// The node kinds of which a value node has one.
+    NodeKind(Vec<NodeKind>),
     MinCount(isize),
     MaxCount(isize),
     MinExclusive(ConcreteLiteral),
@@ -84,9 +87,9 @@ fn joined(values: impl IntoIterator<Item = impl Display>) -> String {
 impl Display for ASTComponent {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
-            ASTComponent::Class(o) => write!(f, "class({o})"),
-            ASTComponent::Datatype(iri) => write!(f, "datatype({iri})"),
-            ASTComponent::NodeKind(node) => write!(f, "nodeKind({node})"),
+            ASTComponent::Class(classes) => write!(f, "class({})", joined(classes)),
+            ASTComponent::Datatype(datatypes) => write!(f, "datatype({})", joined(datatypes)),
+            ASTComponent::NodeKind(node_kinds) => write!(f, "nodeKind({})", joined(node_kinds)),
             ASTComponent::MinCount(qty) => write!(f, "minCount({qty})"),
             ASTComponent::MaxCount(qty) => write!(f, "maxCount({qty})"),
             ASTComponent::MinExclusive(lit) => write!(f, "minExclusive({lit})"),

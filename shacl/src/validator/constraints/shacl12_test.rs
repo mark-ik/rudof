@@ -122,6 +122,9 @@ fn results(graph: &str) -> Vec<String> {
 
 fn summary(result: &ValidationResult) -> String {
     let local = |object: &Object| {
+        if matches!(object, Object::Triple { .. }) {
+            return "triple".to_owned();
+        }
         let text = object.to_string();
         text.rsplit(['#', '/']).next().unwrap().trim_end_matches('>').to_owned()
     };
@@ -231,4 +234,55 @@ fn a_sparql_constraint_declares_its_own_severity_and_deactivation() {
         constraint("sh:deactivated [ shnex:exists [ shnex:pathValues :q ] ] ;", "").len(),
         1
     );
+}
+
+#[test]
+fn a_list_of_classes_datatypes_or_node_kinds_allows_each_of_them() {
+    let graph = ":S a sh:NodeShape ; sh:targetNode :a ; sh:property :P1, :P2, :P3 .
+         :P1 sh:path :p ; sh:class ( :C :D ) .
+         :P2 sh:path :q ; sh:datatype ( xsd:integer rdf:langString ) .
+         :P3 sh:path :p, :q ; sh:nodeKind ( sh:IRI sh:TripleTerm ) .
+         :D1 rdfs:subClassOf :D .
+         :a :p :c, :d, :e, <<( :a :b :c )>> ; :q 1, \"x\"@en, \"x\", \"x\"^^xsd:integer .
+         :c a :C . :d a :D1 . :e a :E .";
+    // Two values of sh:path are not allowed, so sh:nodeKind has a shape for each property
+    let graph = graph.replace(
+        ":P3 sh:path :p, :q ;",
+        ":S sh:property :P4 . :P4 sh:path :q ; sh:nodeKind sh:Literal . :P3 sh:path :p ;",
+    );
+    assert_eq!(
+        results(&graph),
+        [
+            "a Class e Violation",
+            "a Class triple Violation",
+            "a Datatype \"x\" Violation",
+            "a Datatype \"x\"^^xsd:integer Violation",
+        ]
+    );
+    let kinds = |kinds: &str| {
+        let shape = format!(
+            ":S a sh:NodeShape ; sh:targetObjectsOf :p ; sh:nodeKind {kinds} .
+                :a :p :b, [], 1, <<( :a :b :c )>> ."
+        );
+        results(&shape).len()
+    };
+    assert_eq!(kinds("sh:TripleTerm"), 3);
+    assert_eq!(kinds("sh:BlankNodeOrIRI"), 2);
+    assert_eq!(kinds("( sh:BlankNode sh:IRI )"), 2);
+    assert_eq!(kinds("( sh:BlankNode sh:IRI sh:Literal sh:TripleTerm )"), 0);
+}
+
+#[test]
+fn a_value_type_that_is_not_an_iri_or_a_list_of_them_is_an_error() {
+    for constraint in [
+        "sh:class [ a rdfs:Class ]",
+        "sh:class ( :C 1 )",
+        "sh:datatype \"xsd:string\"",
+        "sh:nodeKind sh:Triple",
+        "sh:nodeKind ( sh:IRI :Node )",
+    ] {
+        let graph = format!("{PREFIXES} :S a sh:NodeShape ; sh:targetNode :a ; {constraint} .");
+        let rdf = RdfData::from_str(&graph, &RDFFormat::Turtle, None, &ReaderMode::Strict).unwrap();
+        assert!(ShaclParser::new(rdf).parse().is_err(), "{constraint}");
+    }
 }

@@ -414,12 +414,17 @@ fn logical_parts(component: &IRComponent) -> Option<(&'static str, Vec<ShapeLabe
     }
 }
 
+/// Alternatives in the same form as an inline `sh:or`.
+fn alternatives(names: impl Iterator<Item = impl Into<String>>) -> String {
+    names.map(Into::into).collect::<Vec<_>>().join(" OR ")
+}
+
 /// The text of a component that constrains the values themselves, as in `xsd:string` or `[:a :b]`.
 fn value_text(component: &IRComponent, pm: &PrefixMap) -> Option<String> {
     Some(match component {
-        IRComponent::Class(c) => c.class_rule().show_qualified(pm),
-        IRComponent::Datatype(d) => pm.qualify(d.datatype()),
-        IRComponent::NodeKind(k) => node_kind_text(k.node_kind()).to_owned(),
+        IRComponent::Class(c) => alternatives(c.classes().iter().map(|class| pm.qualify(class))),
+        IRComponent::Datatype(d) => alternatives(d.datatypes().iter().map(|datatype| pm.qualify(datatype))),
+        IRComponent::NodeKind(k) => alternatives(k.node_kinds().iter().map(node_kind_text)),
         IRComponent::In(i) => format!(
             "[{}]",
             i.values()
@@ -495,6 +500,7 @@ fn node_kind_text(kind: &NodeKind) -> &'static str {
         NodeKind::BNodeOrIri => "BlankNodeOrIRI",
         NodeKind::BNodeOrLit => "BlankNodeOrLiteral",
         NodeKind::IriOrLit => "IRIOrLiteral",
+        NodeKind::TripleTerm => "TripleTerm",
     }
 }
 

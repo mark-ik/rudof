@@ -291,15 +291,13 @@ impl Shacl2ShEx {
         })
     }
 
-    pub fn create_class_constraint(&self, cls: &Object) -> Result<ShapeExpr, Shacl2ShExError> {
+    /// The constraint that a node has one of `classes` as its `rdf:type`.
+    pub fn create_class_constraint(&self, classes: &[IriS]) -> Result<ShapeExpr, Shacl2ShExError> {
         let rdf_type = IriRef::iri(IriS::rdf_type());
-        let value = match cls {
-            Object::Iri(iri) => ValueSetValue::iri(IriRef::iri(iri.clone())),
-            Object::BlankNode(_) | Object::Literal(_) | Object::Triple { .. } => {
-                return Err(Shacl2ShExError::not_implemented("sh:class values that are not IRIs"));
-            },
-        };
-        let cls = NodeConstraint::new().with_values(vec![value]);
+        let values = classes
+            .iter()
+            .map(|class| ValueSetValue::iri(IriRef::iri(class.clone())));
+        let cls = NodeConstraint::new().with_values(values.collect());
         let te = TripleExpr::triple_constraint(None, None, rdf_type, Some(ShapeExpr::node_constraint(cls)), None, None);
         let se = ShapeExpr::shape(ShExShape::new(None, None, Some(te)));
         Ok(se)
@@ -313,12 +311,17 @@ impl Shacl2ShEx {
         match component {
             IRComponent::Class(cls) => {
                 // TODO: Converting Class components for {cls:?} doesn't match rdfs:subClassOf semantics of SHACL yet
-                let se = self.create_class_constraint(cls.class_rule())?;
+                let se = self.create_class_constraint(cls.classes())?;
                 Ok(se)
             },
-            IRComponent::Datatype(dt) => Ok(ShapeExpr::node_constraint(
-                NodeConstraint::new().with_datatype(dt.datatype().clone().into()),
-            )),
+            IRComponent::Datatype(dt) => {
+                let datatype =
+                    |dt: &IriS| ShapeExpr::node_constraint(NodeConstraint::new().with_datatype(dt.clone().into()));
+                Ok(match dt.datatypes() {
+                    [dt] => datatype(dt),
+                    datatypes => ShapeExpr::or(datatypes.iter().map(datatype).collect()),
+                })
+            },
             IRComponent::NodeKind(_) => Err(Shacl2ShExError::not_implemented("sh:nodeKind")),
             IRComponent::MinCount(_) => Err(Shacl2ShExError::not_implemented("sh:minCount")),
             IRComponent::MaxCount(_) => Err(Shacl2ShExError::not_implemented("sh:maxCount")),

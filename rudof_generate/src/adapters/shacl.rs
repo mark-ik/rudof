@@ -224,7 +224,10 @@ impl ShaclToUnified {
                 ASTShape::NodeShape(inline) if inline.property_shapes().is_empty() => {
                     match inline.components().as_slice() {
                         [ASTComponent::Node(target)] => UnifiedConstraint::ShapeReference(target.to_string()),
-                        [ASTComponent::Class(Object::Iri(class))] => UnifiedConstraint::Class(class.to_string()),
+                        [ASTComponent::Class(classes)] => match classes.as_slice() {
+                            [class] => UnifiedConstraint::Class(class.to_string()),
+                            _ => return None,
+                        },
                         _ => return None,
                     }
                 },
@@ -279,18 +282,23 @@ impl ShaclToUnified {
 
     fn convert_component(&self, component: &ASTComponent, constraints: &mut Vec<UnifiedConstraint>) -> bool {
         match component {
-            ASTComponent::Datatype(datatype) => {
-                constraints.push(UnifiedConstraint::Datatype(datatype.to_string()));
-                true
+            // Of a list of alternatives, the generated values take the first
+            ASTComponent::Datatype(datatypes) => {
+                constraints.extend(datatypes.first().map(|d| UnifiedConstraint::Datatype(d.to_string())));
+                !datatypes.is_empty()
             },
-            ASTComponent::NodeKind(node_kind) => {
-                let unified_nk = match *node_kind {
+            ASTComponent::NodeKind(node_kinds) => {
+                let Some(node_kind) = node_kinds.first() else {
+                    return false;
+                };
+                let unified_nk = match node_kind {
                     NodeKind::Iri => UnifiedNodeKind::Iri,
                     NodeKind::BNode => UnifiedNodeKind::BlankNode,
                     NodeKind::Lit => UnifiedNodeKind::Literal,
                     NodeKind::BNodeOrIri => UnifiedNodeKind::BlankNodeOrIri,
                     NodeKind::BNodeOrLit => UnifiedNodeKind::BlankNodeOrLiteral,
                     NodeKind::IriOrLit => UnifiedNodeKind::IriOrLiteral,
+                    NodeKind::TripleTerm => return false,
                 };
                 constraints.push(UnifiedConstraint::NodeKind(unified_nk));
                 true
@@ -353,9 +361,9 @@ impl ShaclToUnified {
                 constraints.push(UnifiedConstraint::ShapeReference(shape.to_string()));
                 true
             },
-            ASTComponent::Class(Object::Iri(class)) => {
-                constraints.push(UnifiedConstraint::Class(class.to_string()));
-                true
+            ASTComponent::Class(classes) => {
+                constraints.extend(classes.first().map(|class| UnifiedConstraint::Class(class.to_string())));
+                !classes.is_empty()
             },
             _ => {
                 // For other components, we might add basic string datatype
