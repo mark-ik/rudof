@@ -186,7 +186,7 @@ mod tests {
 
             :TestShape a sh:NodeShape ;
                 sh:deactivated [ shnex:exists [ shnex:pathValues :property1 ] ] ;
-                sh:minCount 1 .
+                sh:minLength 1 .
         "#;
 
         let shape = node_shape_of(shape, "http://example.org/TestShape");
@@ -195,7 +195,7 @@ mod tests {
             shape
                 .components()
                 .iter()
-                .any(|c| matches!(c, ASTComponent::MinCount(1))),
+                .any(|c| matches!(c, ASTComponent::MinLength(1))),
             "components parsed after sh:deactivated were lost: {:?}",
             shape.components()
         );
@@ -301,7 +301,7 @@ mod tests {
         let members: String = (0..400).map(|j| format!(" :v{j}")).collect();
         for shape in [
             "sh:targetNode :a ; sh:in _:l",
-            "sh:targetNode :a ; sh:languageIn _:l",
+            "sh:targetNode :a ; sh:languageIn _:t",
             "sh:targetNode :a ; sh:and _:l",
             "sh:targetNode :a ; sh:or _:l",
             "sh:targetNode :a ; sh:xone _:l",
@@ -309,7 +309,11 @@ mod tests {
             // Not a shape, but each list is read when looking for the shapes in it
             "sh:or [ rdf:first :v ; rdf:rest _:l ]",
         ] {
-            let mut shapes = format!("{PATH_PREFIXES}_:l rdf:first :v ; rdf:rest ({members} ) .\n");
+            let tags = " \"en\"".repeat(400);
+            let mut shapes = format!(
+                "{PATH_PREFIXES}_:l rdf:first :v ; rdf:rest ({members} ) .\n\
+                 _:t rdf:first \"en\" ; rdf:rest ({tags} ) .\n"
+            );
             for i in 0..400 {
                 shapes.push_str(&format!(":S{i} {shape} .\n"));
             }

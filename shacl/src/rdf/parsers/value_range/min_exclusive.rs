@@ -1,10 +1,18 @@
 use crate::ast::ASTComponent;
+use crate::rdf::parsers::constraint::{Constraint, constraint_of_one_value};
+use crate::rdf::parsers::utils::{term_as, term_to_concrete_literal};
 use rudof_rdf::rdf_core::FocusRDF;
-use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::LiteralsPropertyParser;
+use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::ParseBudget;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
 use rudof_rdf::rdf_core::vocabs::ShaclVocab;
+use std::sync::Arc;
 
-pub(crate) fn min_exclusive<RDF: FocusRDF>() -> impl RDFNodeParse<RDF, Output = Vec<ASTComponent>> {
-    LiteralsPropertyParser::new(ShaclVocab::sh_min_exclusive())
-        .map(|ns| ns.into_iter().map(ASTComponent::MinExclusive).collect())
+pub(crate) fn min_exclusive<RDF: FocusRDF>(
+    budget: Arc<ParseBudget>,
+) -> impl RDFNodeParse<RDF, Output = Vec<Constraint>> {
+    constraint_of_one_value(
+        ShaclVocab::sh_min_exclusive(),
+        budget,
+        term_as(term_to_concrete_literal::<RDF>).map(ASTComponent::MinExclusive),
+    )
 }

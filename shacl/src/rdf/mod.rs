@@ -3,6 +3,8 @@
 
 pub(crate) mod error;
 pub(crate) mod instances;
+#[cfg(test)]
+mod malformed_test;
 mod parameters;
 mod parser;
 mod parsers;

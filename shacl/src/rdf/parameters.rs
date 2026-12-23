@@ -57,6 +57,18 @@ pub(crate) fn parameters() -> impl Iterator<Item = IriS> {
     .map(|parameter: fn() -> IriS| parameter())
 }
 
+/// The parameters that a node shape cannot have.
+pub(crate) fn property_shape_parameters() -> [IriS; 6] {
+    [
+        ShaclVocab::sh_min_count(),
+        ShaclVocab::sh_max_count(),
+        ShaclVocab::sh_unique_lang(),
+        ShaclVocab::sh_less_than(),
+        ShaclVocab::sh_less_than_or_equals(),
+        ShaclVocab::sh_qualified_value_shape(),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::parameters;
@@ -109,6 +121,7 @@ mod tests {
             {
                 "1"
             },
+            ShaclVocab::SH_PROPERTY => "[ sh:path :q ]",
             _ => ":o",
         }
     }

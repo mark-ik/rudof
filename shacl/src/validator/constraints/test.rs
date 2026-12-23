@@ -1315,15 +1315,15 @@ prefix : <http://example.org/>
     fn ill_formed_terms_are_errors_not_panics() {
         for (shapes, conforms) in [
             (":S sh:targetNode _:b ; sh:class :C .", true),
-            (":S sh:targetNode :a ; sh:languageIn ( \"1\" :x ) .", false),
             (":S sh:targetNode \"x\" ; sh:disjoint :p .", true),
             (":S sh:targetNode :a ; sh:in ( :a <<( :a :b :c )>> _:b ) .", true),
+            (":S sh:targetNode :a ; sh:hasValue <<( :a :p :b )>> .", false),
         ] {
             let graph = format!("{PREFIXES}{shapes}\n:a :p :b .\n");
             assert_eq!(try_validate(&graph).unwrap().conforms(), conforms, "{shapes}");
         }
 
-        let shapes = ":S sh:targetNode :a ; sh:hasValue <<( :a :p :b )>> .";
+        let shapes = ":S sh:targetNode :a ; sh:languageIn ( \"1\" :x ) .";
         assert!(try_validate(&format!("{PREFIXES}{shapes}\n")).is_err());
     }
 

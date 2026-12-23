@@ -5,7 +5,7 @@ use prefixmap::{IriRef, PrefixMap};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::SHACLPath;
 use rudof_rdf::rdf_core::term::Object;
-use rudof_rdf::rdf_core::term::literal::{ConcreteLiteral, Lang};
+use rudof_rdf::rdf_core::term::literal::ConcreteLiteral;
 use rudof_rdf::rdf_core::vocabs::ShaclVocab;
 use std::collections::HashSet;
 use std::fmt::{Display, Formatter};
@@ -32,7 +32,7 @@ pub enum ASTComponent {
     },
     UniqueLang(bool),
     SingleLine(bool),
-    LanguageIn(Vec<Lang>),
+    LanguageIn(Vec<String>),
     MemberShape(Object),
     MinListLength(usize),
     MaxListLength(usize),

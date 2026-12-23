@@ -19,16 +19,16 @@ pub(crate) fn components<RDF: FocusRDF>(budget: Arc<ParseBudget>) -> impl RDFNod
         Box::new(node_kind(budget.clone())),
         Box::new(datatype(budget.clone())),
         // Cardinality
-        Box::new(constraint([ShaclVocab::sh_min_count()], &budget, min_count())),
-        Box::new(constraint([ShaclVocab::sh_max_count()], &budget, max_count())),
+        Box::new(min_count(budget.clone())),
+        Box::new(max_count(budget.clone())),
         // Value range
-        Box::new(constraint([ShaclVocab::sh_min_inclusive()], &budget, min_inclusive())),
-        Box::new(constraint([ShaclVocab::sh_min_exclusive()], &budget, min_exclusive())),
-        Box::new(constraint([ShaclVocab::sh_max_inclusive()], &budget, max_inclusive())),
-        Box::new(constraint([ShaclVocab::sh_max_exclusive()], &budget, max_exclusive())),
+        Box::new(min_inclusive(budget.clone())),
+        Box::new(min_exclusive(budget.clone())),
+        Box::new(max_inclusive(budget.clone())),
+        Box::new(max_exclusive(budget.clone())),
         // String based
-        Box::new(constraint([ShaclVocab::sh_min_length()], &budget, min_length())),
-        Box::new(constraint([ShaclVocab::sh_max_length()], &budget, max_length())),
+        Box::new(min_length(budget.clone())),
+        Box::new(max_length(budget.clone())),
         Box::new(constraint(
             [ShaclVocab::sh_pattern(), ShaclVocab::sh_flags()],
             &budget,
@@ -36,7 +36,7 @@ pub(crate) fn components<RDF: FocusRDF>(budget: Arc<ParseBudget>) -> impl RDFNod
         )),
         Box::new(single_line(budget.clone())),
         Box::new(language_in(budget.clone())),
-        Box::new(constraint([ShaclVocab::sh_unique_lang()], &budget, unique_lang())),
+        Box::new(unique_lang(budget.clone())),
         // List constraint components - SHACL 1.2
         Box::new(member_shape(budget.clone())),
         Box::new(min_list_length(budget.clone())),

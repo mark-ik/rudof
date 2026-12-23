@@ -3,12 +3,12 @@
 use crate::ast::ASTComponent;
 use crate::rdf::parsers::constraint::{Constraint, constraint_of_one_value};
 use crate::rdf::parsers::shape_based::constraint_per_shape;
+use crate::rdf::parsers::utils::{term_as, term_is_true, term_to_count};
 use rudof_iri::IriS;
-use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{BooleanParser, ParseBudget, TermParser};
-use rudof_rdf::rdf_core::parser::rdf_node_parser::utils::term_to_int;
+use rudof_rdf::rdf_core::FocusRDF;
+use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::ParseBudget;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
 use rudof_rdf::rdf_core::vocabs::ShaclVocab;
-use rudof_rdf::rdf_core::{FocusRDF, RDFError};
 use std::sync::Arc;
 
 pub(crate) fn member_shape<RDF: FocusRDF>(
@@ -34,17 +34,7 @@ fn list_length<RDF: FocusRDF>(
     budget: Arc<ParseBudget>,
     component: fn(usize) -> ASTComponent,
 ) -> impl RDFNodeParse<RDF, Output = Vec<Constraint>> {
-    constraint_of_one_value(
-        parameter,
-        budget,
-        TermParser::new().flat_map(move |term| {
-            let length = term_to_int::<RDF>(&term)?;
-            let length = usize::try_from(length).map_err(|_| RDFError::DefaultError {
-                msg: format!("A list cannot have {length} members"),
-            })?;
-            Ok(component(length))
-        }),
-    )
+    constraint_of_one_value(parameter, budget, term_as(term_to_count::<RDF>).map(component))
 }
 
 pub(crate) fn unique_members<RDF: FocusRDF>(
@@ -53,6 +43,6 @@ pub(crate) fn unique_members<RDF: FocusRDF>(
     constraint_of_one_value(
         ShaclVocab::sh_unique_members(),
         budget,
-        BooleanParser::new().map(ASTComponent::UniqueMembers),
+        term_as(term_is_true::<RDF>).map(ASTComponent::UniqueMembers),
     )
 }

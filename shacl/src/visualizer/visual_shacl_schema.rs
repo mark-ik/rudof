@@ -514,10 +514,7 @@ fn param_text(component: &IRComponent, pm: &PrefixMap) -> Option<String> {
             let properties: Vec<_> = c.properties().iter().map(|property| pm.qualify(property)).collect();
             format!("uniqueValuesFor=[{}]", properties.join(" "))
         },
-        IRComponent::LanguageIn(c) => format!(
-            "languageIn=[{}]",
-            c.langs().iter().map(|l| l.to_string()).collect::<Vec<_>>().join(" ")
-        ),
+        IRComponent::LanguageIn(c) => format!("languageIn=[{}]", c.langs().join(" ")),
         IRComponent::Equals(c) => format!("equals={}", path_text(c.path(), pm)),
         IRComponent::Disjoint(c) => format!("disjoint={}", path_text(c.path(), pm)),
         IRComponent::LessThan(c) => format!("lessThan={}", path_text(c.path(), pm)),

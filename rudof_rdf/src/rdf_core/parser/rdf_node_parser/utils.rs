@@ -1,7 +1,7 @@
 use crate::rdf_core::vocabs::RdfVocab;
 use crate::rdf_core::{
     FocusRDF, RDFError,
-    parser::rdf_node_parser::{RDFNodeParse, constructors::SingleValuePropertyParser},
+    parser::rdf_node_parser::{RDFNodeParse, constructors::NonEmptyValuesPropertyParser},
     term::{
         Iri, IriOrBlankNode,
         literal::{ConcreteLiteral, Literal, NumericLiteral},
@@ -309,21 +309,8 @@ where
             return Ok(result);
         }
 
-        let first = SingleValuePropertyParser::new(RdfVocab::rdf_first())
-            .parse_focused(rdf)
-            .map_err(|e| RDFError::PropertyNotFoundError {
-                property: RdfVocab::RDF_FIRST.to_owned(),
-                subject: focus.to_string(),
-                err: Box::new(e),
-            })?;
-
-        let rest = SingleValuePropertyParser::new(RdfVocab::rdf_rest())
-            .parse_focused(rdf)
-            .map_err(|e| RDFError::PropertyNotFoundError {
-                property: RdfVocab::RDF_REST.to_owned(),
-                subject: focus.to_string(),
-                err: Box::new(e),
-            })?;
+        let first = list_property(rdf, &focus, RdfVocab::rdf_first())?;
+        let rest = list_property(rdf, &focus, RdfVocab::rdf_rest())?;
 
         // Cycle detection
         if !visited.insert(rest.clone()) {
@@ -332,6 +319,26 @@ where
 
         result.push(first);
         rdf.set_focus(&rest);
+    }
+}
+
+/// The value of `property`, which each node of a well-formed list has one of.
+fn list_property<RDF>(rdf: &mut RDF, node: &RDF::Term, property: IriS) -> Result<RDF::Term, RDFError>
+where
+    RDF: FocusRDF,
+{
+    let not_found = |error| RDFError::PropertyNotFoundError {
+        property: property.to_string(),
+        subject: node.to_string(),
+        err: Box::new(error),
+    };
+    let values = NonEmptyValuesPropertyParser::new(property.clone()).parse_focused(rdf);
+    let mut values = values.map_err(not_found)?.into_iter();
+    match (values.next(), values.next()) {
+        (Some(value), None) => Ok(value),
+        _ => Err(RDFError::DefaultError {
+            msg: format!("The list node {node} has more than one value for {property}"),
+        }),
     }
 }
 

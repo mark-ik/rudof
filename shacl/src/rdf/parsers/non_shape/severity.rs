@@ -1,16 +1,14 @@
+use crate::rdf::parsers::constraint::one_value_as;
 use crate::types::Severity;
 use rudof_rdf::rdf_core::FocusRDF;
-use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::SingleIriPropertyParser;
-use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
+use rudof_rdf::rdf_core::parser::rdf_node_parser::RDFNodeParse;
+use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::ApplyRdfParser;
+use rudof_rdf::rdf_core::parser::rdf_node_parser::utils::term_to_iri;
 use rudof_rdf::rdf_core::vocabs::ShaclVocab;
 
-pub(crate) fn severity<RDF: FocusRDF>() -> impl RDFNodeParse<RDF, Output = Severity> {
-    SingleIriPropertyParser::new(ShaclVocab::sh_severity()).map(|iri| match iri.as_str() {
-        ShaclVocab::SH_VIOLATION => Severity::Violation,
-        ShaclVocab::SH_WARNING => Severity::Warning,
-        ShaclVocab::SH_INFO => Severity::Info,
-        ShaclVocab::SH_DEBUG => Severity::Debug,
-        ShaclVocab::SH_TRACE => Severity::Trace,
-        _ => Severity::Generic(iri),
+pub(crate) fn severity<RDF: FocusRDF>() -> impl RDFNodeParse<RDF, Output = Option<Severity>> {
+    ApplyRdfParser::new(|rdf: &mut RDF| {
+        let severity = one_value_as(rdf, &ShaclVocab::sh_severity(), term_to_iri::<RDF>)?;
+        Ok(severity.as_ref().map(Severity::from))
     })
 }

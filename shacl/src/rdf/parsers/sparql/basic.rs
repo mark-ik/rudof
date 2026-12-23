@@ -1,5 +1,5 @@
 use crate::ast::ASTComponent;
-use crate::rdf::parsers::constraint::{Constraint, add_declarations, overrides_of};
+use crate::rdf::parsers::constraint::{Constraint, add_declarations, one_value_as, overrides_of};
 use crate::rdf::parsers::non_shape::message;
 use crate::types::Overrides;
 use prefixmap::PrefixMap;
@@ -7,6 +7,7 @@ use rudof_iri::IriS;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{
     ParseBudget, SingleBoolPropertyParser, SingleStringPropertyParser, ValuesPropertyParser,
 };
+use rudof_rdf::rdf_core::parser::rdf_node_parser::utils::term_to_string;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
 use rudof_rdf::rdf_core::vocabs::{OwlVocab, ShaclVocab};
 use rudof_rdf::rdf_core::{FocusRDF, RDFError};
@@ -29,9 +30,9 @@ impl<RDF: FocusRDF> RDFNodeParse<RDF> for BasicSparqlConstraintParser<RDF> {
         for node in constraint_nodes {
             rdf.set_focus(&node);
 
-            let select = SingleStringPropertyParser::new(ShaclVocab::sh_select()).parse_focused(rdf)?;
+            let select = query_at(rdf, &ShaclVocab::sh_select())?;
 
-            let message = message().optional().parse_focused(rdf)?;
+            let message = message().parse_focused(rdf)?;
 
             let deactivated = SingleBoolPropertyParser::new(ShaclVocab::sh_deactivated())
                 .optional()
@@ -64,6 +65,14 @@ impl<RDF: FocusRDF> RDFNodeParse<RDF> for BasicSparqlConstraintParser<RDF> {
         rdf.set_focus(&fshape);
         Ok(result)
     }
+}
+
+/// The one query that the focus node holds with `property`.
+pub(super) fn query_at<RDF: FocusRDF>(rdf: &RDF, property: &IriS) -> Result<String, RDFError> {
+    one_value_as(rdf, property, term_to_string::<RDF>)?.ok_or_else(|| RDFError::NoValuesPredicateError {
+        node: rdf.get_focus().map(ToString::to_string).unwrap_or_default(),
+        pred: property.to_string(),
+    })
 }
 
 pub(super) fn prefixes_at<RDF: FocusRDF>(rdf: &mut RDF, node: &RDF::Term) -> Result<Option<PrefixMap>, RDFError> {

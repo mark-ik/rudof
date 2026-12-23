@@ -27,12 +27,13 @@ mod var;
 
 pub(crate) use expr::{NodeExprsPropertyParser, node_expr_from_term};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::ast::ASTNodeExpr;
 use rudof_iri::IriS;
-use rudof_rdf::rdf_core::parser::rdf_node_parser::RDFNodeParse;
-use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::ListParser;
+use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{ListParser, ParseBudget};
 use rudof_rdf::rdf_core::parser::rdf_node_parser::utils::term_to_int;
+use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
 use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::vocabs::ShaclNodeExprVocab;
 use rudof_rdf::rdf_core::{FocusRDF, RDFError, Rdf};
@@ -114,4 +115,17 @@ fn to_object<RDF: FocusRDF>(term: &RDF::Term) -> Result<Object, RDFError> {
     term.clone()
         .try_into()
         .map_err(|_| RDFError::FailedTermToObjectError { term: term.to_string() })
+}
+
+/// Parses the node expression that `property` of the focus node holds, which can have one value at most.
+pub(crate) fn single_node_expr<RDF: FocusRDF>(
+    property: IriS,
+    budget: Arc<ParseBudget>,
+) -> impl RDFNodeParse<RDF, Output = Option<ASTNodeExpr>> {
+    NodeExprsPropertyParser::new(property.clone(), budget).flat_map(move |mut exprs| match exprs.len() {
+        0 | 1 => Ok(exprs.pop().map(|(_, expr)| expr)),
+        n => Err(RDFError::DefaultError {
+            msg: format!("A node has at most one value for {property}, found {n}"),
+        }),
+    })
 }

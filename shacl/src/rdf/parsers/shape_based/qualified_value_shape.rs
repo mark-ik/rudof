@@ -1,13 +1,13 @@
 use crate::ast::ASTComponent;
-use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{
-    ObjectsPropertyParser, SingleBoolPropertyParser, SingleIntegerPropertyParser,
-};
-use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
+use crate::rdf::parsers::constraint::one_value_as;
+use crate::rdf::parsers::utils::term_is_true;
+use rudof_rdf::rdf_core::parser::rdf_node_parser::RDFNodeParse;
+use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::ApplyRdfParser;
+use rudof_rdf::rdf_core::parser::rdf_node_parser::utils::term_to_int;
 use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::term::literal::ConcreteLiteral;
 use rudof_rdf::rdf_core::vocabs::ShaclVocab;
 use rudof_rdf::rdf_core::{FocusRDF, RDFError, SHACLPath};
-use std::collections::HashSet;
 use std::marker::PhantomData;
 
 /// This parser gets the siblings of a focus node
@@ -58,20 +58,21 @@ impl<RDF: FocusRDF> RDFNodeParse<RDF> for QualifiedValueShapeSiblings<RDF> {
 }
 
 pub(crate) fn qualified_value_shape<RDF: FocusRDF>() -> impl RDFNodeParse<RDF, Output = Vec<ASTComponent>> {
-    ObjectsPropertyParser::new(ShaclVocab::sh_qualified_value_shape())
-        .then(|qvs| parse_qualified_value_shape::<RDF>(qvs.into_iter().collect()))
-}
-
-fn qualified_value_shape_disjoint_parser<RDF: FocusRDF>() -> impl RDFNodeParse<RDF, Output = Option<bool>> {
-    SingleBoolPropertyParser::new(ShaclVocab::sh_qualified_value_shapes_disjoint()).optional()
-}
-
-fn qualified_min_count_parser<RDF: FocusRDF>() -> impl RDFNodeParse<RDF, Output = Option<isize>> {
-    SingleIntegerPropertyParser::new(ShaclVocab::sh_qualified_min_count()).optional()
-}
-
-fn qualified_max_count_parser<RDF: FocusRDF>() -> impl RDFNodeParse<RDF, Output = Option<isize>> {
-    SingleIntegerPropertyParser::new(ShaclVocab::sh_qualified_max_count()).optional()
+    let siblings = qualified_value_shape_siblings();
+    ApplyRdfParser::new(move |rdf: &mut RDF| {
+        let Some(shape) = one_value_as(rdf, &ShaclVocab::sh_qualified_value_shape(), RDF::term_as_object)? else {
+            return Ok(Vec::new());
+        };
+        let count = |parameter| one_value_as(rdf, &parameter, term_to_int::<RDF>);
+        let disjoint = ShaclVocab::sh_qualified_value_shapes_disjoint();
+        Ok(vec![ASTComponent::QualifiedValueShape {
+            shape,
+            q_min_count: count(ShaclVocab::sh_qualified_min_count())?,
+            q_max_count: count(ShaclVocab::sh_qualified_max_count())?,
+            disjoint: one_value_as(rdf, &disjoint, term_is_true::<RDF>)?,
+            siblings: siblings.parse_focused(rdf)?,
+        }])
+    })
 }
 
 fn qualified_value_shape_siblings<RDF: FocusRDF>() -> QualifiedValueShapeSiblings<RDF> {
@@ -82,43 +83,4 @@ fn qualified_value_shape_siblings<RDF: FocusRDF>() -> QualifiedValueShapeSibling
             SHACLPath::iri(ShaclVocab::sh_qualified_value_shape()),
         ]),
     }
-}
-
-fn parse_qualified_value_shape<RDF: FocusRDF>(
-    qvs: HashSet<Object>,
-) -> impl RDFNodeParse<RDF, Output = Vec<ASTComponent>> {
-    qualified_value_shape_disjoint_parser()
-        .and(qualified_min_count_parser())
-        .and(qualified_max_count_parser())
-        .and(qualified_value_shape_siblings())
-        .flat_map(move |(((maybe_disjoint, maybe_mins), maybe_maxs), siblings)| {
-            Ok(build_qualified_shape(
-                qvs.clone(),
-                maybe_disjoint,
-                maybe_mins,
-                maybe_maxs,
-                siblings,
-            ))
-        })
-}
-
-fn build_qualified_shape(
-    terms: HashSet<Object>,
-    disjoint: Option<bool>,
-    q_min_count: Option<isize>,
-    q_max_count: Option<isize>,
-    siblings: Vec<Object>,
-) -> Vec<ASTComponent> {
-    let mut result = Vec::new();
-    for term in terms {
-        let shape = ASTComponent::QualifiedValueShape {
-            shape: term,
-            q_min_count,
-            q_max_count,
-            disjoint,
-            siblings: siblings.clone(),
-        };
-        result.push(shape);
-    }
-    result
 }

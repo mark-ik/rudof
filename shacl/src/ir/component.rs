@@ -269,7 +269,7 @@ impl IRComponent {
             IRComponent::UniqueLang(ul) => register_boolean(ul.unique_lang(), ShaclVocab::sh_unique_lang(), id, graph),
             IRComponent::SingleLine(sl) => register_boolean(sl.single_line(), ShaclVocab::sh_single_line(), id, graph),
             IRComponent::LanguageIn(li) => {
-                let langs = li.langs().iter().map(|l| ConcreteLiteral::str(&l.to_string()));
+                let langs = li.langs().iter().map(|range| ConcreteLiteral::str(range));
                 register_list(langs.map(Object::Literal), ShaclVocab::sh_language_in(), id, graph)
             },
             IRComponent::MemberShape(ms) => {
@@ -310,10 +310,8 @@ impl IRComponent {
                 }
                 register_boolean(true, ShaclVocab::sh_reification_required(), id, graph)
             },
-            IRComponent::HasValue(hv) => match hv.value() {
-                Object::Iri(iri) => register_iri(iri, ShaclVocab::sh_has_value(), id, graph),
-                Object::Literal(lit) => register_literal(lit, ShaclVocab::sh_has_value(), id, graph),
-                _ => unreachable!(),
+            IRComponent::HasValue(hv) => {
+                register_term(&hv.value().clone().into(), ShaclVocab::sh_has_value(), id, graph)
             },
             IRComponent::In(i) => register_list(i.values().iter().cloned(), ShaclVocab::sh_in(), id, graph),
             IRComponent::RootClass(rc) => register_iris(rc.classes(), ShaclVocab::sh_root_class(), id, graph),

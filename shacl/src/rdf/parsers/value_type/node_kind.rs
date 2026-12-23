@@ -1,5 +1,5 @@
 use crate::ast::ASTComponent;
-use crate::rdf::parsers::constraint::{Constraint, constraint_per_value};
+use crate::rdf::parsers::constraint::{Constraint, constraint_of_one_value};
 use crate::rdf::parsers::utils::iri_or_list;
 use crate::types::NodeKind;
 use rudof_iri::IriS;
@@ -10,7 +10,7 @@ use rudof_rdf::rdf_core::{FocusRDF, RDFError};
 use std::sync::Arc;
 
 pub(crate) fn node_kind<RDF: FocusRDF>(budget: Arc<ParseBudget>) -> impl RDFNodeParse<RDF, Output = Vec<Constraint>> {
-    constraint_per_value(
+    constraint_of_one_value(
         ShaclVocab::sh_node_kind(),
         budget.clone(),
         iri_or_list(budget).flat_map(|iris| {

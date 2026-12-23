@@ -1,12 +1,13 @@
 use crate::types::Value;
 use prefixmap::IriRef;
 use rudof_iri::IriS;
-use rudof_rdf::rdf_core::parser::rdf_node_parser::RDFNodeParse;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{
-    ApplyRdfParser, ListParser, MIN_PARSE_STEPS, PARSE_STEPS_PER_TRIPLE, ParseBudget,
+    ApplyRdfParser, ListParser, MIN_PARSE_STEPS, PARSE_STEPS_PER_TRIPLE, ParseBudget, TermParser,
 };
+use rudof_rdf::rdf_core::parser::rdf_node_parser::utils::{term_to_bool, term_to_int, term_to_literal};
+use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
 use rudof_rdf::rdf_core::term::literal::ConcreteLiteral;
-use rudof_rdf::rdf_core::term::{Iri, Object, Term};
+use rudof_rdf::rdf_core::term::{Object, Term};
 use rudof_rdf::rdf_core::{FocusRDF, RDFError, Rdf};
 use std::fmt::Display;
 use std::sync::Arc;
@@ -21,28 +22,42 @@ pub(crate) fn terms_as_nodes<RDF: Rdf>(terms: Vec<RDF::Term>) -> Result<Vec<Obje
         .collect()
 }
 
-pub(crate) fn term_to_value<RDF: Rdf>(term: &RDF::Term, msg: &str) -> Result<Value, RDFError> {
-    if term.is_blank_node() {
-        Err(RDFError::ExpectedIriOrBlankNodeError {
-            term: term.to_string(),
-            error: msg.to_owned(),
-        })
-    } else if let Ok(iri) = RDF::term_as_iri(term) {
-        let iri: RDF::IRI = iri;
-        let iri_string = iri.as_str();
-        let iri_s = IriS::new_unchecked(iri_string);
-        Ok(Value::Iri(IriRef::Iri(iri_s)))
-    } else if let Ok(literal) = RDF::term_as_literal(term) {
-        let literal: RDF::Literal = literal;
-        let slit: ConcreteLiteral = literal.clone().try_into().map_err(|_| RDFError::LiteralAsSLiteral {
-            literal: literal.to_string(),
-        })?;
-        Ok(Value::Literal(slit))
-    } else {
-        Err(RDFError::DefaultError {
-            msg: format!("Unexpected term in {msg}: {term}"),
-        })
-    }
+pub(crate) fn term_to_value<RDF: Rdf>(term: &RDF::Term) -> Result<Value, RDFError> {
+    Ok(match RDF::term_as_object(term)? {
+        Object::Iri(iri) => Value::Iri(IriRef::Iri(iri)),
+        Object::Literal(literal) => Value::Literal(literal),
+        other => Value::Other(other),
+    })
+}
+
+pub(crate) fn term_to_concrete_literal<RDF: FocusRDF>(term: &RDF::Term) -> Result<ConcreteLiteral, RDFError> {
+    let literal = term_to_literal::<RDF>(term)?;
+    literal.clone().try_into().map_err(|_| RDFError::LiteralAsSLiteral {
+        literal: literal.to_string(),
+    })
+}
+
+/// Whether `term` is `true`, by which SHACL means that RDF term: `"1"^^xsd:boolean` activates no constraint.
+pub(crate) fn term_is_true<RDF: FocusRDF>(term: &RDF::Term) -> Result<bool, RDFError> {
+    term_to_bool::<RDF>(term).or_else(|error| match RDF::term_as_object(term)? {
+        Object::Literal(ConcreteLiteral::BooleanLiteral(_)) => Ok(false),
+        _ => Err(error),
+    })
+}
+
+/// Reads how many nodes there can be.
+pub(crate) fn term_to_count<RDF: FocusRDF>(term: &RDF::Term) -> Result<usize, RDFError> {
+    let count = term_to_int::<RDF>(term)?;
+    usize::try_from(count).map_err(|_| RDFError::DefaultError {
+        msg: format!("{count} is less than zero"),
+    })
+}
+
+/// Parses the focus node with `read`.
+pub(crate) fn term_as<RDF: FocusRDF, T>(
+    read: fn(&RDF::Term) -> Result<T, RDFError>,
+) -> impl RDFNodeParse<RDF, Output = T> {
+    TermParser::new().flat_map(move |term| read(&term))
 }
 
 /// Takes `n` of the `steps` left, for what parsing `term` has built. If fewer are left it takes them all,

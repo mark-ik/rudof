@@ -2,12 +2,12 @@
 //! the triples that hold its parameters: <https://www.w3.org/TR/shacl12-core/#severity>
 
 use crate::ast::{ASTComponent, ASTNodeExpr};
-use crate::rdf::parsers::node_expr::NodeExprsPropertyParser;
+use crate::rdf::parsers::node_expr::single_node_expr;
 use crate::rdf::parsers::non_shape::message;
 use crate::types::{Overrides, Severity};
 use rudof_iri::IriS;
+use rudof_rdf::rdf_core::parser::rdf_node_parser::RDFNodeParse;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::ParseBudget;
-use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
 use rudof_rdf::rdf_core::term::{Object, Triple};
 use rudof_rdf::rdf_core::vocabs::ShaclVocab;
 use rudof_rdf::rdf_core::{FocusRDF, RDFError};
@@ -58,7 +58,10 @@ impl<RDF: FocusRDF, P: RDFNodeParse<RDF, Output = ASTComponent>> RDFNodeParse<RD
         let mut constraints = Vec::new();
         for value in values {
             rdf.set_focus(&value);
-            let component = self.parser.parse_focused(rdf)?;
+            let component = self
+                .parser
+                .parse_focused(rdf)
+                .map_err(|error| malformed_value(&shape, &self.parameter, &value, &error))?;
             let overrides = overrides_of(rdf, &shape, [(self.parameter.clone(), value)], &self.budget)?;
             constraints.push((component, overrides));
         }
@@ -76,6 +79,24 @@ pub(crate) fn one_value<RDF: FocusRDF>(rdf: &RDF, parameter: &IriS) -> Result<Op
         return Err(more_than_one_value(shape, parameter));
     }
     Ok(value)
+}
+
+/// Like [`one_value`], as `read` reads the value.
+pub(crate) fn one_value_as<RDF: FocusRDF, T>(
+    rdf: &RDF,
+    parameter: &IriS,
+    read: fn(&RDF::Term) -> Result<T, RDFError>,
+) -> Result<Option<T>, RDFError> {
+    let shape = rdf.get_focus().ok_or(RDFError::NoFocusNodeError)?;
+    one_value(rdf, parameter)?
+        .map(|value| read(&value).map_err(|error| malformed_value(shape, parameter, &value, &error)))
+        .transpose()
+}
+
+fn malformed_value(shape: &impl Display, parameter: &IriS, value: &impl Display, error: &RDFError) -> RDFError {
+    RDFError::DefaultError {
+        msg: format!("{shape} cannot have {value} for {parameter}: {error}"),
+    }
 }
 
 fn more_than_one_value(shape: &impl Display, parameter: &IriS) -> RDFError {
@@ -203,18 +224,11 @@ pub(crate) fn add_declarations<RDF: FocusRDF>(
         }
     }
     rdf.set_focus(node);
-    if let Some(messages) = message().optional().parse_focused(rdf)? {
+    if let Some(messages) = message().parse_focused(rdf)? {
         overrides.message = Some(messages.merge(overrides.message.take().unwrap_or_default(), false));
     }
     rdf.set_focus(node);
-    let deactivated = NodeExprsPropertyParser::new(ShaclVocab::sh_deactivated(), budget.clone()).parse_focused(rdf)?;
-    if deactivated.len() > 1 {
-        return Err(RDFError::DefaultError {
-            msg: format!("{node} has more than one value for sh:deactivated"),
-        });
-    }
-    overrides
-        .deactivated
-        .extend(deactivated.into_iter().map(|(_, expr)| expr));
+    let deactivated = single_node_expr(ShaclVocab::sh_deactivated(), budget.clone()).parse_focused(rdf)?;
+    overrides.deactivated.extend(deactivated);
     Ok(())
 }

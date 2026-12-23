@@ -1,8 +1,8 @@
 use crate::ast::ASTComponent;
 use crate::rdf::parsers::constraint::{Constraint, one_value, overrides_of};
+use crate::rdf::parsers::utils::term_is_true;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::RDFNodeParse;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{ApplyRdfParser, ParseBudget};
-use rudof_rdf::rdf_core::parser::rdf_node_parser::utils::term_to_bool;
 use rudof_rdf::rdf_core::vocabs::ShaclVocab;
 use rudof_rdf::rdf_core::{FocusRDF, RDFError};
 use std::sync::Arc;
@@ -16,7 +16,7 @@ pub(crate) fn reifier_shape<RDF: FocusRDF>(
         let owner = rdf.get_focus().cloned().ok_or(RDFError::NoFocusNodeError)?;
         let required = one_value(rdf, &ShaclVocab::sh_reification_required())?;
         let reification_required = match &required {
-            Some(value) => term_to_bool::<RDF>(value)?,
+            Some(value) => term_is_true::<RDF>(value)?,
             None => false,
         };
         let mut constraints = Vec::new();

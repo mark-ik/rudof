@@ -33,9 +33,10 @@ impl<S: NeighsRDF + Debug> Validator<S> for LanguageIn {
                         None => true,
                         Some(lang) => {
                             let lang_str = lang.to_string().to_lowercase();
-                            !self.langs().iter().any(|l| {
-                                let l_str = l.to_string().to_lowercase();
-                                lang_str == l_str || lang_str.starts_with(&format!("{l_str}-"))
+                            !self.langs().iter().any(|range| {
+                                let range = range.to_lowercase();
+                                let rest = lang_str.strip_prefix(&range);
+                                range == "*" || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
                             })
                         },
                     };
@@ -44,11 +45,7 @@ impl<S: NeighsRDF + Debug> Validator<S> for LanguageIn {
             },
             &format!(
                 "LanguageIn constraint not satisfied. Expected one of {}",
-                self.langs()
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                self.langs().join(", ")
             ),
             maybe_path,
         )

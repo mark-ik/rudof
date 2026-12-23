@@ -1,23 +1,18 @@
 use crate::ast::ASTComponent;
-use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{SingleStringPropertyParser, StringsPropertyParser};
-use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
+use crate::rdf::parsers::constraint::one_value_as;
+use rudof_rdf::rdf_core::FocusRDF;
+use rudof_rdf::rdf_core::parser::rdf_node_parser::RDFNodeParse;
+use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::ApplyRdfParser;
+use rudof_rdf::rdf_core::parser::rdf_node_parser::utils::term_to_string;
 use rudof_rdf::rdf_core::vocabs::ShaclVocab;
-use rudof_rdf::rdf_core::{FocusRDF, RDFError};
 
 pub(crate) fn pattern<RDF: FocusRDF>() -> impl RDFNodeParse<RDF, Output = Vec<ASTComponent>> {
-    SingleStringPropertyParser::new(ShaclVocab::sh_flags())
-        .optional()
-        .then(move |maybe_flags| {
-            StringsPropertyParser::new(ShaclVocab::sh_pattern()).flat_map(move |strs| match strs.len() {
-                0 => Ok(Vec::new()),
-                1 => {
-                    let pattern = strs.first().unwrap().clone();
-                    let flags = maybe_flags.clone();
-                    Ok(vec![ASTComponent::Pattern { pattern, flags }])
-                },
-                _ => Err(RDFError::ParseFailError {
-                    msg: "Expected exactly one value for sh:pattern".to_owned(),
-                }),
-            })
-        })
+    ApplyRdfParser::new(|rdf: &mut RDF| {
+        let flags = one_value_as(rdf, &ShaclVocab::sh_flags(), term_to_string::<RDF>)?;
+        let pattern = one_value_as(rdf, &ShaclVocab::sh_pattern(), term_to_string::<RDF>)?;
+        Ok(pattern
+            .map(|pattern| ASTComponent::Pattern { pattern, flags })
+            .into_iter()
+            .collect())
+    })
 }

@@ -1,19 +1,18 @@
-use super::basic::prefixes_at;
+use super::basic::{prefixes_at, query_at};
 use crate::ast::ASTComponent;
 #[cfg(feature = "sparql-constraints")]
 use crate::ir::components::BasicSparql;
 use crate::ir::components::SparqlInvocation;
 use crate::rdf::error::ShaclParserError;
-use crate::rdf::parsers::constraint::{Constraint, overrides_of};
+use crate::rdf::parsers::constraint::{Constraint, one_value_as, overrides_of};
 use crate::rdf::parsers::non_shape::message;
+use crate::rdf::parsers::utils::term_is_true;
 use crate::types::MessageMap;
 use oxrdf::Variable;
 use prefixmap::PrefixMap;
 use rudof_iri::{IriS, iri};
-use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{
-    ParseBudget, SingleBoolPropertyParser, SingleStringPropertyParser,
-};
-use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
+use rudof_rdf::rdf_core::parser::rdf_node_parser::RDFNodeParse;
+use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::ParseBudget;
 use rudof_rdf::rdf_core::term::{Object, Triple};
 use rudof_rdf::rdf_core::vocabs::{OwlVocab, RdfVocab, ShaclVocab};
 use rudof_rdf::rdf_core::{FocusRDF, RDFError};
@@ -91,7 +90,7 @@ impl CustomComponents {
             };
             let parameters = parameters(rdf, &root_term)?;
             rdf.set_focus(&root_term);
-            let component_message = message().optional().parse_focused(rdf)?;
+            let component_message = message().parse_focused(rdf)?;
             for validator in ask.iter_mut().chain(&mut node).chain(&mut property) {
                 if validator.message.is_none() {
                     validator.message.clone_from(&component_message);
@@ -274,8 +273,8 @@ fn validators<RDF: FocusRDF>(
         } else {
             ShaclVocab::sh_select()
         };
-        let query = SingleStringPropertyParser::new(query_predicate).parse_focused(rdf)?;
-        let message = message().optional().parse_focused(rdf)?;
+        let query = query_at(rdf, &query_predicate)?;
+        let message = message().parse_focused(rdf)?;
         let prefixes = prefixes_at(rdf, &node)?;
         validators.push(Validator {
             ask,
@@ -312,8 +311,7 @@ fn parameters<RDF: FocusRDF>(rdf: &mut RDF, component: &RDF::Term) -> Result<BTr
             return Err(malformed(format!("reserved parameter name {name}")));
         }
         rdf.set_focus(&node);
-        let is_optional = !rdf.objects_for(&node, &optional.clone().into())?.is_empty()
-            && SingleBoolPropertyParser::new(optional.clone()).parse_focused(rdf)?;
+        let is_optional = one_value_as(rdf, &optional, term_is_true::<RDF>)?.unwrap_or(false);
         if parameters
             .insert(
                 name.clone(),

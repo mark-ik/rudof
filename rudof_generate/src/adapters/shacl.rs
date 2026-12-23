@@ -309,7 +309,7 @@ impl ShaclToUnified {
             },
             ASTComponent::LanguageIn(langs) => {
                 constraints.push(UnifiedConstraint::Language {
-                    tags: langs.iter().map(|l| l.as_str().to_owned()).collect(),
+                    tags: langs.clone(),
                     ranges: true,
                 });
                 true
@@ -348,12 +348,15 @@ impl ShaclToUnified {
             },
             ASTComponent::HasValue(value) => {
                 let unified_val = self.convert_value_to_unified_value(value);
-                constraints.push(UnifiedConstraint::HasValue(unified_val));
-                true
+                let is_supported = unified_val.is_some();
+                constraints.extend(unified_val.map(UnifiedConstraint::HasValue));
+                is_supported
             },
             ASTComponent::In(values) => {
-                let unified_vals: Vec<UnifiedValue> =
-                    values.iter().map(|v| self.convert_value_to_unified_value(v)).collect();
+                let unified_vals: Vec<UnifiedValue> = values
+                    .iter()
+                    .filter_map(|v| self.convert_value_to_unified_value(v))
+                    .collect();
                 constraints.push(UnifiedConstraint::In(unified_vals));
                 true
             },
@@ -378,12 +381,12 @@ impl ShaclToUnified {
         UnifiedValue::Literal(literal.lexical_form().to_string(), Some(literal.datatype().to_string()))
     }
 
-    fn convert_value_to_unified_value(&self, value: &Value) -> UnifiedValue {
+    /// Data is only generated with values that are IRIs or literals.
+    fn convert_value_to_unified_value(&self, value: &Value) -> Option<UnifiedValue> {
         match value {
-            Value::Iri(iri) => UnifiedValue::Iri(iri.to_string()),
-            Value::Literal(lit) => {
-                UnifiedValue::Literal(lit.lexical_form().to_string(), Some(lit.datatype().to_string()))
-            },
+            Value::Iri(iri) => Some(UnifiedValue::Iri(iri.to_string())),
+            Value::Literal(lit) => Some(self.convert_literal_to_value(lit)),
+            Value::Other(_) => None,
         }
     }
 }

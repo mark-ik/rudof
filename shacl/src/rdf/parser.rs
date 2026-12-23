@@ -2,14 +2,15 @@ use crate::ast::{ASTNodeExpr, ASTSchema, ASTShape};
 use crate::rdf::State;
 use crate::rdf::error::ShaclParserError;
 use crate::rdf::parameters::parameters;
+use crate::rdf::parsers::constraint::one_value;
 use crate::rdf::parsers::node_expr::node_expr_from_term;
 use crate::rdf::parsers::sparql::custom::CustomComponents;
 use crate::rdf::parsers::{list_with_budget, node_shape, parse_rules, property_shape};
 use crate::rdf::type_properties::type_properties;
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::parser::RDFParse;
-use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{ParseBudget, SuccessParser};
-use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
+use rudof_rdf::rdf_core::parser::rdf_node_parser::RDFNodeParse;
+use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{ApplyRdfParser, ParseBudget};
 use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::term::Triple;
 use rudof_rdf::rdf_core::vocabs::{ShaclNodeExprVocab, ShaclVocab};
@@ -268,8 +269,14 @@ fn term_to_subject<RDF: FocusRDF>(term: &RDF::Term, context: &str) -> Result<RDF
     })
 }
 
+/// Parses a property shape if the focus node has a `sh:path`, and a node shape otherwise.
 fn shape<RDF: FocusRDF + 'static>(budget: Arc<ParseBudget>) -> impl RDFNodeParse<RDF, Output = ASTShape> {
-    node_shape(budget.clone())
-        .then(move |ns| SuccessParser::new(ASTShape::NodeShape(Box::new(ns))))
-        .or(property_shape(budget).then(|ps| SuccessParser::new(ASTShape::PropertyShape(Box::new(ps)))))
+    let node_shape = node_shape(budget.clone());
+    let property_shape = property_shape(budget);
+    ApplyRdfParser::new(move |rdf: &mut RDF| {
+        Ok(match one_value(rdf, &ShaclVocab::sh_path())? {
+            Some(_) => ASTShape::PropertyShape(Box::new(property_shape.parse_focused(rdf)?)),
+            None => ASTShape::NodeShape(Box::new(node_shape.parse_focused(rdf)?)),
+        })
+    })
 }

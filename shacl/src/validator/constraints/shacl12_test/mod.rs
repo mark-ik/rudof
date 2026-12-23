@@ -4,6 +4,7 @@ mod closed;
 mod condition;
 mod explicit_target;
 mod reifier_shape;
+mod values;
 
 use crate::error::ValidationError;
 use crate::ir::IRSchema;
