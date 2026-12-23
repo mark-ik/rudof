@@ -1,6 +1,6 @@
 use crate::ast::{ASTPropertyShape, ASTSchema};
 use crate::ir::IRTarget;
-use crate::ir::component::IRComponent;
+use crate::ir::component::{IRComponent, add_negative_shape_edges, register_shape};
 use crate::ir::dg::{DependencyGraph, PosNeg};
 use crate::ir::error::IRError;
 use crate::ir::schema::IRSchema;
@@ -23,6 +23,7 @@ pub struct IRPropertyShape {
     components: Vec<IRComponent>,
     targets: Vec<IRTarget>,
     property_shapes: Vec<ShapeLabelIdx>,
+    conditions: Vec<ShapeLabelIdx>,
     overrides: ShapeOverrides<IRNodeExpr>,
     closed_info: ClosedInfo,
     deactivated: Option<IRNodeExpr>,
@@ -48,6 +49,7 @@ impl IRPropertyShape {
             components: Vec::new(),
             targets: Vec::new(),
             property_shapes: Vec::new(),
+            conditions: Vec::new(),
             overrides: ShapeOverrides::default(),
             closed_info,
             deactivated: None,
@@ -77,6 +79,12 @@ impl IRPropertyShape {
         self.property_shapes = property_shapes;
         self
     }
+    #[must_use]
+    pub fn with_conditions(mut self, conditions: Vec<ShapeLabelIdx>) -> Self {
+        self.conditions = conditions;
+        self
+    }
+
     #[must_use]
     pub fn with_overrides(mut self, overrides: ShapeOverrides<IRNodeExpr>) -> Self {
         self.overrides = overrides;
@@ -181,6 +189,11 @@ impl IRPropertyShape {
         &self.property_shapes
     }
 
+    /// The shapes that a focus node has to conform to, or else this shape is ignored for it.
+    pub fn conditions(&self) -> &Vec<ShapeLabelIdx> {
+        &self.conditions
+    }
+
     /// What single constraints of the shape declare for themselves.
     pub fn overrides(&self) -> &ShapeOverrides<IRNodeExpr> {
         &self.overrides
@@ -223,6 +236,8 @@ impl IRPropertyShape {
             compiled_prop_shapes.push(idx);
         }
 
+        let conditions = ir.register_shapes(shape.conditions().clone(), ast)?;
+
         let overrides = shape.overrides().try_map(|expr| IRNodeExpr::compile(expr, ast, ir))?;
 
         let closed_info = shape.get_closed_info(ast)?;
@@ -256,6 +271,7 @@ impl IRPropertyShape {
             .with_components(compiled_components)
             .with_targets(compiled_targets)
             .with_property_shapes(compiled_prop_shapes)
+            .with_conditions(conditions)
             .with_overrides(overrides)
             .with_deactivated(deactivated)
             .with_values(values)
@@ -348,6 +364,10 @@ impl IRPropertyShape {
             .iter()
             .try_for_each(|target| target.register(&self.id, graph, shapes_map))?;
 
+        self.conditions
+            .iter()
+            .try_for_each(|idx| register_shape(idx, ShaclVocab::sh_condition(), &self.id, graph, shapes_map))?;
+
         if let Some(severity) = &self.severity {
             graph
                 .add_triple::<_, _, IriS>(id.clone(), ShaclVocab::sh_severity(), severity.clone().into())
@@ -377,6 +397,11 @@ impl IRPropertyShape {
 
         for target in &self.targets {
             target.add_edges(idx, dg, posneg, ir, cache);
+        }
+
+        for condition in &self.conditions {
+            // A condition that fails makes this shape conform, so it is a negation in any context
+            add_negative_shape_edges(idx, condition, dg, posneg, ir, cache);
         }
 
         for expr in self.values.iter().chain(&self.default_value) {
@@ -440,6 +465,10 @@ impl Display for IRPropertyShape {
             for target in targets {
                 writeln!(f, " - {target}")?;
             }
+        }
+        if !self.conditions().is_empty() {
+            let conditions: Vec<_> = self.conditions().iter().map(ToString::to_string).collect();
+            writeln!(f, " Conditions: [{}]", conditions.join(", "))?;
         }
         let mut property_shapes = self.property_shapes().iter().peekable();
         if property_shapes.peek().is_some() {

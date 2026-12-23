@@ -326,7 +326,7 @@ impl<'a> Reporter<'a> {
 }
 
 /// The results that keep `node` from conforming to `shape`, which `parent` refers to, or `None` if it conforms.
-fn failed_checks<S: NeighsRDF + Debug>(
+pub(crate) fn failed_checks<S: NeighsRDF + Debug>(
     node: &S::Term,
     shape: &IRShape,
     parent: &IRShape,

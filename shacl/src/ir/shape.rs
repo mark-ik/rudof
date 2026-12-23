@@ -84,6 +84,14 @@ impl IRShape {
         }
     }
 
+    /// The shapes that a focus node has to conform to, or else this shape is ignored for it.
+    pub fn conditions(&self) -> &Vec<ShapeLabelIdx> {
+        match self {
+            IRShape::NodeShape(ns) => ns.conditions(),
+            IRShape::PropertyShape(ps) => ps.conditions(),
+        }
+    }
+
     pub fn overrides(&self) -> &ShapeOverrides<IRNodeExpr> {
         match self {
             IRShape::NodeShape(ns) => ns.overrides(),

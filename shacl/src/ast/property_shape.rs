@@ -15,6 +15,7 @@ pub struct ASTPropertyShape {
     components: Vec<ASTComponent>,
     targets: Vec<ASTTarget>,
     property_shapes: Vec<Object>,
+    conditions: Vec<Object>,
     overrides: ShapeOverrides<ASTNodeExpr>,
     closed: bool,
     // ignored_properties: Vec<IriRef>,
@@ -40,6 +41,7 @@ impl ASTPropertyShape {
             components: Vec::new(),
             targets: Vec::new(),
             property_shapes: Vec::new(),
+            conditions: Vec::new(),
             overrides: ShapeOverrides::default(),
             closed: false,
             message: None,
@@ -92,6 +94,12 @@ impl ASTPropertyShape {
     #[must_use]
     pub fn with_property_shapes(mut self, property_shape: Vec<Object>) -> Self {
         self.property_shapes = property_shape;
+        self
+    }
+
+    #[must_use]
+    pub fn with_conditions(mut self, conditions: Vec<Object>) -> Self {
+        self.conditions = conditions;
         self
     }
 
@@ -200,6 +208,11 @@ impl ASTPropertyShape {
         &self.property_shapes
     }
 
+    /// The shapes that a focus node has to conform to, or else this shape is ignored for it.
+    pub fn conditions(&self) -> &Vec<Object> {
+        &self.conditions
+    }
+
     /// What single constraints of the shape declare for themselves.
     pub fn overrides(&self) -> &ShapeOverrides<ASTNodeExpr> {
         &self.overrides
@@ -235,6 +248,9 @@ impl Display for ASTPropertyShape {
         }
         if self.closed {
             writeln!(f, "\tclosed: {}", self.closed)?
+        }
+        for condition in self.conditions.iter() {
+            writeln!(f, "\tCondition {condition}")?
         }
         for property in self.property_shapes.iter() {
             writeln!(f, "\tProperty {property}")?

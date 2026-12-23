@@ -103,6 +103,31 @@ mod tests {
     }
 
     #[test]
+    fn conditions_survive_a_serialization_round_trip() {
+        let shapes = "
+            @prefix :    <http://example.org/> .
+            @prefix sh:  <http://www.w3.org/ns/shacl#> .
+
+            :TestShape a sh:NodeShape ; sh:condition :C, :D ; sh:property :TestShape-property1 .
+            :TestShape-property1 a sh:PropertyShape ; sh:path :p ; sh:condition :D .
+            :C a sh:NodeShape . :D a sh:NodeShape .
+        ";
+        let ids = |names: &[&str]| -> Vec<Object> {
+            let iri = |name| Object::iri(IriS::new_unchecked(&format!("http://example.org/{name}")));
+            names.iter().map(iri).collect()
+        };
+        for shapes in [shapes, &rewritten(shapes)] {
+            assert_eq!(*property_shape(shapes).conditions(), ids(&["D"]));
+            let graph = OxigraphInMemory::from_str(shapes, &RDFFormat::Turtle, None, &ReaderMode::default()).unwrap();
+            let ast = ShaclParser::new(graph).parse().unwrap();
+            match ast.get_shape(&ids(&["TestShape"])[0]).unwrap() {
+                ASTShape::NodeShape(ns) => assert_eq!(*ns.conditions(), ids(&["C", "D"])),
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    #[test]
     fn a_shape_closed_by_types_allows_the_same_after_a_serialization_round_trip() {
         let shapes = "
             @prefix :    <http://example.org/> .

@@ -45,6 +45,7 @@ vocab_term!(ShaclVocab, SH_VALIDATION_RESULT, "ValidationResult");
 vocab_term!(ShaclVocab, SH_CONFORMS, "conforms");
 vocab_term!(ShaclVocab, SH_CONFORMANCE_DISALLOWS, "conformanceDisallows"); // SHACL 1.2
 vocab_term!(ShaclVocab, SH_DEACTIVATED, "deactivated");
+vocab_term!(ShaclVocab, SH_CONDITION, "condition"); // SHACL 1.2
 vocab_term!(ShaclVocab, SH_DETAIL, "detail");
 vocab_term!(ShaclVocab, SH_FOCUS_NODE, "focusNode");
 vocab_term!(ShaclVocab, SH_MESSAGE, "message");

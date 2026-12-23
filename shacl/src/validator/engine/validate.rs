@@ -1,6 +1,7 @@
 use crate::error::ValidationError;
 use crate::ir::{IRComponent, IRNodeExpr, IRSchema, IRShape, ShapeLabelIdx, node_expr_is_true};
 use crate::types::{ConstraintIdx, Overrides};
+use crate::validator::constraints::failed_checks;
 use crate::validator::engine::Engine;
 use crate::validator::engine::focus_nodes_ops::{FocusNodesOps, named_shapes};
 use crate::validator::engine::value_nodes_ops::ValueNodesOps;
@@ -209,6 +210,9 @@ impl IRShape {
             focus_nodes.clone()
         };
 
+        // Checked in the recursion chain, as a condition can refer to this shape
+        let uncached_focus_nodes = self.meeting_conditions(uncached_focus_nodes, store, runner, shapes_graph)?;
+
         // If all focus nodes were cached (or cut as recursive references), return early
         if uncached_focus_nodes.is_empty() {
             return Ok(cached_outcome);
@@ -356,6 +360,32 @@ impl IRShape {
         // Counted whole, with the cut references, reifier shapes and shape-level evidences
         check_max_results(self, &mut 0, &cached_outcome, runner)?;
         Ok(cached_outcome)
+    }
+
+    /// The focus nodes that conform to all the conditions of the shape, which is ignored for the others.
+    fn meeting_conditions<RDF: NeighsRDF + Debug>(
+        &self,
+        focus_nodes: FocusNodes<RDF>,
+        store: &RDF,
+        runner: &mut dyn Engine<RDF>,
+        shapes_graph: &IRSchema,
+    ) -> Result<FocusNodes<RDF>, ValidationError> {
+        if self.conditions().is_empty() {
+            return Ok(focus_nodes);
+        }
+        let mut meeting = Vec::new();
+        for node in focus_nodes.iter() {
+            let mut conforms = true;
+            // Each one, as a condition that cannot be checked is a failure even if another is not met
+            for condition in self.conditions() {
+                let condition = shapes_graph.get_shape_from_idx_e(condition)?;
+                conforms &= failed_checks(node, condition, self, store, runner, shapes_graph)?.is_none();
+            }
+            if conforms {
+                meeting.push(node.clone());
+            }
+        }
+        Ok(FocusNodes::from_iter(meeting))
     }
 
     /// The focus nodes of `value_nodes` that `constraint` is active for, with their value nodes, or

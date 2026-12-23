@@ -86,6 +86,9 @@ pub(crate) fn prefetch(
                 first_steps(store, schema, &nodes, shape.property_shapes())?;
             }
 
+            // Conditions apply to the focus nodes, of property shapes too
+            work.extend(shape.conditions().iter().map(|condition| (*condition, nodes.clone())));
+
             // A shape referenced by a node shape applies to the same nodes,
             // so it is fetched in this round. One referenced by a property
             // shape applies to the values of its path: the next round.

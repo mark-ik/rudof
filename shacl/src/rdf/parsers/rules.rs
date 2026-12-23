@@ -4,8 +4,8 @@
 
 use crate::ast::{ASTNodeExpr, ASTRule, ASTRuleKind, ASTRuleSet, ASTRules, SparqlRuleQuery, TripleRuleExprs};
 use crate::rdf::error::ShaclParserError;
-use crate::rdf::parsers::collect_prefixes;
 use crate::rdf::parsers::node_expr::node_expr_from_term;
+use crate::rdf::parsers::{collect_prefixes, conditions_of};
 use prefixmap::PrefixMap;
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::FocusRDF;
@@ -97,7 +97,7 @@ fn parse_rule<RDF: FocusRDF>(rdf: &mut RDF, node: &Object, budget: &ParseBudget)
     rule.run_once = boolean(rdf, node, &sh("runOnce"))?;
     rule.layer = number(rdf, node, &sh("layer"))?;
     rule.order = number(rdf, node, &ShaclVocab::sh_order())?;
-    rule.conditions = with_superclasses(rdf, objects(rdf, node, &sh("condition"))?)?;
+    rule.conditions = conditions_of(rdf, &RDF::object_as_term(node))?;
     rule.rule_processors = objects(rdf, node, &sh("ruleProcessor"))?;
     rule.expected_predicates = objects(rdf, node, &sh("expectedPredicate"))?
         .into_iter()
@@ -107,34 +107,6 @@ fn parse_rule<RDF: FocusRDF>(rdf: &mut RDF, node: &Object, budget: &ParseBudget)
         })
         .collect();
     Ok(rule)
-}
-
-/// `conditions`, and the superclasses of those that are shape classes that are shape classes too.
-fn with_superclasses<RDF: FocusRDF>(rdf: &RDF, conditions: Vec<Object>) -> Result<Vec<Object>, ShaclParserError> {
-    let subclass_of = IriS::new_unchecked("http://www.w3.org/2000/01/rdf-schema#subClassOf");
-    let mut out = Vec::new();
-    let mut pending: Vec<Object> = conditions.iter().filter(|c| is_shape_class(rdf, c)).cloned().collect();
-    while let Some(class) = pending.pop() {
-        for superclass in objects(rdf, &class, &subclass_of)? {
-            if is_shape_class(rdf, &superclass) && !conditions.contains(&superclass) && !out.contains(&superclass) {
-                out.push(superclass.clone());
-                pending.push(superclass);
-            }
-        }
-    }
-    let mut conditions = conditions;
-    conditions.extend(out);
-    Ok(conditions)
-}
-
-/// Whether `node` is a SHACL instance of both `sh:NodeShape` and `rdfs:Class`.
-fn is_shape_class<RDF: FocusRDF>(rdf: &RDF, node: &Object) -> bool {
-    let Ok(types) = objects(rdf, node, &RdfVocab::rdf_type()) else {
-        return false;
-    };
-    let rdfs_class = Object::iri(IriS::new_unchecked("http://www.w3.org/2000/01/rdf-schema#Class"));
-    types.contains(&Object::iri(sh("ShapeClass")))
-        || (types.contains(&Object::iri(ShaclVocab::sh_node_shape())) && types.contains(&rdfs_class))
 }
 
 /// The query of a `sh:SPARQLRule`.

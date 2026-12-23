@@ -3,7 +3,7 @@ use crate::ast::ASTPropertyShape;
 use crate::rdf::parsers::components::components;
 use crate::rdf::parsers::node_expr::NodeExprsPropertyParser;
 use crate::rdf::parsers::non_shape::{description, message, name, order};
-use crate::rdf::parsers::{path, property, reifier_shape, severity, targets};
+use crate::rdf::parsers::{conditions, path, property, reifier_shape, severity, targets};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{
     FocusParser, HasTypeParser, ObjectParser, ParseBudget, SetFocusParser, SuccessParser,
@@ -47,6 +47,7 @@ pub(crate) fn property_shape<RDF: FocusRDF + 'static>(
                     .optional()
                     .flat_map(move |desc| Ok(ps.clone().with_description(desc)))
             })
+            .then(|ps| conditions().flat_map(move |cs| Ok(ps.clone().with_conditions(cs))))
             .then({
                 let budget = budget.clone();
                 move |ps| targets(budget.clone()).flat_map(move |ts| Ok(ps.clone().with_targets(ts)))

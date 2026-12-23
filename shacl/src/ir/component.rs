@@ -546,6 +546,23 @@ fn add_shape_edges(
     }
 }
 
+/// As [`add_shape_edges`], for a shape that makes `idx` conform if it fails.
+pub(super) fn add_negative_shape_edges(
+    idx: ShapeLabelIdx,
+    shape_idx: &ShapeLabelIdx,
+    dg: &mut DependencyGraph,
+    posneg: PosNeg,
+    ir: &IRSchema,
+    cache: &mut HashSet<ShapeLabelIdx>,
+) {
+    if let Some(shape) = ir.get_shape_from_idx(shape_idx) {
+        dg.add_edge(idx, *shape_idx, PosNeg::Neg);
+        if cache.insert(*shape_idx) {
+            shape.add_edges(*shape_idx, dg, posneg, ir, cache);
+        }
+    }
+}
+
 fn register_integer<RDF: BuildRDF>(
     value: isize,
     predicate: IriS,
@@ -612,7 +629,7 @@ fn register_list<RDF: BuildRDF>(
     register_term(&list, predicate, node, graph)
 }
 
-fn register_shape<RDF: BuildRDF>(
+pub(super) fn register_shape<RDF: BuildRDF>(
     shape: &ShapeLabelIdx,
     predicate: IriS,
     node: &Object,

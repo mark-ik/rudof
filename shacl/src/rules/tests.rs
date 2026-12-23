@@ -14,6 +14,7 @@ use rudof_rdf::rdf_impl::ReaderMode;
 use sparql_service::RdfData;
 
 const PREFIXES: &str = "prefix sh: <http://www.w3.org/ns/shacl#>
+prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 prefix : <http://example.org/>
 ";
 
@@ -150,4 +151,27 @@ fn the_nodes_that_name_a_shape_are_focus_nodes_of_its_rules() {
         inferred,
         graph(&[("a", "p", Literal::from(1)), ("b", "p", Literal::from(1))])
     );
+}
+
+#[test]
+fn the_conditions_of_a_shape_do_not_restrict_its_rules() {
+    let shapes = ":S a sh:NodeShape ; sh:targetNode :a ; sh:condition [ sh:nodeKind sh:Literal ] ;
+        sh:rule [ a sh:TripleRule ; sh:predicate :p ; sh:object 1 ] .";
+    let inferred = infer(&compile(shapes), &rdf(shapes)).unwrap().into_graph();
+    assert_eq!(inferred, graph(&[("a", "p", Literal::from(1))]));
+}
+
+#[test]
+fn a_condition_of_a_rule_brings_all_its_superclasses_that_are_shapes() {
+    // :Middle is not a shape
+    let shapes = "
+:S a sh:NodeShape ; sh:targetNode :a, :b ;
+  sh:rule [ a sh:TripleRule ; sh:condition :Sub ; sh:predicate :p ; sh:object 1 ] .
+:Sub a sh:ShapeClass ; rdfs:subClassOf :Middle .
+:Middle a rdfs:Class ; rdfs:subClassOf :Super .
+:Super a sh:ShapeClass ; sh:property [ sh:path :q ; sh:minCount 1 ] .
+:a :q 1 .
+";
+    let inferred = infer(&compile(shapes), &rdf(shapes)).unwrap().into_graph();
+    assert_eq!(inferred, graph(&[("a", "p", Literal::from(1))]));
 }

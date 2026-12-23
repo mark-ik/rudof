@@ -166,6 +166,8 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
         let sh_reifier_shape_values = self.objects_with_predicate(&ShaclVocab::sh_reifier_shape().into())?;
         // values of `sh:targetWhere`
         let sh_target_where_values = self.objects_with_predicate(&ShaclVocab::sh_target_where().into())?;
+        // values of `sh:condition`
+        let sh_condition_values = self.objects_with_predicate(&ShaclVocab::sh_condition().into())?;
         // SHACL 1.2 node expressions
         let shnex_nodes_matching_values =
             self.objects_with_predicate(&ShaclNodeExprVocab::shnex_nodes_matching().into())?;
@@ -193,6 +195,7 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
         node_shapes_instances.extend(sh_xone_values);
         node_shapes_instances.extend(sh_reifier_shape_values);
         node_shapes_instances.extend(sh_target_where_values);
+        node_shapes_instances.extend(sh_condition_values);
         node_shapes_instances.extend(shnex_nodes_matching_values);
         node_shapes_instances.extend(shnex_filter_shape_values);
         node_shapes_instances.extend(shnex_find_first_values);

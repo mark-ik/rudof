@@ -177,6 +177,9 @@ impl Builder<'_> {
                         header.push(line);
                     }
                 }
+                for condition in node_shape.conditions() {
+                    self.decorated_arrow(box_id, *condition, "condition");
+                }
                 lines = self.property_lines(box_id, node_shape.property_shapes());
             },
             IRShape::PropertyShape(property_shape) => {
@@ -268,6 +271,12 @@ impl Builder<'_> {
                     }
                 },
             }
+        }
+        for condition in property_shape.conditions() {
+            arrows.push(Arrow {
+                target: self.shape_box(*condition),
+                qualified: Some("condition".to_owned()),
+            });
         }
         if !property_shape.property_shapes().is_empty() {
             let nested = self.new_id();
@@ -383,7 +392,11 @@ impl Builder<'_> {
         let IRShape::NodeShape(shape) = self.schema.get_shape_from_idx(idx)? else {
             return None;
         };
-        if matches!(shape.id(), Object::Iri(_)) || !shape.targets().is_empty() || !shape.property_shapes().is_empty() {
+        if matches!(shape.id(), Object::Iri(_))
+            || !shape.targets().is_empty()
+            || !shape.property_shapes().is_empty()
+            || !shape.conditions().is_empty()
+        {
             return None;
         }
         match shape.components().as_slice() {
@@ -753,6 +766,24 @@ prefix rdf:    <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
         assert_eq!(arrow.kind(), ConnectorKind::Generalization);
         assert_eq!(title_of(&diagram, arrow.source()), ":Student");
         assert_eq!(title_of(&diagram, arrow.target()), ":Person");
+    }
+
+    #[test]
+    fn a_condition_is_a_decorated_arrow() {
+        let diagram = diagram_of(
+            r#"
+:S a sh:NodeShape ; sh:condition :T ;
+  sh:property [ sh:path :p ; sh:condition :T ; sh:or ( [ sh:condition :T ; sh:datatype xsd:string ] ) ] .
+:T a sh:NodeShape .
+"#,
+        );
+        assert_eq!(box_titled(&diagram, ":S").compartments(), Vec::<String>::new());
+        let conditions = diagram
+            .connectors()
+            .filter(|c| c.target_decoration() == Some("condition") && title_of(&diagram, c.target()) == ":T");
+        let mut labels: Vec<_> = conditions.map(Connector::label).collect();
+        labels.sort();
+        assert_eq!(labels, [None, None, Some(":p")]);
     }
 
     #[test]

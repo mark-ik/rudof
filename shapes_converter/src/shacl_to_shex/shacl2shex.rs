@@ -66,6 +66,9 @@ impl Shacl2ShEx {
     }
 
     pub fn node_shape2shape_expr(&self, shape: &IRNodeShape, schema: &IRSchema) -> Result<ShapeExpr, Shacl2ShExError> {
+        if !shape.conditions().is_empty() {
+            return Err(Shacl2ShExError::not_implemented("sh:condition"));
+        }
         let mut exprs = Vec::new();
         for node in shape.property_shapes() {
             match schema.get_shape_from_idx(node) {
@@ -244,6 +247,9 @@ impl Shacl2ShEx {
         shape: &IRPropertyShape,
         schema: &IRSchema,
     ) -> Result<TripleExpr, Shacl2ShExError> {
+        if !shape.conditions().is_empty() {
+            return Err(Shacl2ShExError::not_implemented("sh:condition"));
+        }
         let predicate = self.shacl_path2predicate(shape.path())?;
         let negated = None;
         let inverse = None;
