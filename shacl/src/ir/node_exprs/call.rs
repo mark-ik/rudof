@@ -88,7 +88,7 @@ pub(crate) fn single_nodes<'e, Rdf: NeighsRDF + Debug>(
 }
 
 /// The output node of the argument at `index` of `expr`, if it has one. More than one is a failure.
-fn single_node<Rdf: NeighsRDF + Debug>(
+pub(crate) fn single_node<Rdf: NeighsRDF + Debug>(
     expr: &impl Display,
     index: usize,
     argument: &IRNodeExpr,

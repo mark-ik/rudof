@@ -6,6 +6,8 @@ mod derived;
 mod explicit_target;
 mod functions;
 mod reifier_shape;
+#[cfg(feature = "sparql-constraints")]
+mod sparql_functions;
 mod values;
 
 use crate::error::ValidationError;

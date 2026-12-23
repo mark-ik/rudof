@@ -23,6 +23,10 @@ pub enum NodeExprEvalError {
     #[error("The body of a list parameter function must evaluate to at most one node, but for {0} it got {1}")]
     MultipleOutputNodes(String, usize),
 
+    /// What SPARQL calls an error, such as a division by zero.
+    #[error("The SPARQL function {0} has no value")]
+    SparqlFunction(String),
+
     #[error("The shapes graph does not define the function {0}")]
     UnknownFunction(IriS),
 
@@ -61,4 +65,34 @@ pub enum NodeExprEvalError {
 
     #[error("The SPARQL query of a node expression must project exactly one variable, but it projects {0}")]
     SparqlProjection(usize),
+}
+
+#[cfg(feature = "sparql-constraints")]
+impl NodeExprEvalError {
+    /// Whether the specification defines the error as a failure of the expression, which some
+    /// functions of SPARQL can ignore. A limit of this processor, or of the data graph, is not one.
+    pub(crate) fn is_failure(&self) -> bool {
+        match self {
+            Self::EmptyVar(_)
+            | Self::IfBodyError(_)
+            | Self::MissingFNode(_)
+            | Self::MultipleFocusNodes(..)
+            | Self::MultipleArgumentNodes { .. }
+            | Self::MultipleOutputNodes(..)
+            | Self::SparqlFunction(_)
+            | Self::ClassNotIri(..)
+            | Self::NotNumeric(_)
+            | Self::SparqlThisInScope
+            | Self::SparqlVariableName(_) => true,
+            Self::UnknownFunction(_)
+            | Self::TooManySteps(_)
+            | Self::TooDeep(_)
+            | Self::CyclicTargets(_)
+            | Self::CyclicNodesMatching(_)
+            | Self::SparqlPrebindingUnsupported
+            | Self::SparqlUnsupported
+            | Self::SparqlQuery(_)
+            | Self::SparqlProjection(_) => false,
+        }
+    }
 }

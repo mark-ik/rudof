@@ -13,7 +13,7 @@ use rudof_iri::IriS;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::ParseBudget;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::utils::term_to_iri;
 use rudof_rdf::rdf_core::term::{Object, Triple};
-use rudof_rdf::rdf_core::vocabs::{RdfVocabulary, ShaclNodeExprVocab, ShaclVocab};
+use rudof_rdf::rdf_core::vocabs::{RdfVocabulary, ShaclNodeExprVocab, ShaclVocab, SparqlVocab};
 use rudof_rdf::rdf_core::{FocusRDF, RDFError};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -128,6 +128,7 @@ pub(crate) fn functions_with_key<RDF: FocusRDF>(rdf: &RDF, property: &IriS) -> R
 fn is_built_in(property: &IriS) -> bool {
     let term = property.as_str().strip_prefix(ShaclNodeExprVocab::BASE);
     term.is_some_and(|term| !["nodes", "focusNode", "then", "else", "desc"].contains(&term))
+        || property.as_str().starts_with(SparqlVocab::BASE)
         || [ShaclVocab::sh_select(), ShaclVocab::sh_sparql_expr()].contains(property)
 }
 

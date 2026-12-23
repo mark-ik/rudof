@@ -8,6 +8,8 @@ mod malformed_test;
 mod parameters;
 mod parser;
 mod parsers;
+#[cfg(feature = "sparql-constraints")]
+pub(crate) mod terms;
 mod test;
 mod type_properties;
 mod writer;

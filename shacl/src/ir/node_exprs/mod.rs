@@ -25,6 +25,9 @@ mod order_by;
 mod path_values;
 mod remove;
 mod sparql;
+mod sparql_call;
+#[cfg(feature = "sparql-constraints")]
+mod sparql_function;
 mod sum;
 mod triple_term;
 mod var;
@@ -56,6 +59,7 @@ pub use order_by::OrderBy;
 pub use path_values::PathValues;
 pub use remove::Remove;
 pub use sparql::{Select, SparqlExpr};
+pub use sparql_call::SparqlCall;
 pub use sum::Sum;
 pub use triple_term::TripleTerm;
 pub use var::Var;

@@ -371,7 +371,9 @@ shex_ast = { version = "0.3.50", path = "./shex_ast" }
 shex_validation = { version = "0.3.50", path = "./shex_validation" }
 shlex = "1.3"
 sparesults = { version = "0.3.0", features = ["sparql-12"] }
+spareval = { version = "0.2.10", features = ["sparql-12"] }
 spargebra = { version = "0.4.0", features = ["sparql-12"] }
+sparopt = { version = "0.3.10", features = ["sparql-12"] }
 sparql_service = { version = "0.3.50", path = "./sparql_service", default-features = false }
 stacker = "0.1"
 # The query and CLI tables use Builder and settings, not the derive macros.

@@ -1,7 +1,7 @@
 use crate::TestSuiteError;
 use crate::manifest::{Manifest, ManifestEntry, ManifestGraph};
 use oxrdf::{NamedOrBlankNode, Term};
-use rudof_rdf::rdf_core::term::Triple;
+use rudof_rdf::rdf_core::term::{Object, Triple};
 use rudof_rdf::rdf_core::vocabs::{RdfsVocab, ShaclTestVocab, TestManifestVocab};
 use rudof_rdf::rdf_core::{Any, NeighsRDF};
 use shacl::ast::ASTNodeExpr;
@@ -37,19 +37,32 @@ impl NodeExprTest {
     /// Whether `actual` is the result that the test expects
     pub fn accepts(&self, actual: &NodeExprResult) -> bool {
         match (&self.expected, actual) {
-            (NodeExprResult::Nodes(expected), NodeExprResult::Nodes(actual)) if self.ignore_order => {
-                let sorted = |nodes: &[Term]| {
-                    let mut nodes = nodes.iter().map(ToString::to_string).collect::<Vec<_>>();
-                    nodes.sort();
+            (NodeExprResult::Nodes(expected), NodeExprResult::Nodes(actual)) => {
+                let nodes = |nodes: &[Term]| {
+                    let mut nodes = nodes.iter().map(comparable).collect::<Vec<_>>();
+                    if self.ignore_order {
+                        nodes.sort();
+                    }
                     nodes
                 };
-                sorted(expected) == sorted(actual)
+                nodes(expected) == nodes(actual)
             },
-            (NodeExprResult::Nodes(expected), NodeExprResult::Nodes(actual)) => expected == actual,
             (NodeExprResult::Failure(_), NodeExprResult::Failure(_)) => true,
             _ => false,
         }
     }
+}
+
+/// `node`, without the difference between two ways to write one number: SPARQL does not say whether
+/// `CEIL(3.5)` is written as `4` or as `4.0`
+fn comparable(node: &Term) -> String {
+    if let Term::Literal(literal) = node
+        && let Ok(Object::Literal(value)) = Object::try_from(node.clone())
+        && let Some(number) = value.numeric_value().and_then(|number| number.to_decimal())
+    {
+        return format!("{}^^{}", number.normalize(), literal.datatype());
+    }
+    node.to_string()
 }
 
 impl ManifestEntry for NodeExprTest {
@@ -116,5 +129,26 @@ impl NodeExprManifest {
                 Err(error) => NodeExprResult::Failure(Some(error.to_string())),
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_compare_by_their_value_and_datatype() {
+        let node = |value: &str, datatype: &str| {
+            comparable(
+                &format!("\"{value}\"^^<http://www.w3.org/2001/XMLSchema#{datatype}>")
+                    .parse()
+                    .unwrap(),
+            )
+        };
+        assert_eq!(node("4.0", "decimal"), node("4", "decimal"));
+        assert_eq!(node("00", "decimal"), node("0", "decimal"));
+        assert_ne!(node("4", "decimal"), node("5", "decimal"));
+        assert_ne!(node("4", "decimal"), node("4", "integer"));
+        assert_ne!(node("4", "string"), node("4.0", "string"));
     }
 }

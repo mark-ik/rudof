@@ -1,4 +1,4 @@
-use crate::types::{ArgKey, Arguments};
+use crate::types::{ArgKey, Arguments, SparqlFunction};
 use prefixmap::{IriRef, PrefixMap};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::SHACLPath;
@@ -92,6 +92,12 @@ pub enum ASTNodeExpr {
         arguments: Arguments<ASTNodeExpr>,
     },
 
+    /// A call of a function or an operator of SPARQL, such as `sparql:concat`.
+    SparqlCall {
+        function: SparqlFunction,
+        arguments: Vec<ASTNodeExpr>,
+    },
+
     // SHACL-SPARQL expressions
     /// `sh:select`: the bindings of the only variable a SPARQL SELECT query projects.
     Select {
@@ -171,6 +177,10 @@ impl Display for ASTNodeExpr {
             ASTNodeExpr::ConformsToShape { node, shape } => write!(f, "conformsToShape({node}, {shape})"),
             ASTNodeExpr::Arg(key) => write!(f, "arg({key})"),
             ASTNodeExpr::Call { function, arguments } => write!(f, "{function}{arguments}"),
+            ASTNodeExpr::SparqlCall { function, arguments } => {
+                let arguments: Vec<_> = arguments.iter().map(ToString::to_string).collect();
+                write!(f, "{function}({})", arguments.join(", "))
+            },
             ASTNodeExpr::Select { query, .. } => write!(f, "select({query})"),
             ASTNodeExpr::SparqlExpr { expr, .. } => write!(f, "sparqlExpr({expr})"),
         }

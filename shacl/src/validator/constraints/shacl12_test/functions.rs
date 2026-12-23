@@ -275,12 +275,7 @@ fn validation_calls_functions_and_writes_them_back() {
         let config = ShaclConfig::default();
         assert_eq!(conforms(&graph, &config), expected, "{shape}");
 
-        let schema: IRSchema = ShaclParser::new(parse(&graph)).parse().unwrap().try_into().unwrap();
-        let mut writer = ShaclWriter::<OxigraphInMemory>::new();
-        writer.register(&schema).unwrap();
-        let mut turtle = Vec::new();
-        writer.serialize(&RDFFormat::Turtle, &mut turtle).unwrap();
-        let turtle = String::from_utf8(turtle).unwrap();
+        let turtle = rewritten(&graph);
         let data = ":c :parent :b . :b :parent :a . :a a :C . :i a :D . :j a :E . :S :about :i, :j .";
         assert_eq!(
             conforms(&format!("{turtle}\n{PREFIXES}{data}"), &config),
@@ -304,4 +299,14 @@ fn a_shape_that_depends_on_itself_through_a_function_is_refused() {
     let ast = ShaclParser::new(parse(&graph)).parse().unwrap();
     let error = IRSchema::compile(&ast).unwrap_err().to_string();
     assert!(error.contains("negative cycles"), "{error}");
+}
+
+/// The shapes graph `graph` as [`ShaclWriter`] writes it.
+pub(super) fn rewritten(graph: &str) -> String {
+    let schema: IRSchema = ShaclParser::new(parse(graph)).parse().unwrap().try_into().unwrap();
+    let mut writer = ShaclWriter::<OxigraphInMemory>::new();
+    writer.register(&schema).unwrap();
+    let mut turtle = Vec::new();
+    writer.serialize(&RDFFormat::Turtle, &mut turtle).unwrap();
+    String::from_utf8(turtle).unwrap()
 }

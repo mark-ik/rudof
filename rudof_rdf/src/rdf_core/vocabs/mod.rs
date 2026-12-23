@@ -19,6 +19,7 @@ mod shacl;
 mod shacl_node_expression;
 mod shacl_test;
 mod shexr;
+mod sparql;
 mod test_manifest;
 mod xsd;
 
@@ -33,6 +34,7 @@ pub use shacl::ShaclVocab;
 pub use shacl_node_expression::ShaclNodeExprVocab;
 pub use shacl_test::ShaclTestVocab;
 pub use shexr::ShexRVocab;
+pub use sparql::SparqlVocab;
 pub use test_manifest::TestManifestVocab;
 pub use xsd::XsdVocab;
 
@@ -94,6 +96,7 @@ mod tests {
         assert_eq!(ShaclNodeExprVocab::base_iri().as_str(), ShaclNodeExprVocab::BASE);
         assert_eq!(ShaclTestVocab::base_iri().as_str(), ShaclTestVocab::BASE);
         assert_eq!(ShexRVocab::base_iri().as_str(), ShexRVocab::BASE);
+        assert_eq!(SparqlVocab::base_iri().as_str(), SparqlVocab::BASE);
         assert_eq!(TestManifestVocab::base_iri().as_str(), TestManifestVocab::BASE);
         assert_eq!(XsdVocab::base_iri().as_str(), XsdVocab::BASE);
         assert_eq!(EarlVocab::base_iri().as_str(), EarlVocab::BASE);

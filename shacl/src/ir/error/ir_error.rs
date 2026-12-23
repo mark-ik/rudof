@@ -80,6 +80,18 @@ impl IRError {
     pub fn add_triple<RDF: Rdf>(err: RDF::Err) -> Self {
         Self::from_rdf_err::<RDF>("add triple", err)
     }
+
+    /// See [`NodeExprEvalError::is_failure`].
+    #[cfg(feature = "sparql-constraints")]
+    pub(crate) fn is_failure(&self) -> bool {
+        match self {
+            Self::NodeExprEvalError(error) => error.is_failure(),
+            Self::ValidationError(error) => {
+                matches!(&**error, ValidationError::IRError(error) if error.is_failure())
+            },
+            _ => false,
+        }
+    }
 }
 
 impl From<IriRefError> for IRError {

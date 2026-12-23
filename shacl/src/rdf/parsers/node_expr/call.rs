@@ -1,11 +1,11 @@
 use crate::ast::ASTNodeExpr;
 use crate::rdf::parsers::node_expr::functions::{functions_with_key, kind_of, parameters};
 use crate::rdf::parsers::node_expr::{Neighs, expr_list, node_expr_from_term, optional_expr, single, to_object};
-use crate::types::{ArgKey, Arguments, FunctionKind};
+use crate::types::{ArgKey, Arguments, FunctionKind, SparqlFunction};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::utils::term_to_int;
 use rudof_rdf::rdf_core::term::Object;
-use rudof_rdf::rdf_core::vocabs::{RdfVocab, ShaclNodeExprVocab};
+use rudof_rdf::rdf_core::vocabs::{RdfVocab, RdfVocabulary, ShaclNodeExprVocab, SparqlVocab};
 use rudof_rdf::rdf_core::{FocusRDF, RDFError};
 use std::collections::BTreeSet;
 
@@ -26,7 +26,7 @@ pub(crate) fn arg<RDF: FocusRDF>(
         .transpose()
 }
 
-/// Parses a call of a function that the shapes graph defines.
+/// Parses a call of a function of SPARQL, or of one that the shapes graph defines.
 pub(crate) fn call<RDF: FocusRDF>(
     neighs: &Neighs<RDF>,
     rdf: &mut RDF,
@@ -34,13 +34,17 @@ pub(crate) fn call<RDF: FocusRDF>(
     depth: usize,
     steps: &mut usize,
 ) -> Result<Option<ASTNodeExpr>, RDFError> {
-    if let Some((property, argument)) = only_triple::<RDF>(neighs)
-        && kind_of(rdf, &RDF::iris_as_term(&property))? == Some(FunctionKind::List)
-    {
-        return Ok(Some(ASTNodeExpr::Call {
-            function: property,
-            arguments: Arguments::List(list_arguments(argument, rdf, depth, steps)?),
-        }));
+    if let Some((property, argument)) = only_triple::<RDF>(neighs) {
+        if property.as_str().starts_with(SparqlVocab::BASE) {
+            let arguments = list_arguments(argument, rdf, depth, steps)?;
+            return sparql_call(&property, arguments).map(Some);
+        }
+        if kind_of(rdf, &RDF::iris_as_term(&property))? == Some(FunctionKind::List) {
+            return Ok(Some(ASTNodeExpr::Call {
+                function: property,
+                arguments: Arguments::List(list_arguments(argument, rdf, depth, steps)?),
+            }));
+        }
     }
 
     let mut functions = BTreeSet::new();
@@ -65,6 +69,18 @@ pub(crate) fn call<RDF: FocusRDF>(
         function,
         arguments: Arguments::Named(arguments),
     }))
+}
+
+fn sparql_call(property: &IriS, arguments: Vec<ASTNodeExpr>) -> Result<ASTNodeExpr, RDFError> {
+    let function = SparqlFunction::from_iri(property).ok_or_else(|| RDFError::DefaultError {
+        msg: format!("{property} is not a function of SPARQL"),
+    })?;
+    if !function.takes(arguments.len()) {
+        return Err(RDFError::DefaultError {
+            msg: format!("{function} does not take {} arguments", arguments.len()),
+        });
+    }
+    Ok(ASTNodeExpr::SparqlCall { function, arguments })
 }
 
 /// The predicate and object of the triple of a node expression that has only one.

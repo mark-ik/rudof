@@ -17,7 +17,8 @@ workspace = true
 default = ["sparql"]
 # `sh:sparql` constraints and the SPARQL engine, over any store that implements
 # `rudof_rdf`'s `QueryRDF`. Rewrites parsed algebra and uses the store's evaluator.
-sparql-constraints = ["dep:spargebra", "rudof_rdf/query-algebra"]
+# The functions of SPARQL in node expressions need no store, so they run on `spareval`.
+sparql-constraints = ["dep:oxsdatatypes", "dep:spareval", "dep:spargebra", "dep:sparopt", "rudof_rdf/query-algebra"]
 sparql = ["sparql-constraints", "dep:oxigraph", "dep:sparql_service", "sparql_service/sparql", "rudof_rdf/sparql"]
 # `SERVICE` in SHACL-SPARQL constraints validated in memory reaches remote
 # endpoints (see the `http-client` feature of rudof_rdf). Native only.
@@ -45,12 +46,18 @@ serde.workspace = true
 sparql_service = { workspace = true, optional = true }
 # sep-0006 adds LATERAL, which the pre-binding checks walk
 spargebra = { workspace = true, optional = true, features = ["sep-0006"] }
+spareval = { workspace = true, optional = true, features = ["sep-0006"] }
+sparopt = { workspace = true, optional = true, features = ["sep-0006"] }
 thiserror.workspace = true
 toml.workspace = true
 tracing.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 stacker.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+# `js` takes the current time from JavaScript, for `sparql:now`
+oxsdatatypes = { workspace = true, optional = true, features = ["js"] }
 
 [dev-dependencies]
 oxrdf = { workspace = true, features = ["oxsdatatypes"] }
