@@ -7,7 +7,7 @@ use crate::validator::engine::Engine;
 use crate::validator::nodes::ValueNodes;
 use crate::validator::report::{Evidence, ValidationOutcome, ValidationResult};
 use rudof_rdf::rdf_core::term::Object;
-use rudof_rdf::rdf_core::term::literal::Literal;
+use rudof_rdf::rdf_core::term::literal::{ConcreteLiteral, Literal};
 use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
 use std::collections::HashMap;
 use std::fmt::Debug;
@@ -40,7 +40,14 @@ impl<S: NeighsRDF + Debug> Validator<S> for UniqueLang {
                 if let Ok(lit) = S::term_as_literal(node)
                     && let Some(lang) = lit.lang()
                 {
-                    langs_map.entry(lang.to_string()).or_default().push(node.clone());
+                    let lang = match lit.to_concrete_literal() {
+                        Some(ConcreteLiteral::StringLiteral {
+                            direction: Some(direction),
+                            ..
+                        }) => format!("{lang}--{direction}"),
+                        _ => lang.to_string(),
+                    };
+                    langs_map.entry(lang).or_default().push(node.clone());
                 }
             }
 

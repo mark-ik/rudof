@@ -152,7 +152,7 @@ impl Literal for OxLiteral {
     /// `Some(ConcreteLiteral)` if the literal can be parsed into a concrete type,
     /// `None` otherwise.
     fn to_concrete_literal(&self) -> Option<ConcreteLiteral> {
-        todo!()
+        self.clone().try_into().ok()
     }
 }
 

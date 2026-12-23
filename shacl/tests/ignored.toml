@@ -28,10 +28,6 @@ reason = "sh:reifierShape reports the reifier shape's own violations, not one sh
 test = "shacl12::urn:x-shacl-test:/core/property/reifierShape-003"
 
 [[ignored]]
-test = "shacl12::urn:x-shacl-test:/core/property/uniqueLang-003"
-reason = "sh:uniqueLang reports a result per language of the rdf:dirLangString values, instead of one"
-
-[[ignored]]
 test = "shacl12::urn:x-shacl-test:/core/targets/shape-001"
 reason = "sh:shape in the data graph as a target of the shape it points to is not implemented"
 
