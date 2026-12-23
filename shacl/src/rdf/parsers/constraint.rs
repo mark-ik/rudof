@@ -11,6 +11,7 @@ use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
 use rudof_rdf::rdf_core::term::{Object, Triple};
 use rudof_rdf::rdf_core::vocabs::ShaclVocab;
 use rudof_rdf::rdf_core::{FocusRDF, RDFError};
+use std::fmt::Display;
 use std::sync::Arc;
 
 pub(crate) type Constraint = (ASTComponent, Option<Overrides<ASTNodeExpr>>);
@@ -52,9 +53,7 @@ impl<RDF: FocusRDF, P: RDFNodeParse<RDF, Output = ASTComponent>> RDFNodeParse<RD
         let shape = rdf.get_focus().cloned().ok_or(RDFError::NoFocusNodeError)?;
         let values = rdf.objects_for(&shape, &self.parameter.clone().into())?;
         if self.at_most_one && values.len() > 1 {
-            return Err(RDFError::DefaultError {
-                msg: format!("{shape} has more than one value for {}", self.parameter),
-            });
+            return Err(more_than_one_value(&shape, &self.parameter));
         }
         let mut constraints = Vec::new();
         for value in values {
@@ -65,6 +64,23 @@ impl<RDF: FocusRDF, P: RDFNodeParse<RDF, Output = ASTComponent>> RDFNodeParse<RD
         }
         rdf.set_focus(&shape);
         Ok(constraints)
+    }
+}
+
+/// The value of a parameter that a shape can have only one value for.
+pub(crate) fn one_value<RDF: FocusRDF>(rdf: &RDF, parameter: &IriS) -> Result<Option<RDF::Term>, RDFError> {
+    let shape = rdf.get_focus().ok_or(RDFError::NoFocusNodeError)?;
+    let mut values = rdf.objects_for(shape, &parameter.clone().into())?.into_iter();
+    let value = values.next();
+    if values.next().is_some() {
+        return Err(more_than_one_value(shape, parameter));
+    }
+    Ok(value)
+}
+
+fn more_than_one_value(shape: &impl Display, parameter: &IriS) -> RDFError {
+    RDFError::DefaultError {
+        msg: format!("{shape} has more than one value for {parameter}"),
     }
 }
 

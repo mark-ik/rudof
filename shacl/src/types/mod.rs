@@ -6,9 +6,10 @@ mod overrides;
 mod severity;
 mod shacl_format;
 mod target;
+mod type_properties;
 mod value;
 
-pub use closed_info::ClosedInfo;
+pub use closed_info::{ClosedInfo, ClosedValue};
 pub use message_interpolation::{interpolate_message, object_to_message_value};
 pub use message_map::MessageMap;
 pub use node_kind::NodeKind;
@@ -16,4 +17,5 @@ pub use overrides::{ConstraintIdx, Overrides, ShapeOverrides};
 pub use severity::Severity;
 pub use shacl_format::ShaclFormat;
 pub use target::Target;
+pub(crate) use type_properties::TypeProperties;
 pub use value::Value;

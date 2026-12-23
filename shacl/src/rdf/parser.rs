@@ -4,6 +4,7 @@ use crate::rdf::error::ShaclParserError;
 use crate::rdf::parsers::node_expr::node_expr_from_term;
 use crate::rdf::parsers::sparql::custom::CustomComponents;
 use crate::rdf::parsers::{list_with_budget, node_shape, parse_rules, property_shape};
+use crate::rdf::type_properties::type_properties;
 use rudof_rdf::rdf_core::parser::RDFParse;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{ParseBudget, SuccessParser};
 use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
@@ -58,6 +59,7 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
             .with_prefixmap(pm)
             .with_shapes(self.shapes.clone()) // TODO - Maybe avoid the shapes clone
             .with_custom_component_definitions(custom.into_definitions())
+            .with_type_properties(type_properties(self.rdf_parser.rdf())?)
             .with_rules(rules.rules))
     }
 

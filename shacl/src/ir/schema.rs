@@ -6,6 +6,7 @@ use crate::ir::shape::IRShape;
 use crate::ir::shape_label_idx::ShapeLabelIdx;
 use crate::ir::{IRRules, RecursionSemantics};
 use crate::rdf::ShaclParser;
+use crate::types::TypeProperties;
 use prefixmap::PrefixMap;
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
@@ -30,6 +31,7 @@ pub struct IRSchema {
     dependency_graph: DependencyGraph,
     shape_label_counter: usize,
     custom_component_definitions: Vec<(Object, IriS, Object)>,
+    type_properties: TypeProperties,
     rules: IRRules,
 }
 
@@ -44,6 +46,7 @@ impl IRSchema {
             dependency_graph: DependencyGraph::new(),
             shape_label_counter: 0,
             custom_component_definitions: Vec::new(),
+            type_properties: TypeProperties::default(),
             rules: IRRules::default(),
         }
     }
@@ -114,6 +117,11 @@ impl IRSchema {
     /// The SHACL inference rules of the shapes graph.
     pub fn rules(&self) -> &IRRules {
         &self.rules
+    }
+
+    /// What the shapes graph declares for the types that `sh:closed sh:ByTypes` looks up.
+    pub(crate) fn type_properties(&self) -> &TypeProperties {
+        &self.type_properties
     }
 
     pub fn get_idx(&self, sref: &Object) -> Option<&ShapeLabelIdx> {
@@ -258,6 +266,7 @@ impl IRSchema {
     pub fn compile_with_recursion(ast: &ASTSchema, recursion_semantics: RecursionSemantics) -> Result<Self, IRError> {
         let mut schema_ir = Self::new(ast.prefixmap().clone()).with_base(ast.base().cloned());
         schema_ir.custom_component_definitions = ast.custom_component_definitions().to_vec();
+        schema_ir.type_properties = ast.type_properties().clone();
 
         for (id, shape) in ast.iter() {
             schema_ir.register_shape(id, Some(shape), ast)?;
@@ -383,6 +392,12 @@ impl IRSchema {
             graph
                 .add_triple(subject, predicate.clone(), object.clone())
                 .map_err(|err| IRError::from_rdf_err::<RDF>("custom SPARQL component definition", err))?;
+        }
+        for (class, predicate, object) in self.type_properties.class_triples() {
+            let class = RDF::term_as_subject(&class.clone().into())?;
+            graph
+                .add_triple(class, predicate, object)
+                .map_err(|err| IRError::from_rdf_err::<RDF>("class", err))?;
         }
 
         self.labels_idx_map.iter().try_for_each(|(_, idx)| {

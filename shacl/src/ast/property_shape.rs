@@ -2,13 +2,11 @@ use crate::ast::ASTTarget;
 use crate::ast::error::ASTError;
 use crate::ast::node_expr::ASTNodeExpr;
 use crate::ast::reifier_info::ReifierInfo;
-use crate::ast::{ASTComponent, ASTSchema, defined_properties_for};
+use crate::ast::{ASTComponent, ASTSchema, closed_info};
 use crate::ir::OrderValue;
 use crate::types::{ClosedInfo, ConstraintIdx, MessageMap, Overrides, Severity, ShapeOverrides};
-use rudof_iri::IriS;
 use rudof_rdf::rdf_core::SHACLPath;
 use rudof_rdf::rdf_core::term::Object;
-use std::collections::HashSet;
 use std::fmt::{Display, Formatter};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -232,30 +230,8 @@ impl ASTPropertyShape {
         self.message.as_ref()
     }
 
-    fn closed_component(&self) -> (bool, HashSet<IriS>) {
-        for component in &self.components {
-            if let ASTComponent::Closed {
-                is_closed,
-                ignored_properties,
-            } = component
-            {
-                return (*is_closed, ignored_properties.clone());
-            }
-        }
-        (false, HashSet::new())
-    }
-
     pub fn get_closed_info(&self, ast: &ASTSchema) -> Result<ClosedInfo, ASTError> {
-        let (is_closed, ignored_properties) = self.closed_component();
-        if is_closed {
-            let defined_properties = defined_properties_for(self.property_shapes(), ast)?;
-            Ok(ClosedInfo::Yes {
-                ignored_properties,
-                defined_properties,
-            })
-        } else {
-            Ok(ClosedInfo::No)
-        }
+        closed_info(self.components(), self.property_shapes(), ast)
     }
 }
 

@@ -1,5 +1,6 @@
 use crate::ast::rule::ASTRules;
 use crate::ast::shape::ASTShape;
+use crate::types::TypeProperties;
 use prefixmap::PrefixMap;
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
@@ -15,6 +16,7 @@ pub struct ASTSchema {
     prefixmap: PrefixMap,
     base: Option<IriS>,
     custom_component_definitions: Vec<(Object, IriS, Object)>,
+    type_properties: TypeProperties,
     rules: ASTRules,
 }
 
@@ -25,6 +27,7 @@ impl ASTSchema {
             prefixmap: PrefixMap::new(),
             base: None,
             custom_component_definitions: Vec::new(),
+            type_properties: TypeProperties::default(),
             rules: ASTRules::default(),
         }
     }
@@ -52,6 +55,15 @@ impl ASTSchema {
 
     pub(crate) fn custom_component_definitions(&self) -> &[(Object, IriS, Object)] {
         &self.custom_component_definitions
+    }
+
+    pub(crate) fn with_type_properties(mut self, type_properties: TypeProperties) -> Self {
+        self.type_properties = type_properties;
+        self
+    }
+
+    pub(crate) fn type_properties(&self) -> &TypeProperties {
+        &self.type_properties
     }
 
     #[must_use]

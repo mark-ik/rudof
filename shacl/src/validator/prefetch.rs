@@ -141,9 +141,9 @@ pub(crate) fn prefetch(
             for (member_shape, members) in members {
                 next.entry(member_shape).or_default().extend(members);
             }
-            if shape.closed() && is_node_shape {
+            if shape.closed() {
                 store
-                    .prefetch_all_outgoing(&nodes)
+                    .prefetch_all_outgoing(&values)
                     .map_err(ValidationError::new_graph_error::<CachedRdfData>)?;
             }
         }

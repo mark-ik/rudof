@@ -1,6 +1,6 @@
 use crate::ast::node_expr::ASTNodeExpr;
 use crate::ir::components::SparqlInvocation;
-use crate::types::{MessageMap, NodeKind, Value};
+use crate::types::{ClosedValue, MessageMap, NodeKind, Value};
 use prefixmap::{IriRef, PrefixMap};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::SHACLPath;
@@ -47,7 +47,7 @@ pub enum ASTComponent {
     Not(Object),
     Xone(Vec<Object>),
     Closed {
-        is_closed: bool,
+        closed: ClosedValue,
         ignored_properties: HashSet<IriS>,
     },
     Node(Object),
@@ -141,11 +141,11 @@ impl Display for ASTComponent {
                 write!(f, "xone[{str}]")
             },
             ASTComponent::Closed {
-                is_closed,
+                closed,
                 ignored_properties,
             } => write!(
                 f,
-                "closed({is_closed}{})",
+                "closed({closed}{})",
                 if ignored_properties.is_empty() {
                     "".to_owned()
                 } else {

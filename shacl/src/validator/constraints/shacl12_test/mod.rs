@@ -1,5 +1,7 @@
 //! What SHACL 1.2 changes or adds, where the W3C suite has no test for it.
 
+mod closed;
+
 use crate::error::ValidationError;
 use crate::ir::IRSchema;
 use crate::rdf::ShaclParser;
@@ -146,15 +148,18 @@ fn summaries(results: &[ValidationResult]) -> Vec<String> {
     results
 }
 
-fn summary(result: &ValidationResult) -> String {
-    let local = |object: &Object| match object {
+fn local(object: &Object) -> String {
+    match object {
         Object::Triple { .. } => "triple".to_owned(),
         Object::Literal(literal) if literal.numeric_value().is_some() => literal.lexical_form().to_owned(),
         _ => {
             let text = object.to_string();
             text.rsplit(['#', '/']).next().unwrap().trim_end_matches('>').to_owned()
         },
-    };
+    }
+}
+
+fn summary(result: &ValidationResult) -> String {
     let mut parts = vec![local(result.focus_node()), local(result.constraint_component())];
     parts.extend(result.value().map(local));
     parts.push(result.severity().to_string());

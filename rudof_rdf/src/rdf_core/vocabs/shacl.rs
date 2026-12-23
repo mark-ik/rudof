@@ -78,6 +78,7 @@ vocab_term!(ShaclVocab, SH_GROUP, "group");
 
 // Other
 vocab_term!(ShaclVocab, SH_CLOSED, "closed");
+vocab_term!(ShaclVocab, SH_BY_TYPES, "ByTypes"); // SHACL 1.2
 vocab_term!(ShaclVocab, SH_ENTAILMENT, "entailment");
 vocab_term!(ShaclVocab, SH_HAS_VALUE, "hasValue");
 vocab_term!(ShaclVocab, SH_IGNORED_PROPERTIES, "ignoredProperties");

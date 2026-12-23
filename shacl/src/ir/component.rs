@@ -12,7 +12,7 @@ use crate::ir::schema::IRSchema;
 use crate::ir::shape::IRShape;
 use crate::ir::shape_label_idx::ShapeLabelIdx;
 use crate::ir::{convert_iri_ref, convert_value};
-use crate::types::NodeKind;
+use crate::types::{ClosedValue, NodeKind};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::term::literal::ConcreteLiteral;
@@ -124,9 +124,9 @@ impl IRComponent {
                 IRComponent::Xone(Xone::new(idxs))
             },
             ASTComponent::Closed {
-                is_closed,
+                closed,
                 ignored_properties,
-            } => IRComponent::Closed(Closed::new(is_closed, ignored_properties.into_iter().collect())),
+            } => IRComponent::Closed(Closed::new(closed, ignored_properties.into_iter().collect())),
             ASTComponent::Node(obj) => {
                 let idx = ir.register_shape(&obj, None, ast)?;
                 IRComponent::Node(Node::new(idx))
@@ -326,7 +326,12 @@ impl IRComponent {
                 )
             },
             IRComponent::Closed(closed) => {
-                register_boolean(closed.is_closed(), ShaclVocab::sh_closed(), id, graph)?;
+                match closed.closed() {
+                    ClosedValue::ByTypes => {
+                        register_iri(&ShaclVocab::sh_by_types(), ShaclVocab::sh_closed(), id, graph)?
+                    },
+                    value => register_boolean(value.is_closed(), ShaclVocab::sh_closed(), id, graph)?,
+                }
 
                 if closed.ignored_properties().is_empty() {
                     return Ok(());

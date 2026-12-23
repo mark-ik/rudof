@@ -1,7 +1,7 @@
 use crate::error::ValidationError;
 use crate::ir::components::{RootClass, joined};
 use crate::ir::{IRComponent, IRSchema, IRShape};
-use crate::validator::constraints::core::value::is_subclass;
+use crate::rdf::instances::is_subclass;
 use crate::validator::constraints::{Validator, apply};
 use crate::validator::engine::Engine;
 use crate::validator::iteration::ValueNodeIteration;

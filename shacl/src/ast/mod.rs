@@ -13,7 +13,7 @@ mod schema;
 mod shape;
 
 use crate::error::ASTError;
-use crate::types::Target;
+use crate::types::{ClosedInfo, ClosedValue, Target};
 pub use component::ASTComponent;
 pub use node_expr::ASTNodeExpr;
 pub use node_shape::ASTNodeShape;
@@ -28,6 +28,29 @@ use std::collections::HashSet;
 
 /// A target declaration in the AST. Related [`Target`](Target)
 pub type ASTTarget = Target<ASTNodeExpr>;
+
+/// What the `sh:closed` of a shape with these components and property shapes closes it to.
+pub(crate) fn closed_info(
+    components: &[ASTComponent],
+    property_shapes: &[Object],
+    ast: &ASTSchema,
+) -> Result<ClosedInfo, ASTError> {
+    let closed = components.iter().find_map(|component| match component {
+        ASTComponent::Closed {
+            closed,
+            ignored_properties,
+        } => Some((closed, ignored_properties.clone())),
+        _ => None,
+    });
+    Ok(match closed {
+        None | Some((ClosedValue::False, _)) => ClosedInfo::No,
+        Some((ClosedValue::True, ignored_properties)) => ClosedInfo::Yes {
+            ignored_properties,
+            defined_properties: defined_properties_for(property_shapes, ast)?,
+        },
+        Some((ClosedValue::ByTypes, ignored_properties)) => ClosedInfo::ByTypes { ignored_properties },
+    })
+}
 
 pub fn defined_properties_for(properties: &[Object], ast: &ASTSchema) -> Result<HashSet<IriS>, ASTError> {
     let mut defined_properties = HashSet::new();

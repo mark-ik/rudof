@@ -34,9 +34,11 @@ impl<RDF: BuildRDF> Default for ShaclWriter<RDF> {
 mod tests {
     use super::*;
     use crate::ast::{ASTComponent, ASTPropertyShape, ASTShape};
+    use crate::ir::IRComponent;
     use crate::ir::error::IRError;
     use crate::rdf::ShaclParser;
-    use rudof_iri::iri;
+    use crate::types::ClosedValue;
+    use rudof_iri::{IriS, iri};
     use rudof_rdf::rdf_core::SHACLPath;
     use rudof_rdf::rdf_core::term::Object;
     use rudof_rdf::rdf_impl::{OxigraphInMemory, ReaderMode};
@@ -99,10 +101,43 @@ mod tests {
         assert_eq!(ignored(shapes), ignored(&rewritten(shapes)));
     }
 
-    fn rewritten(shapes: &str) -> String {
+    #[test]
+    fn a_shape_closed_by_types_allows_the_same_after_a_serialization_round_trip() {
+        let shapes = "
+            @prefix :    <http://example.org/> .
+            @prefix sh:  <http://www.w3.org/ns/shacl#> .
+            @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+            :S a sh:NodeShape ; sh:closed sh:ByTypes ; sh:ignoredProperties ( :i ) .
+            :A a rdfs:Class ; rdfs:subClassOf :B . :B a rdfs:Class .
+            :T a sh:NodeShape ; sh:targetClass :B ; sh:property [ sh:path :p ] ; sh:node :U .
+            :U a sh:NodeShape ; sh:property [ sh:path :q ] .
+        ";
+        let node = |name: &str| Object::iri(IriS::new_unchecked(&format!("http://example.org/{name}")));
+        for shapes in [shapes, &rewritten(shapes)] {
+            let schema = compiled(shapes);
+            let mut properties: Vec<_> = schema.type_properties().of(&node("A")).unwrap().iter().collect();
+            properties.sort();
+            assert_eq!(
+                properties,
+                [&iri!("http://example.org/p"), &iri!("http://example.org/q")]
+            );
+            let IRComponent::Closed(closed) = &schema.get_shape(&node("S")).unwrap().components()[0] else {
+                unreachable!()
+            };
+            assert_eq!(closed.closed(), ClosedValue::ByTypes);
+            assert_eq!(*closed.ignored_properties(), [iri!("http://example.org/i")]);
+        }
+    }
+
+    fn compiled(shapes: &str) -> IRSchema {
         let graph = OxigraphInMemory::from_str(shapes, &RDFFormat::Turtle, None, &ReaderMode::default()).unwrap();
         let ast = ShaclParser::new(graph).parse().unwrap();
-        let ir: IRSchema = ast.try_into().map_err(|e: IRError| e.to_string()).unwrap();
+        ast.try_into().map_err(|e: IRError| e.to_string()).unwrap()
+    }
+
+    fn rewritten(shapes: &str) -> String {
+        let ir = compiled(shapes);
         let mut writer: ShaclWriter<OxigraphInMemory> = ShaclWriter::new();
         writer.register(&ir).unwrap();
         let mut serialized = Vec::new();

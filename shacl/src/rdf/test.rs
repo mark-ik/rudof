@@ -2,7 +2,7 @@
 mod tests {
     use crate::ast::{ASTComponent, ASTNodeExpr, ASTNodeShape, ASTShape};
     use crate::rdf::ShaclParser;
-    use crate::types::Target;
+    use crate::types::{ClosedValue, Target};
     use rudof_iri::iri;
     use rudof_rdf::rdf_core::term::Object;
     use rudof_rdf::rdf_core::term::literal::ConcreteLiteral;
@@ -218,7 +218,7 @@ mod tests {
         let shape = node_shape_of(shape, "http://example.org/TestShape");
 
         let expected = ASTComponent::Closed {
-            is_closed: true,
+            closed: ClosedValue::True,
             ignored_properties: [iri!("http://example.org/p"), iri!("http://example.org/q")].into(),
         };
         assert!(shape.components().contains(&expected), "{:?}", shape.components());

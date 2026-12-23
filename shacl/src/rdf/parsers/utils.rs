@@ -70,12 +70,17 @@ pub(crate) fn iri_or_list<RDF: FocusRDF>(budget: Arc<ParseBudget>) -> impl RDFNo
         } else {
             list_with_budget(budget.clone()).parse_focused(rdf)?
         };
-        let iris = terms.iter().map(|term| match RDF::term_as_object(term)? {
-            Object::Iri(iri) => Ok(iri),
-            _ => Err(RDFError::ExpectedIRIError { term: term.to_string() }),
-        });
-        iris.collect()
+        iris_of::<RDF>(&terms)
     })
+}
+
+/// The IRIs that `terms` have to be.
+pub(crate) fn iris_of<RDF: Rdf>(terms: &[RDF::Term]) -> Result<Vec<IriS>, RDFError> {
+    let iris = terms.iter().map(|term| match RDF::term_as_object(term)? {
+        Object::Iri(iri) => Ok(iri),
+        _ => Err(RDFError::ExpectedIRIError { term: term.to_string() }),
+    });
+    iris.collect()
 }
 
 /// Parses the RDF list at the focus node, taking a step from `budget` for each member once the free

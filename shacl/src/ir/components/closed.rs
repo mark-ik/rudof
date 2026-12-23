@@ -1,3 +1,4 @@
+use crate::types::ClosedValue;
 use rudof_iri::IriS;
 use std::fmt::{Display, Formatter};
 
@@ -11,23 +12,30 @@ use std::fmt::{Display, Formatter};
 /// those properties that have been explicitly enumerated via the property
 /// shapes specified for the shape via sh:property.
 ///
-/// https://www.w3.org/TR/shacl/#ClosedConstraintComponent
+/// In SHACL 1.2, `sh:closed sh:ByTypes` takes the properties from the types of
+/// each value node instead.
+///
+/// https://www.w3.org/TR/shacl12-core/#ClosedConstraintComponent
 #[derive(Debug, Clone)]
 pub struct Closed {
-    is_closed: bool,
+    closed: ClosedValue,
     ignored_properties: Vec<IriS>,
 }
 
 impl Closed {
-    pub fn new(is_closed: bool, ignored_properties: Vec<IriS>) -> Self {
+    pub fn new(closed: ClosedValue, ignored_properties: Vec<IriS>) -> Self {
         Closed {
-            is_closed,
+            closed,
             ignored_properties,
         }
     }
 
     pub fn is_closed(&self) -> bool {
-        self.is_closed
+        self.closed.is_closed()
+    }
+
+    pub fn closed(&self) -> ClosedValue {
+        self.closed
     }
 
     pub fn ignored_properties(&self) -> &Vec<IriS> {
@@ -39,8 +47,8 @@ impl Display for Closed {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Closed: is_closed: {}, ignored_properties: [{}]",
-            self.is_closed,
+            "Closed: {}, ignored_properties: [{}]",
+            self.closed,
             self.ignored_properties()
                 .iter()
                 .map(ToString::to_string)

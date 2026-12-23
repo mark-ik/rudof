@@ -496,10 +496,10 @@ fn param_text(component: &IRComponent, pm: &PrefixMap) -> Option<String> {
         IRComponent::SubsetOf(c) => format!("subsetOf={}", path_text(c.path(), pm)),
         IRComponent::Closed(c) if c.is_closed() => {
             if c.ignored_properties().is_empty() {
-                "closed=true".to_owned()
+                format!("closed={}", c.closed())
             } else {
                 let ignored: Vec<_> = c.ignored_properties().iter().map(|p| pm.qualify(p)).collect();
-                format!("closed=true ignoredProperties=[{}]", ignored.join(" "))
+                format!("closed={} ignoredProperties=[{}]", c.closed(), ignored.join(" "))
             }
         },
         IRComponent::Deactivated(_) => "deactivated".to_owned(),
