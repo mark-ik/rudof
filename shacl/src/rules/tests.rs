@@ -176,3 +176,17 @@ fn a_condition_of_a_rule_brings_all_its_superclasses_that_are_shapes() {
     let inferred = infer(&compile(shapes), &rdf(shapes)).unwrap().into_graph();
     assert_eq!(inferred, graph(&[("a", "p", Literal::from(1))]));
 }
+
+#[test]
+fn the_queries_of_a_rule_read_the_graph() {
+    let shapes = r#"
+:S a sh:NodeShape ; sh:targetNode :a, :b ; sh:rule [ a sh:TripleRule ;
+    sh:condition [ sh:sparql [ sh:select "SELECT $this WHERE { $this <http://example.org/hidden> true }" ] ] ;
+    sh:predicate :total ;
+    sh:object [ sh:select "SELECT (SUM(?n) AS ?total) WHERE { $this <http://example.org/n> ?n }" ] ] .
+:a :n 1, 2 .
+:b :n 3 ; :hidden true .
+"#;
+    let inferred = infer(&compile(shapes), &rdf(shapes)).unwrap().into_graph();
+    assert_eq!(inferred, graph(&[("a", "total", Literal::from(3))]));
+}

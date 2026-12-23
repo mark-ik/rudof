@@ -108,8 +108,8 @@ impl RdfData {
         Ok(self)
     }
 
-    /// Eagerly populate the embedded SPARQL store on the in-memory primary so
-    /// subsequent `query_select` / `query_ask` calls return real results.
+    /// Builds the embedded SPARQL store of the in-memory primary, which the
+    /// first query would do otherwise.
     /// No-op for SPARQL endpoint and QLever primaries (they answer queries
     /// over their own remote / on-disk store already).
     pub fn check_store(&mut self) -> Result<(), RdfDataError> {

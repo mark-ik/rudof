@@ -20,6 +20,8 @@ use oxttl::{N3Parser, NQuadsParser, NTriplesParser, TriGParser, TurtleParser};
 use prefixmap::{PrefixMapError, prefix_map::*};
 use rudof_iri::IriS;
 use serde::{Serialize, ser::SerializeStruct};
+#[cfg(feature = "sparql")]
+use std::sync::OnceLock;
 use std::{
     collections::{HashMap, HashSet},
     fmt::{Debug, Display, Formatter},
@@ -62,9 +64,9 @@ pub struct OxigraphInMemory {
     /// Counter used to generate unique blank node identifiers.
     bnode_counter: usize,
 
-    /// Optional Oxigraph store used for SPARQL evaluation.
+    /// The Oxigraph store that answers SPARQL queries. The first query builds it.
     #[cfg(feature = "sparql")]
-    store: Option<Store>,
+    store: OnceLock<Store>,
 }
 
 impl Debug for OxigraphInMemory {
@@ -159,7 +161,7 @@ impl OxigraphInMemory {
     fn graph_mut(&mut self) -> &mut Graph {
         #[cfg(feature = "sparql")]
         {
-            self.store = None;
+            self.store = OnceLock::new();
         }
         Arc::make_mut(&mut self.graph)
     }
@@ -785,23 +787,28 @@ impl OxigraphInMemory {
         &self.pm
     }
 
-    /// Lazily build the embedded SPARQL store from the in-memory graph.
+    /// Builds the embedded SPARQL store from the in-memory graph, if it is not there yet.
     ///
     /// SPARQL evaluation on the in-memory backend goes through an
     /// `oxigraph::store::Store`. It is not built eagerly because indexing the
-    /// quads costs memory and most callers never run SPARQL. Run this once
-    /// before issuing `query_select`, `query_ask`, or `query_construct`.
+    /// quads costs memory and most callers never run SPARQL. The first query
+    /// builds it. Run this before several threads query the graph, because each
+    /// of them would build its own.
     #[cfg(feature = "sparql")]
     pub fn ensure_store(&mut self) -> Result<(), OxigraphInMemoryError> {
-        if self.store.is_some() {
-            return Ok(());
+        self.query_store().map(|_| ())
+    }
+
+    #[cfg(feature = "sparql")]
+    fn query_store(&self) -> Result<&Store, OxigraphInMemoryError> {
+        if let Some(store) = self.store.get() {
+            return Ok(store);
         }
         let store = Store::new()?;
         let mut loader = store.bulk_loader();
         loader.load_quads(self.quads())?;
         loader.commit()?;
-        self.store = Some(store);
-        Ok(())
+        Ok(self.store.get_or_init(|| store))
     }
 }
 
@@ -1250,7 +1257,7 @@ impl BuildRDF for OxigraphInMemory {
             base: None,
             bnode_counter: 0,
             #[cfg(feature = "sparql")]
-            store: None,
+            store: OnceLock::new(),
         }
     }
 
@@ -1492,18 +1499,12 @@ impl QueryRDF for OxigraphInMemory {
     where
         Self: Sized,
     {
-        // CONSTRUCT against the embedded store. Returns empty when no store
-        // has been built yet; callers should `ensure_store` first if they
-        // need real results.
-        let Some(store) = &self.store else {
-            return Ok(String::new());
-        };
         let results = SparqlEvaluator::new()
             .parse_query(query_str)
             .map_err(|e| OxigraphInMemoryError::ParsingQueryError {
                 msg: format!("Error parsing query: {e}"),
             })?
-            .on_store(store)
+            .on_store(self.query_store()?)
             .execute()
             .map_err(|e| OxigraphInMemoryError::RunningQueryError {
                 query: query_str.to_owned(),
@@ -1541,50 +1542,36 @@ impl QueryRDF for OxigraphInMemory {
     }
 
     /// Executes a SPARQL SELECT query against the embedded store.
-    ///
-    /// Returns empty solutions if no store has been built. Run
-    /// [`OxigraphInMemory::ensure_store`] first to populate it.
     fn query_select(&self, query_str: &str) -> Result<QuerySolutions<OxigraphInMemory>, OxigraphInMemoryError>
     where
         Self: Sized,
     {
-        let mut sols = QuerySolutions::empty();
-
-        if let Some(store) = &self.store {
-            let parsed_query = SparqlEvaluator::new().parse_query(query_str).map_err(|e| {
-                OxigraphInMemoryError::ParsingQueryError {
+        let parsed_query =
+            SparqlEvaluator::new()
+                .parse_query(query_str)
+                .map_err(|e| OxigraphInMemoryError::ParsingQueryError {
                     msg: format!("Error parsing query: {e}"),
-                }
-            })?;
+                })?;
 
-            let query_results =
-                parsed_query
-                    .on_store(store)
-                    .execute()
-                    .map_err(|e| OxigraphInMemoryError::RunningQueryError {
-                        query: query_str.to_owned(),
-                        msg: format!("Error executing query: {e}"),
-                    })?;
+        let query_results = parsed_query.on_store(self.query_store()?).execute().map_err(|e| {
+            OxigraphInMemoryError::RunningQueryError {
+                query: query_str.to_owned(),
+                msg: format!("Error executing query: {e}"),
+            }
+        })?;
 
-            let solutions = cnv_query_results(query_results)?;
-
-            sols.extend(solutions, self.prefixmap().clone());
-        }
-
+        let mut sols = QuerySolutions::empty();
+        sols.extend(cnv_query_results(query_results)?, self.prefixmap().clone());
         Ok(sols)
     }
 
     fn query_ask(&self, query_str: &str) -> Result<bool, Self::Err> {
-        // Same lazy-store behaviour as SELECT: empty store ⇒ no match.
-        let Some(store) = &self.store else {
-            return Ok(false);
-        };
         let result = SparqlEvaluator::new()
             .parse_query(query_str)
             .map_err(|e| OxigraphInMemoryError::ParsingQueryError {
                 msg: format!("Error parsing query: {e}"),
             })?
-            .on_store(store)
+            .on_store(self.query_store()?)
             .execute()
             .map_err(|e| OxigraphInMemoryError::RunningQueryError {
                 query: query_str.to_owned(),
@@ -1612,9 +1599,7 @@ impl QueryRDF for OxigraphInMemory {
     ) -> Option<Result<QuerySolutions<OxigraphInMemory>, OxigraphInMemoryError>> {
         let solutions = self.evaluate_algebra(query, functions).and_then(|results| {
             let mut sols = QuerySolutions::empty();
-            if let Some(results) = results {
-                sols.extend(cnv_query_results(results)?, self.prefixmap().clone());
-            }
+            sols.extend(cnv_query_results(results)?, self.prefixmap().clone());
             Ok(sols)
         });
         Some(solutions)
@@ -1626,21 +1611,18 @@ impl QueryRDF for OxigraphInMemory {
         functions: &[(OxNamedNode, QueryFunction)],
     ) -> Option<Result<bool, OxigraphInMemoryError>> {
         let results = self.evaluate_algebra(query, functions);
-        Some(results.map(|results| matches!(results, Some(QueryResults::Boolean(true)))))
+        Some(results.map(|results| matches!(results, QueryResults::Boolean(true))))
     }
 }
 
 #[cfg(feature = "sparql")]
 impl OxigraphInMemory {
-    /// Runs a parsed query that can call `functions`, or nothing without a store.
+    /// Runs a parsed query that can call `functions`.
     fn evaluate_algebra(
         &self,
         query: &spargebra::Query,
         functions: &[(OxNamedNode, QueryFunction)],
-    ) -> Result<Option<QueryResults<'_>>, OxigraphInMemoryError> {
-        let Some(store) = &self.store else {
-            return Ok(None);
-        };
+    ) -> Result<QueryResults<'_>, OxigraphInMemoryError> {
         let mut evaluator = SparqlEvaluator::new();
         for (name, function) in functions {
             let function = Arc::clone(function);
@@ -1648,9 +1630,8 @@ impl OxigraphInMemory {
         }
         evaluator
             .for_query(query.clone())
-            .on_store(store)
+            .on_store(self.query_store()?)
             .execute()
-            .map(Some)
             .map_err(|e| OxigraphInMemoryError::RunningQueryError {
                 query: query.to_string(),
                 msg: format!("Error executing query: {e}"),
@@ -1664,11 +1645,6 @@ impl OxigraphInMemory {
         query_str: &str,
         bindings: &[(&str, &OxTerm)],
     ) -> Result<QuerySolutions<OxigraphInMemory>, OxigraphInMemoryError> {
-        let mut sols = QuerySolutions::empty();
-        let Some(store) = &self.store else {
-            return Ok(sols);
-        };
-
         let mut query =
             SparqlParser::new()
                 .parse_query(query_str)
@@ -1697,7 +1673,7 @@ impl OxigraphInMemory {
         }
         let query_results =
             prepared
-                .on_store(store)
+                .on_store(self.query_store()?)
                 .execute()
                 .map_err(|e| OxigraphInMemoryError::RunningQueryError {
                     query: query_str.to_owned(),
@@ -1709,6 +1685,7 @@ impl OxigraphInMemory {
             .into_iter()
             .map(|solution| without_variables(solution, &added))
             .collect();
+        let mut sols = QuerySolutions::empty();
         sols.extend(solutions, self.prefixmap().clone());
         Ok(sols)
     }

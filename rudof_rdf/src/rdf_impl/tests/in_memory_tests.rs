@@ -539,34 +539,32 @@ fn test_parse_rdfxml_rdf12_terms() {
     );
 }
 
-// The store that answers SPARQL queries is built from the graph on demand, so a
-// mutation after it has been built has to drop it; otherwise every later query is
-// answered from the triples the graph held back then.
+// The first SPARQL query builds a store from the graph, so a mutation after that has to
+// drop it; otherwise every later query is answered from the triples the graph held back then.
 #[cfg(feature = "sparql")]
 #[test]
 fn test_adding_a_triple_invalidates_the_sparql_store() {
     use crate::rdf_core::query::QueryRDF;
 
     let mut graph = graph_from_str(DUMMY_GRAPH);
-    let matches = |graph: &mut OxigraphInMemory| {
-        graph.ensure_store().unwrap();
-        graph
-            .query_select("SELECT ?o WHERE { <http://example.org/x> <http://example.org/new> ?o }")
-            .unwrap()
-            .iter()
-            .count()
+    let matches = |graph: &OxigraphInMemory| {
+        let pattern = "WHERE { <http://example.org/x> <http://example.org/new> ?o }";
+        let solutions = graph.query_select(&format!("SELECT ?o {pattern}")).unwrap();
+        let found = solutions.iter().count();
+        assert_eq!(graph.query_ask(&format!("ASK {pattern}")).unwrap(), found > 0);
+        found
     };
 
-    assert_eq!(matches(&mut graph), 0);
+    assert_eq!(matches(&graph), 0);
 
     let x: OxSubject = OxNamedNode::new_unchecked("http://example.org/x").into();
     let new = OxNamedNode::new_unchecked("http://example.org/new");
     let five: OxTerm = OxLiteral::from(5).into();
     graph.add_triple(x.clone(), new.clone(), five.clone()).unwrap();
-    assert_eq!(matches(&mut graph), 1, "the query must see the added triple");
+    assert_eq!(matches(&graph), 1, "the query must see the added triple");
 
     graph.remove_triple(x, new, five).unwrap();
-    assert_eq!(matches(&mut graph), 0, "the query must not see the removed triple");
+    assert_eq!(matches(&graph), 0, "the query must not see the removed triple");
 }
 
 // A VALUES clause cannot hold a blank node, but pre-binding binds the blank node of the graph.
