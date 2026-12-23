@@ -2,7 +2,7 @@ use crate::error::ValidationError;
 use crate::ir::{IRComponent, IRNodeExpr, IRSchema, IRShape, ShapeLabelIdx, node_expr_is_true};
 use crate::types::{ConstraintIdx, Overrides};
 use crate::validator::engine::Engine;
-use crate::validator::engine::focus_nodes_ops::FocusNodesOps;
+use crate::validator::engine::focus_nodes_ops::{FocusNodesOps, named_shapes};
 use crate::validator::engine::value_nodes_ops::ValueNodesOps;
 use crate::validator::nodes::{FocusNodes, ValueNodes};
 use crate::validator::recursion::cut_outcome;
@@ -336,7 +336,7 @@ impl IRShape {
             // even though ":e" has no violations (and possibly no other
             // evidence at all, if none of its constraints happened to
             // iterate any value).
-            if runner.retention().store_evidences && !self.targets().is_empty() {
+            if runner.retention().store_evidences && self.has_targets(&*named_shapes(store, runner)?) {
                 for (node_object, node_outcome) in by_focus.iter_mut() {
                     if runner.conforms(node_outcome) {
                         let evidence = Evidence::new_shape(node_object.clone(), self.id().clone());

@@ -5,7 +5,7 @@ use crate::rules::RulesError;
 use crate::validator::engine::Engine;
 use crate::validator::engine::NativeEngine;
 use crate::validator::engine::Validate;
-use crate::validator::engine::focus_nodes_ops::FocusNodesOps;
+use crate::validator::engine::focus_nodes_ops::{FocusNodesOps, named_shapes};
 use crate::validator::nodes::FocusNodes;
 use oxrdf::{Graph, NamedNode, NamedOrBlankNode, Term, Triple};
 use rudof_rdf::rdf_core::BuildRDF;
@@ -364,7 +364,8 @@ impl<'a> Snapshot<'a> {
     fn derived_triples(&self, predicates: &HashSet<&str>, ir: &IRSchema) -> Result<Vec<Triple>, String> {
         let mut engine = NativeEngine::new(RecursionSemantics::default());
         let mut out = Vec::new();
-        for (_, shape) in ir.iter_with_targets() {
+        let named = named_shapes(&self.graph, &mut engine).map_err(|e| e.to_string())?;
+        for (_, shape) in ir.iter().filter(|(_, shape)| shape.has_targets(&named)) {
             let focus_nodes: Vec<Term> = shape
                 .focus_nodes(&self.graph, &mut engine, ir)
                 .map_err(|e| e.to_string())?

@@ -37,6 +37,11 @@ impl IRShape {
         }
     }
 
+    /// Whether the shape declares a target or is one of `named`, the shapes that the data graph names.
+    pub(crate) fn has_targets(&self, named: &HashSet<Object>) -> bool {
+        !self.targets().is_empty() || named.contains(self.id())
+    }
+
     pub fn path(&self) -> Option<&SHACLPath> {
         match self {
             IRShape::NodeShape(_) => None,

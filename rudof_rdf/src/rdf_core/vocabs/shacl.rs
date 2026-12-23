@@ -142,6 +142,7 @@ vocab_term!(ShaclVocab, SH_TARGET_CLASS, "targetClass");
 vocab_term!(ShaclVocab, SH_TARGET_SUBJECTS_OF, "targetSubjectsOf");
 vocab_term!(ShaclVocab, SH_TARGET_OBJECTS_OF, "targetObjectsOf");
 vocab_term!(ShaclVocab, SH_TARGET_WHERE, "targetWhere");
+vocab_term!(ShaclVocab, SH_SHAPE_OF_NODE, "shape"); // SHACL 1.2, unlike the class sh:Shape
 
 // SPARQL
 vocab_term!(ShaclVocab, SH_SOURCE_CONSTRAINT, "sourceConstraint");

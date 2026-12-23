@@ -10,6 +10,7 @@ use crate::error::ValidationError;
 use crate::ir::{IRSchema, ShapeLabelIdx};
 use crate::validator::ShaclConfig;
 use crate::validator::ShaclValidationMode;
+use crate::validator::engine::focus_nodes_ops::named_shapes;
 use crate::validator::engine::{Engine, Retention, Validate};
 use crate::validator::report::{Evidence, ValidationOutcome, ValidationReport};
 use crate::validator::subgraph::SubgraphTracker;
@@ -118,6 +119,8 @@ pub trait ShaclProcessor<S: NeighsRDF + Debug + Send + Sync> {
         let rules = config.edition_rules();
         master_runner.set_edition_rules(rules.clone());
         self.before_validation(shapes_graph, master_runner.as_mut(), config)?;
+        // Not counted as read, as the data can name shapes that are not in the shapes graph
+        named_shapes(self.store(), master_runner.as_mut())?;
 
         // Installed after `before_validation`, so data fetched in advance is
         // not counted as read.
@@ -193,14 +196,20 @@ fn validate_levels<S: NeighsRDF + Debug + Send + Sync>(
 
     // Group shapes-with-targets by topological level so that dependencies
     // are always validated before the shapes that reference them.
-    let levels = shapes_graph.shapes_with_targets_by_level();
+    let named = named_shapes(store, master_runner)?;
+    let levels = shapes_graph.shapes_with_targets_by_level(&named);
 
     let mut all_outcome = ValidationOutcome::new();
 
     for level in levels {
         // Fork one engine per shape in this level. Each fork shares the
-        // pre-built class index and cache.
-        let mut forked_runners: Vec<Box<dyn Engine<S>>> = level.iter().map(|_| master_runner.fork()).collect();
+        // pre-built class index and cache, and the shapes that the data names.
+        let fork = |_| {
+            let mut runner = master_runner.fork();
+            runner.node_expr_state().named_shapes = Some(named.clone());
+            runner
+        };
+        let mut forked_runners: Vec<Box<dyn Engine<S>>> = level.iter().map(fork).collect();
 
         let validate = |(runner, idx): (&mut Box<dyn Engine<S>>, &ShapeLabelIdx)| {
             let shape = shapes_graph.get_shape_from_idx_e(idx)?;

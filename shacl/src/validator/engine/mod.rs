@@ -180,6 +180,8 @@ pub struct NodeExprState {
     /// Whether each shape, or constraint of a shape, whose `sh:deactivated` does not read the focus
     /// node is deactivated.
     pub(crate) deactivated: HashMap<(ShapeLabelIdx, Option<ConstraintIdx>), bool>,
+    /// The shapes that the data graph names with `sh:shape`, once they are looked up.
+    pub(crate) named_shapes: Option<Arc<HashSet<Object>>>,
     /// The target nodes of each shape by their values for the properties of a `sh:uniqueValuesFor`.
     pub(crate) owners: HashMap<(Object, Vec<IriS>), Arc<Owners>>,
 }

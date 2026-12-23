@@ -161,7 +161,8 @@ impl IRSchema {
             .collect()
     }
 
-    /// Returns the indices of shapes with targets, grouped into topological levels.
+    /// Returns the indices of shapes with targets, which are those that declare one and `named`, those
+    /// that the data graph names, grouped into topological levels.
     ///
     /// Shapes in the same level have no dependency relationship with each other and
     /// can therefore be validated in parallel. Dependencies are placed at lower
@@ -171,8 +172,9 @@ impl IRSchema {
     ///
     /// Shapes that do not appear in the dependency graph at all (isolated shapes
     /// with no `sh:node`/`sh:and`/etc. references) are treated as level-0 shapes.
-    pub(crate) fn shapes_with_targets_by_level(&self) -> Vec<Vec<ShapeLabelIdx>> {
+    pub(crate) fn shapes_with_targets_by_level(&self, named: &HashSet<Object>) -> Vec<Vec<ShapeLabelIdx>> {
         let graph_levels = self.dependency_graph.topological_levels();
+        let has_targets = |idx: &ShapeLabelIdx| self.shapes.get(idx).is_some_and(|shape| shape.has_targets(named));
 
         // Track which indices appear in the dependency graph
         let in_graph: HashSet<ShapeLabelIdx> = graph_levels.iter().flatten().copied().collect();
@@ -182,19 +184,13 @@ impl IRSchema {
             .labels_idx_map
             .values()
             .copied()
-            .filter(|idx| !in_graph.contains(idx))
-            .filter(|idx| self.shapes.get(idx).is_some_and(|s| !s.targets().is_empty()))
+            .filter(|idx| !in_graph.contains(idx) && has_targets(idx))
             .collect();
         level0.sort_unstable();
 
         // Add graph level-0 shapes that have targets
         if let Some(graph_l0) = graph_levels.first() {
-            level0.extend(
-                graph_l0
-                    .iter()
-                    .copied()
-                    .filter(|idx| self.shapes.get(idx).is_some_and(|s| !s.targets().is_empty())),
-            );
+            level0.extend(graph_l0.iter().copied().filter(has_targets));
         }
 
         let mut result: Vec<Vec<ShapeLabelIdx>> = Vec::new();
@@ -204,11 +200,7 @@ impl IRSchema {
 
         // Remaining levels (skip index 0, already handled above)
         for graph_level in graph_levels.iter().skip(1) {
-            let level_with_targets: Vec<ShapeLabelIdx> = graph_level
-                .iter()
-                .copied()
-                .filter(|idx| self.shapes.get(idx).is_some_and(|s| !s.targets().is_empty()))
-                .collect();
+            let level_with_targets: Vec<ShapeLabelIdx> = graph_level.iter().copied().filter(has_targets).collect();
             if !level_with_targets.is_empty() {
                 result.push(level_with_targets);
             }

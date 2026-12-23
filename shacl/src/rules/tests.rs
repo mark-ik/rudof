@@ -130,3 +130,24 @@ fn a_rule_that_never_stops_is_a_failure() {
     let result = Execution::new(&schema, Graph::new()).with_max_iterations(5).run(&rules);
     assert!(matches!(result, Err(RulesError::MaxIterations(5))), "{result:?}");
 }
+
+#[test]
+fn the_nodes_that_name_a_shape_are_focus_nodes_of_its_rules() {
+    // A rule can name a shape too
+    let shapes = "
+:S a sh:NodeShape ; sh:rule [ a sh:TripleRule ; sh:predicate :p ; sh:object 1 ] .
+:NameRule a sh:TripleRule ; sh:subject :b ; sh:predicate sh:shape ; sh:object :S .
+:a sh:shape :S .
+";
+    let mut inferred = infer(&compile(shapes), &rdf(shapes)).unwrap().into_graph();
+    let named = Triple::new(
+        ex("b"),
+        NamedNode::new_unchecked("http://www.w3.org/ns/shacl#shape"),
+        ex("S"),
+    );
+    assert!(inferred.remove(&named));
+    assert_eq!(
+        inferred,
+        graph(&[("a", "p", Literal::from(1)), ("b", "p", Literal::from(1))])
+    );
+}

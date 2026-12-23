@@ -62,12 +62,16 @@ fn set(triples: &[&str]) -> BTreeSet<String> {
 /// Validates `DATA` against `schema`, returning whether it conforms and the
 /// triples read, the valid ones and the invalid ones.
 fn validate(schema: &str) -> (bool, BTreeSet<String>, BTreeSet<String>, BTreeSet<String>) {
+    validate_data(DATA, schema)
+}
+
+fn validate_data(data: &str, schema: &str) -> (bool, BTreeSet<String>, BTreeSet<String>, BTreeSet<String>) {
     let (read, valid, invalid) = (new_sink(), new_sink(), new_sink());
     let config = ShaclConfig::default()
         .with_read_sink(TriplesSink::new(read.clone()))
         .with_valid_sink(TriplesSink::new(valid.clone()))
         .with_invalid_sink(TriplesSink::new(invalid.clone()));
-    let mut validation: GraphValidation = Graph::from(rdf(DATA)).into();
+    let mut validation: GraphValidation = Graph::from(rdf(data)).into();
     let report = validation
         .validate(&shapes(schema), &ShaclValidationMode::Native, &config)
         .unwrap();
@@ -102,6 +106,25 @@ mod tests {
                 "<:dave> <a> <:Person>",
             ])
         );
+        assert_eq!(read, valid.union(&invalid).cloned().collect());
+    }
+
+    #[test]
+    fn the_triple_that_names_the_shape_of_a_node_goes_with_the_node() {
+        let (conforms, read, valid, invalid) = validate_data(
+            r#":alice sh:shape :S ; :name "Alice" . :dave sh:shape :S . :erin sh:shape :Unknown ."#,
+            ":S a sh:NodeShape ; sh:property [ sh:path :name ; sh:minCount 1 ] .",
+        );
+
+        assert!(!conforms);
+        assert_eq!(
+            valid,
+            set(&[
+                "<:alice> <:name> \"Alice\"",
+                "<:alice> <http://www.w3.org/ns/shacl#shape> <:S>",
+            ])
+        );
+        assert_eq!(invalid, set(&["<:dave> <http://www.w3.org/ns/shacl#shape> <:S>"]));
         assert_eq!(read, valid.union(&invalid).cloned().collect());
     }
 

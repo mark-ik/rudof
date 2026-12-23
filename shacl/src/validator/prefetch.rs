@@ -23,7 +23,7 @@
 use crate::error::ValidationError;
 use crate::ir::{IRComponent, IRSchema, ShapeLabelIdx};
 use crate::validator::engine::Engine;
-use crate::validator::engine::focus_nodes_ops::FocusNodesOps;
+use crate::validator::engine::focus_nodes_ops::{FocusNodesOps, named_shapes};
 use crate::validator::store::{CachedRdfData, ReadRecorder};
 use oxrdf::{NamedNode as OxNamedNode, Term as OxTerm, Triple as OxTriple};
 use rudof_rdf::rdf_core::vocabs::{RdfVocab, RdfsVocab};
@@ -46,7 +46,8 @@ pub(crate) fn prefetch(
 ) -> Result<(), ValidationError> {
     let store = recorder.inner();
     let mut frontier: HashMap<ShapeLabelIdx, Vec<OxTerm>> = HashMap::new();
-    for (id, shape) in schema.iter_with_targets() {
+    let named = named_shapes(recorder, runner)?;
+    for (id, shape) in schema.iter().filter(|(_, shape)| shape.has_targets(&named)) {
         let Some(idx) = schema.get_idx(id) else {
             continue;
         };

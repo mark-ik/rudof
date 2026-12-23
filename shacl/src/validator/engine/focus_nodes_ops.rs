@@ -5,11 +5,12 @@ use crate::ir::{IRNodeExpr, IRSchema, IRShape, IRTarget};
 use crate::types::Target;
 use crate::validator::engine::Engine;
 use crate::validator::nodes::FocusNodes;
-use rudof_rdf::rdf_core::term::Object;
-use rudof_rdf::rdf_core::vocabs::RdfVocab;
+use rudof_rdf::rdf_core::term::{Object, Triple};
+use rudof_rdf::rdf_core::vocabs::{RdfVocab, ShaclVocab};
 use rudof_rdf::rdf_core::{NeighsRDF, Rdf};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
+use std::sync::Arc;
 
 pub(crate) trait FocusNodesOps<RDF: Rdf> {
     fn focus_nodes(
@@ -31,9 +32,36 @@ impl<RDF: NeighsRDF + Debug> FocusNodesOps<RDF> for IRShape {
         for target in self.targets() {
             nodes.extend(target_nodes(target, store, runner, shapes_graph)?.iter().cloned());
         }
+        if named_shapes(store, runner)?.contains(self.id()) {
+            let shape = RDF::object_as_term(self.id());
+            nodes.extend(store.subjects_for(&ShaclVocab::sh_shape_of_node().into(), &shape)?);
+        }
 
         Ok(FocusNodes::from_iter(nodes))
     }
+}
+
+/// The shapes that the data graph names as a value of `sh:shape`, which makes the subject a target.
+/// They are looked up once.
+pub(crate) fn named_shapes<RDF: NeighsRDF>(
+    store: &RDF,
+    runner: &mut dyn Engine<RDF>,
+) -> Result<Arc<HashSet<Object>>, ValidationError> {
+    if let Some(named) = &runner.node_expr_state().named_shapes {
+        return Ok(named.clone());
+    }
+    let shapes = store
+        .triples_with_predicate(&ShaclVocab::sh_shape_of_node().into())
+        .map_err(ValidationError::new_graph_error::<RDF>)?
+        .filter_map(|triple| RDF::term_as_object(&triple.into_object()).ok());
+    // A blank node of the data graph is not one of the shapes graph
+    let named = Arc::new(
+        shapes
+            .filter(|shape| matches!(shape, Object::Iri(_)))
+            .collect::<HashSet<_>>(),
+    );
+    runner.node_expr_state().named_shapes = Some(named.clone());
+    Ok(named)
 }
 
 /// The nodes `target` declares as a target from `store`.
