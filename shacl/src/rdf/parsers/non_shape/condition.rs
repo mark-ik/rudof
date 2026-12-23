@@ -1,4 +1,4 @@
-use crate::rdf::instances::{is_node_shape_and_class, superclasses};
+use crate::rdf::instances::{is_shape_and_class, superclasses};
 use rudof_rdf::rdf_core::parser::rdf_node_parser::RDFNodeParse;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::ApplyRdfParser;
 use rudof_rdf::rdf_core::term::Object;
@@ -20,13 +20,13 @@ pub(crate) fn conditions_of<RDF: NeighsRDF>(rdf: &RDF, node: &RDF::Term) -> Resu
     let values = rdf.objects_for(node, &ShaclVocab::sh_condition().into())?;
     let mut inherited = HashSet::new();
     for value in &values {
-        if is_node_shape_and_class(rdf, value)? {
+        if is_shape_and_class(rdf, value, [ShaclVocab::sh_node_shape()])? {
             inherited.extend(superclasses(rdf, value)?);
         }
     }
     let mut conditions = values.iter().map(RDF::term_as_object).collect::<Result<Vec<_>, _>>()?;
     for class in inherited.difference(&values) {
-        if is_node_shape_and_class(rdf, class)? {
+        if is_shape_and_class(rdf, class, [ShaclVocab::sh_node_shape()])? {
             conditions.push(RDF::term_as_object(class)?);
         }
     }

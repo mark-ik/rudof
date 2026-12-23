@@ -1,16 +1,18 @@
 use crate::ast::{ASTNodeExpr, ASTSchema, ASTShape};
 use crate::rdf::State;
 use crate::rdf::error::ShaclParserError;
+use crate::rdf::parameters::parameters;
 use crate::rdf::parsers::node_expr::node_expr_from_term;
 use crate::rdf::parsers::sparql::custom::CustomComponents;
 use crate::rdf::parsers::{list_with_budget, node_shape, parse_rules, property_shape};
 use crate::rdf::type_properties::type_properties;
+use rudof_iri::IriS;
 use rudof_rdf::rdf_core::parser::RDFParse;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{ParseBudget, SuccessParser};
 use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
 use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::term::Triple;
-use rudof_rdf::rdf_core::vocabs::{RdfVocab, ShaclNodeExprVocab, ShaclVocab};
+use rudof_rdf::rdf_core::vocabs::{ShaclNodeExprVocab, ShaclVocab};
 use rudof_rdf::rdf_core::{Any, FocusRDF, Matcher};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -76,39 +78,25 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
     /// The text is:
     /// A shape is an IRI or blank node s that fulfills at least one of the following conditions in the shapes graph:
     /// - s is a SHACL instance of sh:NodeShape or sh:PropertyShape.
-    /// - s is subject of a triple that has sh:targetClass, sh:targetNode, sh:targetObjectsOf or sh:targetSubjectsOf as predicate.
+    /// - s is subject of a triple that has sh:targetClass, sh:targetNode, sh:targetObjectsOf, sh:targetSubjectsOf
+    ///   or sh:targetWhere as predicate.
     /// - s is subject of a triple that has a parameter as predicate.
     /// - s is a value of a shape-expecting, non-list-taking parameter such as sh:node,
     ///   or a member of a SHACL list that is a value of a shape-expecting and list-taking parameter such as sh:or.
+    /// - s is a value of sh:condition.
     fn shapes_candidates(
         &mut self,
         budget: &Arc<ParseBudget>,
         custom: &mut CustomComponents,
     ) -> Result<Vec<Object>, ShaclParserError> {
-        // instances of `sh:NodeShape`
-        let mut node_shapes_instances = self.get_triples::<_, RDF::IRI, RDF::Term>(
-            &Any,
-            &RdfVocab::rdf_type().into(),
-            &ShaclVocab::sh_node_shape().into(),
-        )?;
-        // instances of `sh:PropertyShape`
-        let property_shapes_instances = self.get_triples::<_, RDF::IRI, RDF::Term>(
-            &Any,
-            &RdfVocab::rdf_type().into(),
-            &ShaclVocab::sh_property_shape().into(),
-        )?;
-        // instances of `sh:ShapeClass`, a subclass of `sh:NodeShape`
-        let shape_class_instances = self.get_triples::<_, RDF::IRI, RDF::Term>(
-            &Any,
-            &RdfVocab::rdf_type().into(),
-            &ShaclVocab::sh_shape_class().into(),
-        )?;
-        // instances of `sh:Shape`
-        let shape_instances = self.get_triples::<_, RDF::IRI, RDF::Term>(
-            &Any,
-            &RdfVocab::rdf_type().into(),
-            &ShaclVocab::sh_shape().into(),
-        )?;
+        // SHACL instances of `sh:NodeShape`
+        let mut node_shapes_instances = self.shacl_instances(ShaclVocab::sh_node_shape())?;
+        // SHACL instances of `sh:PropertyShape`
+        let property_shapes_instances = self.shacl_instances(ShaclVocab::sh_property_shape())?;
+        // SHACL instances of `sh:ShapeClass`, a subclass of `sh:NodeShape`
+        let shape_class_instances = self.shacl_instances(ShaclVocab::sh_shape_class())?;
+        // SHACL instances of `sh:Shape`
+        let shape_instances = self.shacl_instances(ShaclVocab::sh_shape())?;
         // subjects of sh:targetClass
         let subjects_target_class =
             self.get_triples::<_, RDF::IRI, _>(&Any, &ShaclVocab::sh_target_class().into(), &Any)?;
@@ -201,11 +189,23 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
         node_shapes_instances.extend(shnex_find_first_values);
         node_shapes_instances.extend(shnex_match_all_values);
         node_shapes_instances.extend(custom.candidates(self.rdf_parser.rdf())?);
+        // subjects of the parameters of the built-in constraint components
+        for parameter in parameters() {
+            node_shapes_instances.extend(self.get_triples::<_, RDF::IRI, _>(&Any, &parameter.into(), &Any)?);
+        }
 
         Ok(node_shapes_instances
             .into_iter()
             .map(|s| RDF::subject_as_node(&s))
             .collect::<Result<_, _>>()?)
+    }
+
+    fn shacl_instances(&self, class: IriS) -> Result<HashSet<RDF::Subject>, ShaclParserError> {
+        let class: RDF::Term = class.into();
+        let instances = self.rdf_parser.rdf().shacl_instances_of(&class);
+        Ok(instances
+            .map_err(|e| ShaclParserError::TriplesLookupError(e.to_string()))?
+            .collect())
     }
 
     fn get_triples<S, P, O>(&self, s: &S, p: &P, o: &O) -> Result<HashSet<RDF::Subject>, ShaclParserError>

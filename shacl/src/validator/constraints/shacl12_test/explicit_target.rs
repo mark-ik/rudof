@@ -19,6 +19,14 @@ fn the_data_names_the_shapes_of_a_node() {
 }
 
 #[test]
+fn a_shape_that_only_the_data_names_needs_no_type() {
+    assert_eq!(
+        results(":S sh:nodeKind sh:Literal . :a sh:shape :S ."),
+        ["a NodeKind a Violation"]
+    );
+}
+
+#[test]
 fn a_shape_that_the_data_names_can_be_one_that_others_refer_to() {
     let graph = ":S a sh:NodeShape ; sh:targetNode :a ; sh:node :T .
          :T a sh:NodeShape ; sh:property :P .

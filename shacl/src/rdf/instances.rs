@@ -15,11 +15,17 @@ pub(crate) fn is_instance<S: NeighsRDF>(store: &S, node: &S::Term, classes: &[S:
     is_subclass(store, store.objects_for(node, &rdf_type)?, classes)
 }
 
-/// Whether `node` is a SHACL instance of both `sh:NodeShape` and `rdfs:Class`, as those of
+/// Whether `node` is a SHACL instance of `rdfs:Class` and of one of `shapes`, as those of
 /// `sh:ShapeClass` are.
-pub(crate) fn is_node_shape_and_class<S: NeighsRDF>(store: &S, node: &S::Term) -> Result<bool, RDFError> {
-    let is_a = |class: IriS| is_instance(store, node, &[class.into(), ShaclVocab::sh_shape_class().into()]);
-    Ok(is_a(ShaclVocab::sh_node_shape())? && is_a(RdfsVocab::rdfs_class())?)
+pub(crate) fn is_shape_and_class<S: NeighsRDF>(
+    store: &S,
+    node: &S::Term,
+    shapes: impl IntoIterator<Item = IriS>,
+) -> Result<bool, RDFError> {
+    let shape_class: S::Term = ShaclVocab::sh_shape_class().into();
+    let shapes = shapes.into_iter().map(Into::into).chain([shape_class.clone()]);
+    Ok(is_instance(store, node, &shapes.collect::<Vec<_>>())?
+        && is_instance(store, node, &[RdfsVocab::rdfs_class().into(), shape_class])?)
 }
 
 /// The SHACL superclasses of `class`: what it has `rdfs:subClassOf+`.

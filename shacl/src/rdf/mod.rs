@@ -3,6 +3,7 @@
 
 pub(crate) mod error;
 pub(crate) mod instances;
+mod parameters;
 mod parser;
 mod parsers;
 mod test;

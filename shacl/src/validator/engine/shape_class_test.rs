@@ -112,6 +112,37 @@ fn a_class_that_is_a_node_shape_still_targets_its_instances() {
 }
 
 #[test]
+fn a_shape_can_be_a_class_by_the_subclasses_of_its_types() {
+    let shape = "sh:property [ sh:path :name ; sh:minCount 1 ] . :alice a :Person .";
+    for types in [
+        ":Person a :Shape, :Class . :Shape rdfs:subClassOf sh:NodeShape . :Class rdfs:subClassOf rdfs:Class .",
+        ":Person a :Both . :Both rdfs:subClassOf sh:NodeShape, :Class . :Class rdfs:subClassOf rdfs:Class .",
+        ":Person a :Both . :Both rdfs:subClassOf sh:ShapeClass .",
+    ] {
+        let graph = format!("{types} :Person {shape}");
+        assert_eq!(failing(&graph), vec!["http://example.org/alice"], "{types}");
+    }
+    let not_a_class = format!(":Person a :Shape . :Shape rdfs:subClassOf sh:NodeShape . :Person {shape}");
+    assert!(failing(&not_a_class).is_empty());
+}
+
+#[test]
+fn a_shape_that_is_a_class_in_two_ways_has_one_target() {
+    let schema = compile(":Person a sh:ShapeClass, sh:NodeShape, sh:PropertyShape, rdfs:Class ; sh:path :name .");
+    let person = Object::iri(IriS::new_unchecked("http://example.org/Person"));
+    assert_eq!(schema.get_shape(&person).unwrap().targets().len(), 1);
+}
+
+#[test]
+fn a_shape_that_is_a_class_is_an_iri() {
+    let graph = "[] a sh:ShapeClass ; sh:minLength 1 .";
+    let schema = compile(graph);
+    let mut validator: DataValidation = rdf(graph).into();
+    let result = validator.validate(&schema, &ShaclValidationMode::Native, &ShaclConfig::default());
+    assert!(result.unwrap_err().to_string().contains("IRI"));
+}
+
+#[test]
 fn a_shape_class_keeps_its_target_when_written_back() {
     let mut writer = ShaclWriter::<OxigraphInMemory>::new();
     writer.register(&compile(PERSON)).unwrap();
