@@ -1,23 +1,40 @@
+use crate::ast::ASTNodeExpr;
 use crate::error::IRError;
-use crate::ir::error::NodeExprEvalError;
 use crate::ir::{IRSchema, Scope};
-use crate::validator::constraints::inject_values_into_where;
+#[cfg(feature = "sparql-constraints")]
+use crate::rdf::terms::to_oxrdf;
+#[cfg(feature = "sparql-constraints")]
+use crate::sparql::PreboundQuery;
+use crate::sparql::prefix_header;
+use crate::types::Functions;
 use crate::validator::engine::Engine;
 use prefixmap::PrefixMap;
+use rudof_iri::IriS;
 use rudof_rdf::rdf_core::NeighsRDF;
-use rudof_rdf::rdf_core::term::Object;
 use std::fmt::{Debug, Display, Formatter};
+#[cfg(feature = "sparql-constraints")]
+use std::sync::Arc;
 
 /// `sh:select`: the bindings of the only variable a SPARQL SELECT query projects.
 #[derive(Debug, Clone)]
 pub struct Select {
     query: String,
     prefixes: PrefixMap,
+    prepared: Prepared,
 }
 
 impl Select {
-    pub fn new(query: String, prefixes: PrefixMap) -> Self {
-        Self { query, prefixes }
+    pub(crate) fn compile(
+        query: String,
+        prefixes: PrefixMap,
+        functions: &Functions<ASTNodeExpr>,
+    ) -> Result<Self, IRError> {
+        let prepared = Prepared::new(&format!("{}{query}", prefix_header(&prefixes)), functions)?;
+        Ok(Self {
+            query,
+            prefixes,
+            prepared,
+        })
     }
 
     pub fn query(&self) -> &str {
@@ -28,25 +45,20 @@ impl Select {
         &self.prefixes
     }
 
+    /// The functions of the shapes graph that the query calls.
+    pub(crate) fn functions(&self) -> Vec<&IriS> {
+        self.prepared.functions()
+    }
+
     pub fn evaluate<Rdf: NeighsRDF + Debug>(
         &self,
         store: &Rdf,
         focus: Option<&Rdf::Term>,
         scope: &Scope<'_, Rdf::Term>,
         runner: &mut dyn Engine<Rdf>,
-        _: &IRSchema,
+        ir: &IRSchema,
     ) -> Result<Vec<Rdf::Term>, IRError> {
-        let header = prefix_header(&self.prefixes);
-        let bindings = bindings(focus, scope)?;
-        if has_blank_node::<Rdf>(&bindings)? {
-            let query = format!("{header}{}", self.query);
-            return Ok(runner.select_values_prebound(store, &query, &borrowed(&bindings))?);
-        }
-        let query = format!(
-            "{header}{}",
-            inject_values_into_where(&self.query, &values_clause(&bindings))
-        );
-        Ok(runner.select_values(store, &query)?)
+        self.prepared.evaluate(store, focus, scope, runner, ir)
     }
 }
 
@@ -61,11 +73,23 @@ impl Display for Select {
 pub struct SparqlExpr {
     expr: String,
     prefixes: PrefixMap,
+    prepared: Prepared,
 }
 
 impl SparqlExpr {
-    pub fn new(expr: String, prefixes: PrefixMap) -> Self {
-        Self { expr, prefixes }
+    pub(crate) fn compile(
+        expr: String,
+        prefixes: PrefixMap,
+        functions: &Functions<ASTNodeExpr>,
+    ) -> Result<Self, IRError> {
+        // On its own line, since the expression can end with a comment
+        let query = format!("{}SELECT ({expr}\n AS ?result) WHERE {{}}", prefix_header(&prefixes));
+        let prepared = Prepared::new(&query, functions)?;
+        Ok(Self {
+            expr,
+            prefixes,
+            prepared,
+        })
     }
 
     pub fn expr(&self) -> &str {
@@ -76,26 +100,20 @@ impl SparqlExpr {
         &self.prefixes
     }
 
+    /// The functions of the shapes graph that the expression calls.
+    pub(crate) fn functions(&self) -> Vec<&IriS> {
+        self.prepared.functions()
+    }
+
     pub fn evaluate<Rdf: NeighsRDF + Debug>(
         &self,
         store: &Rdf,
         focus: Option<&Rdf::Term>,
         scope: &Scope<'_, Rdf::Term>,
         runner: &mut dyn Engine<Rdf>,
-        _: &IRSchema,
+        ir: &IRSchema,
     ) -> Result<Vec<Rdf::Term>, IRError> {
-        let header = prefix_header(&self.prefixes);
-        let bindings = bindings(focus, scope)?;
-        if has_blank_node::<Rdf>(&bindings)? {
-            let query = format!("{header}SELECT ({} AS ?result) WHERE {{ }}", self.expr);
-            return Ok(runner.select_values_prebound(store, &query, &borrowed(&bindings))?);
-        }
-        let query = format!(
-            "{header}SELECT ({} AS ?result) WHERE {{ {} }}",
-            self.expr,
-            values_clause(&bindings)
-        );
-        Ok(runner.select_values(store, &query)?)
+        self.prepared.evaluate(store, focus, scope, runner, ir)
     }
 }
 
@@ -105,44 +123,65 @@ impl Display for SparqlExpr {
     }
 }
 
-fn prefix_header(prefixes: &PrefixMap) -> String {
-    prefixes
-        .iter()
-        .map(|(prefix, iri)| format!("PREFIX {prefix}: <{iri}>\n"))
-        .collect()
-}
+/// The query of a node expression, which only a build with SPARQL parses.
+#[cfg(feature = "sparql-constraints")]
+#[derive(Debug, Clone)]
+struct Prepared(Arc<PreboundQuery>);
 
-/// `$this` bound to the focus node, if there is one, and each variable of the scope to its value.
-fn bindings<'a, T>(focus: Option<&'a T>, scope: &'a Scope<'_, T>) -> Result<Vec<(String, &'a T)>, NodeExprEvalError> {
-    let this = focus.map(|focus| ("this".to_owned(), focus));
-    Ok(this.into_iter().chain(scope.variables()?).collect())
-}
-
-fn borrowed<'a, T>(bindings: &'a [(String, &'a T)]) -> Vec<(&'a str, &'a T)> {
-    bindings.iter().map(|(name, term)| (name.as_str(), *term)).collect()
-}
-
-/// SPARQL has no syntax for a given blank node, so a VALUES clause cannot bind one.
-fn has_blank_node<Rdf: NeighsRDF>(bindings: &[(String, &Rdf::Term)]) -> Result<bool, IRError> {
-    for (_, term) in bindings {
-        if matches!(Rdf::term_as_object(term)?, Object::BlankNode(_)) {
-            return Ok(true);
-        }
+#[cfg(feature = "sparql-constraints")]
+impl Prepared {
+    fn new(query: &str, functions: &Functions<ASTNodeExpr>) -> Result<Self, IRError> {
+        Ok(Self(Arc::new(PreboundQuery::of_expression(query, functions)?)))
     }
-    Ok(false)
+
+    fn functions(&self) -> Vec<&IriS> {
+        self.0.functions().iter().collect()
+    }
+
+    /// Runs the query with `$this` pre-bound to the focus node, if there is one, and each variable
+    /// of the scope to its value.
+    fn evaluate<Rdf: NeighsRDF + Debug>(
+        &self,
+        store: &Rdf,
+        focus: Option<&Rdf::Term>,
+        scope: &Scope<'_, Rdf::Term>,
+        runner: &mut dyn Engine<Rdf>,
+        ir: &IRSchema,
+    ) -> Result<Vec<Rdf::Term>, IRError> {
+        let variables = scope.variables()?;
+        let variables = variables.iter().map(|(name, value)| (name.as_str(), *value));
+        let bindings = focus
+            .map(|focus| ("this", focus))
+            .into_iter()
+            .chain(variables)
+            .map(|(name, value)| Ok((name, to_oxrdf::<Rdf>(value)?)))
+            .collect::<Result<Vec<_>, IRError>>()?;
+        runner.select_values(store, &self.0, &bindings, ir)
+    }
 }
 
-/// A VALUES clause that binds each variable of `bindings` to its term.
-fn values_clause<T: Display>(bindings: &[(String, &T)]) -> String {
-    let names = bindings
-        .iter()
-        .map(|(n, _)| format!("?{n}"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let terms = bindings
-        .iter()
-        .map(|(_, t)| t.to_string())
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!("VALUES ({names}) {{ ({terms}) }}")
+#[cfg(not(feature = "sparql-constraints"))]
+#[derive(Debug, Clone)]
+struct Prepared;
+
+#[cfg(not(feature = "sparql-constraints"))]
+impl Prepared {
+    fn new(_: &str, _: &Functions<ASTNodeExpr>) -> Result<Self, IRError> {
+        Ok(Self)
+    }
+
+    fn functions(&self) -> Vec<&IriS> {
+        Vec::new()
+    }
+
+    fn evaluate<Rdf: NeighsRDF + Debug>(
+        &self,
+        _: &Rdf,
+        _: Option<&Rdf::Term>,
+        _: &Scope<'_, Rdf::Term>,
+        _: &mut dyn Engine<Rdf>,
+        _: &IRSchema,
+    ) -> Result<Vec<Rdf::Term>, IRError> {
+        Err(crate::error::NodeExprEvalError::SparqlUnsupported.into())
+    }
 }

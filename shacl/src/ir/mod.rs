@@ -68,6 +68,22 @@ pub(crate) fn add_shape_edge(
     }
 }
 
+/// Records the shapes that calls of `functions` refer to as dependencies of the shape at `from`.
+pub(crate) fn add_call_edges(
+    from: ShapeLabelIdx,
+    functions: Vec<&IriS>,
+    dg: &mut dg::DependencyGraph,
+    posneg: dg::PosNeg,
+    ir: &IRSchema,
+    cache: &mut std::collections::HashSet<ShapeLabelIdx>,
+) {
+    for function in functions.into_iter().filter_map(|id| ir.function(id)) {
+        for shape in function.shapes() {
+            add_shape_edge(from, *shape, dg, posneg.change(), ir, cache);
+        }
+    }
+}
+
 fn convert_iri_ref(iri_ref: IriRef) -> Result<IriS, IRError> {
     let iri = iri_ref.get_iri()?;
 

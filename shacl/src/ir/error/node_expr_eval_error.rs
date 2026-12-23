@@ -48,9 +48,6 @@ pub enum NodeExprEvalError {
     #[error("{0} depends on itself through sh:deactivated")]
     CyclicNodesMatching(String),
 
-    #[error("A SPARQL node expression cannot bind a blank node: the data graph cannot pre-bind variables")]
-    SparqlPrebindingUnsupported,
-
     #[error("A SPARQL node expression cannot run on a scope with a variable named this")]
     SparqlThisInScope,
 
@@ -59,9 +56,6 @@ pub enum NodeExprEvalError {
 
     #[error("SPARQL node expressions need a data graph that answers SPARQL queries")]
     SparqlUnsupported,
-
-    #[error("The SPARQL query of a node expression failed: {0}")]
-    SparqlQuery(String),
 
     #[error("The SPARQL query of a node expression must project exactly one variable, but it projects {0}")]
     SparqlProjection(usize),
@@ -89,9 +83,7 @@ impl NodeExprEvalError {
             | Self::TooDeep(_)
             | Self::CyclicTargets(_)
             | Self::CyclicNodesMatching(_)
-            | Self::SparqlPrebindingUnsupported
             | Self::SparqlUnsupported
-            | Self::SparqlQuery(_)
             | Self::SparqlProjection(_) => false,
         }
     }

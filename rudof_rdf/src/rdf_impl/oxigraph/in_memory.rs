@@ -1,6 +1,6 @@
 use super::in_memory_error::OxigraphInMemoryError;
 #[cfg(feature = "sparql")]
-use crate::rdf_core::query::{QueryRDF, QueryResultFormat, QuerySolution, QuerySolutions, VarName};
+use crate::rdf_core::query::{QueryFunction, QueryRDF, QueryResultFormat, QuerySolution, QuerySolutions, VarName};
 use crate::rdf_core::{
     AsyncRDF, BlankNodeMode, BuildRDF, FocusRDF, Matcher, NeighsRDF, RDFFormat, Rdf, apply_blank_node_mode,
 };
@@ -1605,46 +1605,48 @@ impl QueryRDF for OxigraphInMemory {
         Some(self.select_prebound(query_str, bindings))
     }
 
-    fn query_term_function(&self) -> Option<OxNamedNode> {
-        Some(OxNamedNode::new_unchecked(TERM_FUNCTION))
-    }
-
     fn query_select_algebra(
         &self,
         query: &spargebra::Query,
-    ) -> Result<QuerySolutions<OxigraphInMemory>, OxigraphInMemoryError> {
-        let mut sols = QuerySolutions::empty();
-        if let Some(results) = self.evaluate_algebra(query)? {
-            sols.extend(cnv_query_results(results)?, self.prefixmap().clone());
-        }
-        Ok(sols)
+        functions: &[(OxNamedNode, QueryFunction)],
+    ) -> Option<Result<QuerySolutions<OxigraphInMemory>, OxigraphInMemoryError>> {
+        let solutions = self.evaluate_algebra(query, functions).and_then(|results| {
+            let mut sols = QuerySolutions::empty();
+            if let Some(results) = results {
+                sols.extend(cnv_query_results(results)?, self.prefixmap().clone());
+            }
+            Ok(sols)
+        });
+        Some(solutions)
     }
 
-    fn query_ask_algebra(&self, query: &spargebra::Query) -> Result<bool, OxigraphInMemoryError> {
-        Ok(matches!(
-            self.evaluate_algebra(query)?,
-            Some(QueryResults::Boolean(true))
-        ))
+    fn query_ask_algebra(
+        &self,
+        query: &spargebra::Query,
+        functions: &[(OxNamedNode, QueryFunction)],
+    ) -> Option<Result<bool, OxigraphInMemoryError>> {
+        let results = self.evaluate_algebra(query, functions);
+        Some(results.map(|results| matches!(results, Some(QueryResults::Boolean(true)))))
     }
 }
 
-/// The SPARQL function that reads the N-Triples spelling of a term: see
-/// [`QueryRDF::query_term_function`].
-#[cfg(feature = "sparql")]
-const TERM_FUNCTION: &str = "urn:rudof:term";
-
 #[cfg(feature = "sparql")]
 impl OxigraphInMemory {
-    /// Runs a parsed query that can call [`TERM_FUNCTION`], or nothing without a store.
-    fn evaluate_algebra(&self, query: &spargebra::Query) -> Result<Option<QueryResults<'_>>, OxigraphInMemoryError> {
+    /// Runs a parsed query that can call `functions`, or nothing without a store.
+    fn evaluate_algebra(
+        &self,
+        query: &spargebra::Query,
+        functions: &[(OxNamedNode, QueryFunction)],
+    ) -> Result<Option<QueryResults<'_>>, OxigraphInMemoryError> {
         let Some(store) = &self.store else {
             return Ok(None);
         };
-        SparqlEvaluator::new()
-            .with_custom_function(OxNamedNode::new_unchecked(TERM_FUNCTION), |args| match args {
-                [OxTerm::Literal(spelling)] => OxTerm::from_str(spelling.value()).ok(),
-                _ => None,
-            })
+        let mut evaluator = SparqlEvaluator::new();
+        for (name, function) in functions {
+            let function = Arc::clone(function);
+            evaluator = evaluator.with_custom_function(name.clone(), move |arguments| function(arguments));
+        }
+        evaluator
             .for_query(query.clone())
             .on_store(store)
             .execute()

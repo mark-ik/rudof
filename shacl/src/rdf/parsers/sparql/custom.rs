@@ -8,6 +8,8 @@ use crate::rdf::parsers::constraint::{Constraint, one_value_as, overrides_of};
 use crate::rdf::parsers::non_shape::message;
 use crate::rdf::parsers::prefixes::{declaring_graphs, prefixes_of};
 use crate::rdf::parsers::utils::term_is_true;
+#[cfg(feature = "sparql-constraints")]
+use crate::types::Functions;
 use crate::types::MessageMap;
 use oxrdf::Variable;
 use prefixmap::PrefixMap;
@@ -98,22 +100,20 @@ impl CustomComponents {
                 }
             }
             #[cfg(feature = "sparql-constraints")]
-            for (validators, is_property) in [(&ask, false), (&node, false), (&property, true)] {
-                for validator in validators {
-                    let declared = parameters
-                        .iter()
-                        .map(|(name, parameter)| (name.clone(), (parameter.path.clone(), None)))
-                        .collect();
-                    BasicSparql::new(validator.query.clone())
-                        .with_invocation(SparqlInvocation {
-                            component: id.clone(),
-                            ask: validator.ask,
-                            parameters: declared,
-                        })
-                        .with_prefixes(validator.prefixes.clone())
-                        .check_declaration(is_property)
-                        .map_err(|error| malformed(format!("component {id}: {error}")))?;
-                }
+            for validator in ask.iter().chain(&node).chain(&property) {
+                let declared = parameters
+                    .iter()
+                    .map(|(name, parameter)| (name.clone(), (parameter.path.clone(), None)))
+                    .collect();
+                BasicSparql::new(validator.query.clone())
+                    .with_invocation(SparqlInvocation {
+                        component: id.clone(),
+                        ask: validator.ask,
+                        parameters: declared,
+                    })
+                    .with_prefixes(validator.prefixes.clone())
+                    .parse_query(None, &Functions::new())
+                    .map_err(|error| malformed(format!("component {id}: {error}")))?;
             }
             components.push(Component {
                 id,

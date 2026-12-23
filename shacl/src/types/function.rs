@@ -1,6 +1,8 @@
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::vocabs::ShaclVocab;
+#[cfg(feature = "sparql-constraints")]
+use rudof_rdf::rdf_core::vocabs::{RdfVocabulary, ShaclNodeExprVocab};
 use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
 
@@ -50,6 +52,15 @@ pub struct FunctionParameter {
     /// Whether a node with a value for `path` is a call of the function.
     pub key: bool,
     pub optional: bool,
+}
+
+#[cfg(feature = "sparql-constraints")]
+impl FunctionParameter {
+    /// The place, from 0, of its argument in a call of a list parameter function.
+    pub(crate) fn index(&self) -> Option<usize> {
+        let name = self.path.as_str().strip_prefix(ShaclNodeExprVocab::BASE)?;
+        name.strip_prefix("arg")?.parse().ok()
+    }
 }
 
 /// The arguments of a call of a function.

@@ -4,6 +4,8 @@ mod closed;
 mod condition;
 mod derived;
 mod explicit_target;
+#[cfg(feature = "sparql-constraints")]
+mod function_calls;
 mod functions;
 #[cfg(feature = "sparql-constraints")]
 mod prefixes;

@@ -1,5 +1,6 @@
-use crate::error::{NodeExprEvalError, ValidationError};
+use crate::error::{IRError, ValidationError};
 use crate::ir::{IRComponent, IRSchema, IRShape, ShapeLabelIdx};
+use crate::sparql::PreboundQuery;
 use crate::validator::cache::SharedTyping;
 use crate::validator::constraints::{BasicSparqlValidator, ShaclComponent, ValidatorDeref, object_as_sparql};
 use crate::validator::engine::{Engine, NodeExprState, Retention, select};
@@ -40,17 +41,14 @@ impl SparqlEngine {
 }
 
 impl<S: QueryRDF + NeighsRDF + Debug + 'static> Engine<S> for SparqlEngine {
-    fn select_values(&self, store: &S, query: &str) -> Result<Vec<S::Term>, NodeExprEvalError> {
-        super::select_values(store, query)
-    }
-
-    fn select_values_prebound(
-        &self,
+    fn select_values(
+        &mut self,
         store: &S,
-        query: &str,
-        bindings: &[(&str, &S::Term)],
-    ) -> Result<Vec<S::Term>, NodeExprEvalError> {
-        super::select_values_prebound(store, query, bindings)
+        query: &PreboundQuery,
+        bindings: &[(&str, oxrdf::Term)],
+        shapes_graph: &IRSchema,
+    ) -> Result<Vec<S::Term>, IRError> {
+        query.values(bindings, store, self, shapes_graph)
     }
 
     fn evaluate(

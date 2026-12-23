@@ -669,11 +669,12 @@ fn test_query_select_prebound_keeps_the_projection() {
     assert_eq!(solutions.iter().count(), 1);
 }
 
-// The algebra of a query names a blank node or a triple term by its N-Triples spelling
+// A query cannot name a blank node of the graph, but it can call a function that returns it
 #[cfg(feature = "sparql")]
 #[test]
-fn test_term_function_binds_terms_of_the_graph() {
-    use crate::rdf_core::query::QueryRDF;
+fn test_functions_of_a_parsed_query_return_terms_of_the_graph() {
+    use crate::rdf_core::query::{QueryFunction, QueryRDF};
+    use std::sync::Arc;
 
     let mut graph = graph_from_str(
         r#"
@@ -684,14 +685,15 @@ fn test_term_function_binds_terms_of_the_graph() {
     "#,
     );
     graph.ensure_store().unwrap();
-    let function = graph
-        .query_term_function()
-        .expect("an in-memory graph has a term function");
+    let returning = |term: Option<OxTerm>| -> [(OxNamedNode, QueryFunction); 1] {
+        let function = move |arguments: &[OxTerm]| term.clone().filter(|_| arguments.is_empty());
+        [(OxNamedNode::new_unchecked("urn:test:term"), Arc::new(function))]
+    };
     let objects = |pattern: &str, term: &OxTerm| -> Vec<OxTerm> {
-        let spelling = OxLiteral::new_simple_literal(term.to_string());
-        let query = format!("SELECT ?o WHERE {{ {pattern} FILTER (sameTerm(?t, {function}({spelling}))) }}");
+        let query = format!("SELECT ?o WHERE {{ {pattern} FILTER (sameTerm(?t, <urn:test:term>())) }}");
         let query = spargebra::SparqlParser::new().parse_query(&query).unwrap();
-        let solutions = graph.query_select_algebra(&query).unwrap();
+        let solutions = graph.query_select_algebra(&query, &returning(Some(term.clone())));
+        let solutions = solutions.expect("an in-memory graph takes parsed queries").unwrap();
         solutions.iter().filter_map(|s| s.find_solution("o").cloned()).collect()
     };
 
@@ -711,9 +713,12 @@ fn test_term_function_binds_terms_of_the_graph() {
     assert!(matches!(triple_term, OxTerm::Triple(_)));
     assert_eq!(objects("?o <http://example.org/about> ?t", &triple_term).len(), 1);
 
-    let ask = format!("ASK {{ FILTER (isBlank({function}(\"not a term\"))) }}");
-    let ask = spargebra::SparqlParser::new().parse_query(&ask).unwrap();
-    assert!(!graph.query_ask_algebra(&ask).unwrap());
+    // A function without a value is an error, which BOUND turns into false
+    let ask = "ASK { BIND (<urn:test:term>() AS ?t) FILTER (BOUND(?t)) }";
+    let ask = spargebra::SparqlParser::new().parse_query(ask).unwrap();
+    assert!(!graph.query_ask_algebra(&ask, &returning(None)).unwrap().unwrap());
+    let blank = Some(numbered[0].subject.clone().into());
+    assert!(graph.query_ask_algebra(&ask, &returning(blank)).unwrap().unwrap());
 }
 
 #[test]

@@ -16,7 +16,7 @@ use oxrdf::Triple as OxTriple;
 use prefixmap::{PrefixMap, PrefixMapError};
 use rudof_iri::IriS;
 #[cfg(feature = "sparql-constraints")]
-use rudof_rdf::rdf_core::query::{QueryRDF, QueryResultFormat, QuerySolutions};
+use rudof_rdf::rdf_core::query::{QueryFunction, QueryRDF, QueryResultFormat, QuerySolutions};
 use rudof_rdf::rdf_core::{Matcher, NeighsRDF, Rdf};
 use rudof_rdf_sink::{RdfSinkError, TriplesSink};
 use std::fmt::{self, Debug, Display};
@@ -222,27 +222,32 @@ impl<S: QueryRDF> QueryRDF for ReadRecorder<S> {
         Some(Ok(converted))
     }
 
-    fn query_term_function(&self) -> Option<oxrdf::NamedNode> {
-        self.inner.query_term_function()
-    }
-
     fn query_shapes_graph(&self) -> Option<oxrdf::NamedNode> {
         self.inner.query_shapes_graph()
     }
 
-    fn query_select_algebra(&self, query: &spargebra::Query) -> Result<QuerySolutions<Self>, Self::Err> {
-        let solutions = self
-            .inner
-            .query_select_algebra(query)
-            .map_err(ReadRecorderError::Store)?;
+    fn query_select_algebra(
+        &self,
+        query: &spargebra::Query,
+        functions: &[(oxrdf::NamedNode, QueryFunction)],
+    ) -> Option<Result<QuerySolutions<Self>, Self::Err>> {
+        let solutions = match self.inner.query_select_algebra(query, functions)? {
+            Ok(solutions) => solutions,
+            Err(e) => return Some(Err(ReadRecorderError::Store(e))),
+        };
         let pm = self.inner.prefixmap().unwrap_or_default();
         let mut converted = QuerySolutions::empty();
         converted.extend(solutions.iter().map(|s| s.convert(Clone::clone)).collect(), pm);
-        Ok(converted)
+        Some(Ok(converted))
     }
 
-    fn query_ask_algebra(&self, query: &spargebra::Query) -> Result<bool, Self::Err> {
-        self.inner.query_ask_algebra(query).map_err(ReadRecorderError::Store)
+    fn query_ask_algebra(
+        &self,
+        query: &spargebra::Query,
+        functions: &[(oxrdf::NamedNode, QueryFunction)],
+    ) -> Option<Result<bool, Self::Err>> {
+        let answer = self.inner.query_ask_algebra(query, functions)?;
+        Some(answer.map_err(ReadRecorderError::Store))
     }
 }
 

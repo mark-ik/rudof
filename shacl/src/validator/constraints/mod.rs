@@ -1,7 +1,6 @@
 mod core;
 mod sparql;
 pub(crate) use core::Owners;
-pub(crate) use sparql::inject_values_into_where;
 #[cfg(test)]
 #[cfg(all(feature = "sparql", not(target_family = "wasm")))]
 mod shacl12_test;

@@ -7,6 +7,7 @@ use crate::rdf::error::ShaclParserError;
 use crate::rdf::parsers::conditions_of;
 use crate::rdf::parsers::node_expr::node_expr_from_term;
 use crate::rdf::parsers::prefixes::prefixes_of;
+use crate::sparql::prefix_header;
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::FocusRDF;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::ParseBudget;
@@ -132,12 +133,7 @@ fn construct_query<RDF: FocusRDF>(rdf: &mut RDF, node: &Object) -> Result<Result
         Ok(prefixes) => prefixes,
         Err(e) => return Ok(Err(e.to_string())),
     };
-    let mut query: String = prefixes
-        .iter()
-        .map(|(prefix, iri)| format!("PREFIX {prefix}: <{iri}>\n"))
-        .collect();
-    query.push_str(&construct);
-    Ok(Ok(query))
+    Ok(Ok(format!("{}{construct}", prefix_header(&prefixes))))
 }
 
 /// The SPARQL rule template among `types`, a SHACL instance of `sh:SPARQLRuleTemplate`.

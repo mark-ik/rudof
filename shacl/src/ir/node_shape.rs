@@ -153,6 +153,11 @@ impl IRNodeShape {
         &self.components
     }
 
+    #[cfg(feature = "sparql-constraints")]
+    pub(crate) fn components_mut(&mut self) -> &mut Vec<IRComponent> {
+        &mut self.components
+    }
+
     pub fn targets(&self) -> &Vec<IRTarget> {
         &self.targets
     }

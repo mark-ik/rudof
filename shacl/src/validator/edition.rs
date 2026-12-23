@@ -16,6 +16,8 @@ use std::sync::Arc;
 /// - a `VALUES` clause in a SPARQL constraint. 1.0 refuses every one, 1.2 only those that
 ///   bind a pre-bound variable.
 /// - a subquery that does not project a pre-bound variable. 1.0 refuses it.
+/// - the variables `$shapesGraph` and `$currentShape` of a SPARQL constraint. 1.0 pre-binds them,
+///   and in 1.2 they are variables like any other.
 /// - a result that is less severe than `sh:Info`, or whose severity is an IRI of the shapes
 ///   graph's own. In 1.0 the data does not conform, in 1.2 it does.
 ///

@@ -3,6 +3,12 @@ use crate::rdf_core::{
     query::{QueryResultFormat, QuerySolutions},
 };
 
+/// A function that a query calls and that the caller of the query defines.
+///
+/// It returns `None` for arguments that it has no value for, which is an error in SPARQL.
+#[cfg(feature = "query-algebra")]
+pub type QueryFunction = std::sync::Arc<dyn Fn(&[oxrdf::Term]) -> Option<oxrdf::Term> + Send + Sync>;
+
 /// Trait for RDF graphs that support SPARQL query execution.
 ///
 /// This trait extends [`Rdf`] with methods for executing SPARQL queries against
@@ -18,13 +24,6 @@ use crate::rdf_core::{
 /// - **ASK**: Boolean query testing whether a pattern exists in the graph
 /// - **DESCRIBE** (not yet supported): Retrieves RDF data about resources
 pub trait QueryRDF: Rdf {
-    /// Private SPARQL function that resolves the N-Triples spelling of a term
-    /// in this read. This can bind a blank node without assigning it a new
-    /// identity, which neither a SPARQL blank label nor BNODE() can do.
-    fn query_term_function(&self) -> Option<oxrdf::NamedNode> {
-        None
-    }
-
     /// Name of the caller-supplied shapes graph, if available to GRAPH.
     fn query_shapes_graph(&self) -> Option<oxrdf::NamedNode> {
         None
@@ -43,19 +42,32 @@ pub trait QueryRDF: Rdf {
     where
         Self: Sized;
 
-    /// Executes a prepared SELECT. Local evaluators can keep the query in algebra form.
+    /// Executes a parsed SPARQL SELECT query, which can call `functions`.
+    ///
+    /// A function without arguments can return any term of the graph, blank nodes included.
+    /// SPARQL has no syntax that refers to a given blank node.
+    ///
+    /// Returns `None` if the store only takes the text of a query. This is the default.
     #[cfg(feature = "query-algebra")]
-    fn query_select_algebra(&self, query: &spargebra::Query) -> Result<QuerySolutions<Self>, Self::Err>
+    fn query_select_algebra(
+        &self,
+        _query: &spargebra::Query,
+        _functions: &[(oxrdf::NamedNode, QueryFunction)],
+    ) -> Option<Result<QuerySolutions<Self>, Self::Err>>
     where
         Self: Sized,
     {
-        self.query_select(&query.to_string())
+        None
     }
 
-    /// Executes a prepared ASK. Text-only stores use the SPARQL serializer.
+    /// Executes a parsed SPARQL ASK query, as [`Self::query_select_algebra`] does a SELECT query.
     #[cfg(feature = "query-algebra")]
-    fn query_ask_algebra(&self, query: &spargebra::Query) -> Result<bool, Self::Err> {
-        self.query_ask(&query.to_string())
+    fn query_ask_algebra(
+        &self,
+        _query: &spargebra::Query,
+        _functions: &[(oxrdf::NamedNode, QueryFunction)],
+    ) -> Option<Result<bool, Self::Err>> {
+        None
     }
 
     /// Executes a SPARQL CONSTRUCT query and returns a serialized RDF graph.

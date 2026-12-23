@@ -16,13 +16,14 @@ pub type ValidateManifest = Manifest<TestInstance<RdfData>>;
 /// One `sht:Validate` test case
 pub struct TestInstance<RDF: Rdf> {
     pub data: RDF,
-    pub shapes: ASTSchema,
+    /// The shapes graph, or why the parser refuses it, which is what some tests expect
+    pub shapes: Result<ASTSchema, String>,
     /// The expected report, or `None` if the test expects a failure (`sht:Failure`)
     pub report: Option<ValidationReport>,
 }
 
 impl<RDF: Rdf> TestInstance<RDF> {
-    pub fn new(data: RDF, shapes: ASTSchema, report: Option<ValidationReport>) -> Self {
+    pub fn new(data: RDF, shapes: Result<ASTSchema, String>, report: Option<ValidationReport>) -> Self {
         Self { data, shapes, report }
     }
 }
@@ -58,7 +59,7 @@ impl ManifestEntry for TestInstance<RdfData> {
 
         let schema = ShaclParser::new(shapes.store().clone())
             .parse()
-            .map_err(|e| TestSuiteError::Validation(e.to_string()))?;
+            .map_err(|e| e.to_string());
 
         Ok(Self::new(data.store().clone(), schema, report))
     }

@@ -1,5 +1,7 @@
+#[cfg(feature = "sparql-constraints")]
 use crate::error::NodeExprEvalError;
 use crate::ir::IRNodeExpr;
+#[cfg(feature = "sparql-constraints")]
 use oxrdf::Variable;
 use rudof_iri::IriS;
 use std::collections::HashMap;
@@ -10,7 +12,8 @@ pub enum Scope<'e, T> {
     /// The values of the variables, which `shnex:var` reads.
     Variables(HashMap<String, T>),
     /// The arguments of a custom list parameter function, which `shnex:arg` reads by their index.
-    Arguments(Vec<T>),
+    /// An optional one can be unbound.
+    Arguments(Vec<Option<T>>),
     /// The arguments of a custom named parameter function, which `shnex:arg` evaluates by the path
     /// of their parameter.
     Expressions(&'e [(IriS, IRNodeExpr)]),
@@ -22,14 +25,16 @@ impl<T> Default for Scope<'_, T> {
     }
 }
 
+#[cfg(feature = "sparql-constraints")]
 impl<T> Scope<'_, T> {
     /// The variables that a SPARQL query has pre-bound in this scope, sorted by name.
     pub(crate) fn variables(&self) -> Result<Vec<(String, &T)>, NodeExprEvalError> {
         let mut variables: Vec<(String, &T)> = match self {
             Self::Variables(values) => values.iter().map(|(name, value)| (name.clone(), value)).collect(),
             Self::Arguments(values) => {
-                let named = values.iter().enumerate();
-                named.map(|(index, value)| (format!("arg{index}"), value)).collect()
+                let bound = values.iter().enumerate();
+                let bound = bound.filter_map(|(index, value)| Some((index, value.as_ref()?)));
+                bound.map(|(index, value)| (format!("arg{index}"), value)).collect()
             },
             Self::Expressions([]) => Vec::new(),
             Self::Expressions([(parameter, _), ..]) => {

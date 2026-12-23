@@ -13,7 +13,7 @@ use crate::ir::node_expr_register::add_prefixes;
 use crate::ir::schema::IRSchema;
 use crate::ir::shape::IRShape;
 use crate::ir::shape_label_idx::ShapeLabelIdx;
-use crate::ir::{convert_iri_ref, convert_value};
+use crate::ir::{add_call_edges, convert_iri_ref, convert_value};
 use crate::types::{ClosedValue, NodeKind};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
@@ -494,6 +494,7 @@ impl IRComponent {
             IRComponent::Deactivated(d) => d.is_deactivated().add_edges(idx, dg, posneg, ir, cache),
             IRComponent::Expression(e) => e.expr().add_edges(idx, dg, posneg, ir, cache),
             IRComponent::NodeByExpression(nbe) => nbe.expr().add_edges(idx, dg, posneg, ir, cache),
+            IRComponent::BasicSparql(sparql) => add_call_edges(idx, sparql.functions(), dg, posneg, ir, cache),
             IRComponent::Class(_)
             | IRComponent::Datatype(_)
             | IRComponent::NodeKind(_)
@@ -521,8 +522,7 @@ impl IRComponent {
             | IRComponent::In(_)
             | IRComponent::RootClass(_)
             | IRComponent::UniqueValuesFor(_)
-            | IRComponent::Closed(_)
-            | IRComponent::BasicSparql(_) => {},
+            | IRComponent::Closed(_) => {},
         }
     }
 }
@@ -767,13 +767,7 @@ impl Display for IRComponent {
 /// Fails if the query of a SPARQL-based constraint breaks a restriction of pre-binding.
 #[cfg(feature = "sparql-constraints")]
 fn check_prebinding(select: &str, prefixes: Option<&prefixmap::PrefixMap>) -> Result<(), IRError> {
-    let header: String = prefixes
-        .map(|p| {
-            p.iter()
-                .map(|(prefix, iri)| format!("PREFIX {prefix}: <{iri}>\n"))
-                .collect()
-        })
-        .unwrap_or_default();
+    let header = prefixes.map(crate::sparql::prefix_header).unwrap_or_default();
     match super::prebinding::prebinding_violation(&format!("{header}{select}"), &["this"]) {
         Some(violation) => Err(IRError::SparqlPrebinding {
             query: select.to_owned(),

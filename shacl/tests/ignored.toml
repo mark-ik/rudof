@@ -1,24 +1,3 @@
 [[ignored]]
 test = "data-shapes::urn:x-shacl-test:/sparql/pre-binding/shapesGraph-001"
-reason = "needs a real reason - see: cargo test -p shacl --test shacl_testsuite -- 'data-shapes::urn:x-shacl-test:/sparql/pre-binding/shapesGraph-001'"
-
-[[ignored]]
-test = "data-shapes::urn:x-shacl-test:/sparql/pre-binding/unsupported-sparql-006"
-
-[[ignored]]
-test = "shacl12::urn:x-shacl-test:/sparql/functions/blankNodeArgument-001"
-
-[[ignored]]
-test = "shacl12::urn:x-shacl-test:/sparql/functions/instanceCount-example"
-
-[[ignored]]
-test = "shacl12::urn:x-shacl-test:/sparql/functions/langLabelCount-example"
-
-[[ignored]]
-test = "shacl12::urn:x-shacl-test:/sparql/functions/singleInstanceOf-001"
-
-[[ignored]]
-test = "shacl12::urn:x-shacl-test:/sparql/functions/spacedConcat-example"
-
-[[ignored]]
-test = "shacl12::urn:x-shacl-test:/sparql/pre-binding/unsupported-sparql-006"
+reason = "SHACL 1.0 lets a processor refuse $shapesGraph, and the data in memory has no graph for the shapes"

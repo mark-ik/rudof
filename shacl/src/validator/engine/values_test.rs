@@ -157,19 +157,8 @@ fn a_select_expression_projects_exactly_one_variable() {
     let graph = r#"
 :S sh:targetNode :a ; sh:path :p ; sh:values [ sh:select "SELECT ?x ?y WHERE { BIND (1 AS ?x) BIND (2 AS ?y) }" ] .
 "#;
-    let rdf = RdfData::from_str(
-        &format!("{PREFIXES}{graph}"),
-        &RDFFormat::Turtle,
-        None,
-        &ReaderMode::Strict,
-    )
-    .unwrap();
-    let schema = compile(graph).unwrap();
-    let mut validator: DataValidation = rdf.into();
-    let error = validator
-        .validate(&schema, &ShaclValidationMode::Native, &ShaclConfig::default())
-        .unwrap_err();
-    assert!(error.to_string().contains("one variable"), "{error}");
+    let error = compile(graph).unwrap_err();
+    assert!(error.contains("one variable"), "{error}");
 }
 
 #[test]

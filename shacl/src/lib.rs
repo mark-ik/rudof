@@ -7,6 +7,7 @@ pub mod rdf;
 // Rules run on rudof's own in-memory graph, which answers SPARQL only with `sparql`.
 #[cfg(any(feature = "sparql", not(feature = "sparql-constraints")))]
 pub mod rules;
+pub mod sparql;
 pub mod types;
 pub mod validator;
 pub mod visualizer;

@@ -1,9 +1,21 @@
+#[cfg(feature = "sparql-constraints")]
+use crate::ast::ASTNodeExpr;
+#[cfg(feature = "sparql-constraints")]
+use crate::error::ValidationError;
+#[cfg(feature = "sparql-constraints")]
+use crate::sparql::{PreboundQuery, prefix_header};
+#[cfg(feature = "sparql-constraints")]
+use crate::types::Functions;
 use crate::types::MessageMap;
 use prefixmap::PrefixMap;
 use rudof_iri::IriS;
+#[cfg(feature = "sparql-constraints")]
+use rudof_rdf::rdf_core::SHACLPath;
 use rudof_rdf::rdf_core::term::Object;
 use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
+#[cfg(feature = "sparql-constraints")]
+use std::sync::Arc;
 
 /// The component and parameter values selected by the shapes graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +35,8 @@ pub struct BasicSparql {
     message: Option<MessageMap>,
     deactivated: Option<bool>,
     prefixes: Option<PrefixMap>,
+    #[cfg(feature = "sparql-constraints")]
+    query: Option<Arc<PreboundQuery>>,
 }
 
 impl BasicSparql {
@@ -34,6 +48,8 @@ impl BasicSparql {
             message: None,
             deactivated: None,
             prefixes: None,
+            #[cfg(feature = "sparql-constraints")]
+            query: None,
         }
     }
 
@@ -89,6 +105,47 @@ impl BasicSparql {
 
     pub fn prefixes(&self) -> Option<&PrefixMap> {
         self.prefixes.as_ref()
+    }
+
+    /// The functions of the shapes graph that the query calls.
+    pub(crate) fn functions(&self) -> Vec<&IriS> {
+        #[cfg(feature = "sparql-constraints")]
+        return self.query.iter().flat_map(|query| query.functions()).collect();
+        #[cfg(not(feature = "sparql-constraints"))]
+        Vec::new()
+    }
+}
+
+#[cfg(feature = "sparql-constraints")]
+impl BasicSparql {
+    /// Parses the query for a shape with the path `path`, if it has one, and keeps it for
+    /// [`Self::query`].
+    pub(crate) fn prepare(
+        &mut self,
+        path: Option<&SHACLPath>,
+        functions: &Functions<ASTNodeExpr>,
+    ) -> Result<(), ValidationError> {
+        self.query = Some(Arc::new(self.parse_query(path, functions)?));
+        Ok(())
+    }
+
+    /// The parsed query, if the constraint is a part of a compiled shape.
+    pub(crate) fn query(&self) -> Option<&Arc<PreboundQuery>> {
+        self.query.as_ref()
+    }
+
+    pub(crate) fn parse_query(
+        &self,
+        path: Option<&SHACLPath>,
+        functions: &Functions<ASTNodeExpr>,
+    ) -> Result<PreboundQuery, ValidationError> {
+        let header = self.prefixes().map(prefix_header).unwrap_or_default();
+        let text = format!("{header}{}", self.select);
+        let invocation = self.invocation();
+        let ask = invocation.is_some_and(|invocation| invocation.ask);
+        let parameters = invocation.iter().flat_map(|invocation| invocation.parameters.keys());
+        let parameters: Vec<_> = parameters.map(String::as_str).collect();
+        PreboundQuery::of_constraint(&text, ask, &parameters, path, functions)
     }
 }
 

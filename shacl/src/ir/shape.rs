@@ -148,12 +148,23 @@ impl IRShape {
             },
         };
         #[cfg(feature = "sparql-constraints")]
-        for component in shape.components() {
-            if let IRComponent::BasicSparql(query) = component {
-                query.check_syntax(shape.path())?;
+        let shape = shape.with_parsed_queries(ast)?;
+        Ok(shape)
+    }
+
+    #[cfg(feature = "sparql-constraints")]
+    fn with_parsed_queries(mut self, ast: &ASTSchema) -> Result<Self, IRError> {
+        let path = self.path().cloned();
+        let components = match &mut self {
+            IRShape::NodeShape(ns) => ns.components_mut(),
+            IRShape::PropertyShape(ps) => ps.components_mut(),
+        };
+        for component in components {
+            if let IRComponent::BasicSparql(constraint) = component {
+                constraint.prepare(path.as_ref(), ast.functions())?;
             }
         }
-        Ok(shape)
+        Ok(self)
     }
 }
 

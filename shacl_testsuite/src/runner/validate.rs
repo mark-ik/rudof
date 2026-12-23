@@ -71,6 +71,7 @@ fn validate(
     let test_shapes = test
         .shapes
         .clone()
+        .map_err(TestSuiteError::TestShapesParsing)?
         .try_into()
         .map_err(|e: IRError| TestSuiteError::TestShapesCompilation(e.to_string()))?;
     let mut data = test.data.clone();

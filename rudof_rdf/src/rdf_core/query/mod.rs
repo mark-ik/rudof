@@ -7,6 +7,8 @@ mod sparql_query;
 mod var_name;
 mod variable_solution_index;
 
+#[cfg(feature = "query-algebra")]
+pub use query_rdf::QueryFunction;
 pub use query_rdf::QueryRDF;
 pub use query_result_format::QueryResultFormat;
 pub use query_solution::QuerySolution;

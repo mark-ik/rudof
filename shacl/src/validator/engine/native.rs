@@ -251,17 +251,14 @@ impl<RDF: NeighsRDF + Debug + 'static> Engine<RDF> for NativeEngine {
 
 #[cfg(feature = "sparql-constraints")]
 impl<RDF: NeighsRDF + QueryRDF + Debug + 'static> Engine<RDF> for NativeEngine {
-    fn select_values(&self, store: &RDF, query: &str) -> Result<Vec<RDF::Term>, crate::error::NodeExprEvalError> {
-        super::select_values(store, query)
-    }
-
-    fn select_values_prebound(
-        &self,
+    fn select_values(
+        &mut self,
         store: &RDF,
-        query: &str,
-        bindings: &[(&str, &RDF::Term)],
-    ) -> Result<Vec<RDF::Term>, crate::error::NodeExprEvalError> {
-        super::select_values_prebound(store, query, bindings)
+        query: &crate::sparql::PreboundQuery,
+        bindings: &[(&str, oxrdf::Term)],
+        shapes_graph: &IRSchema,
+    ) -> Result<Vec<RDF::Term>, crate::error::IRError> {
+        query.values(bindings, store, self, shapes_graph)
     }
 
     fn build_indexes(&mut self, store: &RDF) -> Result<(), ValidationError> {

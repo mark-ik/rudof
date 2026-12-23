@@ -18,7 +18,7 @@
 
 use prefixmap::{PrefixMap, PrefixMapError};
 use rudof_iri::IriS;
-use rudof_rdf::rdf_core::query::{QueryRDF, QueryResultFormat, QuerySolutions};
+use rudof_rdf::rdf_core::query::{QueryFunction, QueryRDF, QueryResultFormat, QuerySolutions};
 use rudof_rdf::rdf_core::{Any, Matcher, NeighsRDF, Rdf};
 use sparql_service::{RdfData, RdfDataError};
 use std::collections::{HashMap, HashSet};
@@ -484,19 +484,26 @@ impl QueryRDF for CachedRdfData {
         Some(Ok(converted))
     }
 
-    fn query_term_function(&self) -> Option<OxNamedNode> {
-        self.inner.query_term_function()
-    }
-
-    fn query_select_algebra(&self, query: &spargebra::Query) -> Result<QuerySolutions<Self>, Self::Err> {
-        let solutions = self.inner.query_select_algebra(query)?;
+    fn query_select_algebra(
+        &self,
+        query: &spargebra::Query,
+        functions: &[(OxNamedNode, QueryFunction)],
+    ) -> Option<Result<QuerySolutions<Self>, Self::Err>> {
+        let solutions = match self.inner.query_select_algebra(query, functions)? {
+            Ok(solutions) => solutions,
+            Err(e) => return Some(Err(e)),
+        };
         let pm = self.inner.prefixmap().unwrap_or_default();
         let mut converted = QuerySolutions::empty();
         converted.extend(solutions.iter().map(|s| s.convert(Clone::clone)).collect(), pm);
-        Ok(converted)
+        Some(Ok(converted))
     }
 
-    fn query_ask_algebra(&self, query: &spargebra::Query) -> Result<bool, Self::Err> {
-        self.inner.query_ask_algebra(query)
+    fn query_ask_algebra(
+        &self,
+        query: &spargebra::Query,
+        functions: &[(OxNamedNode, QueryFunction)],
+    ) -> Option<Result<bool, Self::Err>> {
+        self.inner.query_ask_algebra(query, functions)
     }
 }

@@ -6,6 +6,9 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum TestSuiteError {
+    #[error("Error parsing shapes: {0}")]
+    TestShapesParsing(String),
+
     #[error("Error compiling shapes: {0}")]
     TestShapesCompilation(String),
 

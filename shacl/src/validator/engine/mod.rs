@@ -16,7 +16,11 @@ use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::error::{NodeExprEvalError, ValidationError};
+use crate::error::ValidationError;
+#[cfg(feature = "sparql-constraints")]
+use crate::error::{IRError, NodeExprEvalError};
+#[cfg(feature = "sparql-constraints")]
+use crate::sparql::PreboundQuery;
 use crate::types::ConstraintIdx;
 use crate::validator::constraints::Owners;
 use crate::validator::nodes::{FocusNodes, ValueNodes};
@@ -25,7 +29,7 @@ use crate::validator::subgraph::SubgraphTracker;
 use crate::validator::{EditionRules, RecursionSemantics};
 pub use native::NativeEngine;
 #[cfg(feature = "sparql-constraints")]
-use rudof_rdf::rdf_core::query::{QueryRDF, QuerySolutions};
+use rudof_rdf::rdf_core::query::QueryRDF;
 #[cfg(feature = "sparql-constraints")]
 pub use sparql::SparqlEngine;
 pub use validate::Validate;
@@ -105,20 +109,17 @@ pub trait Engine<S: NeighsRDF>: Send {
     /// This engine's own node expression state, never shared across forks.
     fn node_expr_state(&mut self) -> &mut NodeExprState;
 
-    /// The values of the only variable `query` projects, for the SPARQL node expressions.
-    fn select_values(&self, _store: &S, _query: &str) -> Result<Vec<S::Term>, NodeExprEvalError> {
-        Err(NodeExprEvalError::SparqlUnsupported)
-    }
-
-    /// The values of the only variable `query` projects, with the variables of `bindings`
-    /// pre-bound to their terms. Pre-binding can bind blank nodes, which a VALUES clause cannot.
-    fn select_values_prebound(
-        &self,
+    /// The values of the only variable that `query` projects, for the SPARQL node expressions, with
+    /// each variable of `bindings` pre-bound to its term.
+    #[cfg(feature = "sparql-constraints")]
+    fn select_values(
+        &mut self,
         _store: &S,
-        _query: &str,
-        _bindings: &[(&str, &S::Term)],
-    ) -> Result<Vec<S::Term>, NodeExprEvalError> {
-        Err(NodeExprEvalError::SparqlUnsupported)
+        _query: &PreboundQuery,
+        _bindings: &[(&str, oxrdf::Term)],
+        _shapes_graph: &IRSchema,
+    ) -> Result<Vec<S::Term>, IRError> {
+        Err(NodeExprEvalError::SparqlUnsupported.into())
     }
 
     /// What validating a shape keeps.
@@ -205,44 +206,5 @@ fn select<S: QueryRDF>(store: &S, query: &str, index: &str) -> Result<HashSet<S:
         }
     }
 
-    Ok(out)
-}
-
-/// The values a SELECT query binds to its only projected variable, in solution order.
-#[cfg(feature = "sparql-constraints")]
-fn select_values<S: QueryRDF>(store: &S, query: &str) -> Result<Vec<S::Term>, NodeExprEvalError> {
-    let solutions = store
-        .query_select(query)
-        .map_err(|e| NodeExprEvalError::SparqlQuery(e.to_string()))?;
-    only_values(&solutions)
-}
-
-/// [`select_values`] with the variables of `bindings` pre-bound to their terms.
-#[cfg(feature = "sparql-constraints")]
-fn select_values_prebound<S: QueryRDF>(
-    store: &S,
-    query: &str,
-    bindings: &[(&str, &S::Term)],
-) -> Result<Vec<S::Term>, NodeExprEvalError> {
-    let solutions = store
-        .query_select_prebound(query, bindings)
-        .ok_or(NodeExprEvalError::SparqlPrebindingUnsupported)?
-        .map_err(|e| NodeExprEvalError::SparqlQuery(e.to_string()))?;
-    only_values(&solutions)
-}
-
-/// The values of the only projected variable of `solutions`, in solution order.
-#[cfg(feature = "sparql-constraints")]
-fn only_values<S: QueryRDF>(solutions: &QuerySolutions<S>) -> Result<Vec<S::Term>, NodeExprEvalError> {
-    let mut out = Vec::new();
-    for solution in solutions.iter() {
-        let [var] = solution.variables().as_slice() else {
-            return Err(NodeExprEvalError::SparqlProjection(solution.variables().len()));
-        };
-        // An unbound value is no value
-        if let Some(term) = solution.find_solution(var) {
-            out.push(term.clone());
-        }
-    }
     Ok(out)
 }

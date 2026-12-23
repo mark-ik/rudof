@@ -31,7 +31,7 @@ impl Arg {
         match (&self.key, scope) {
             (ArgKey::Index(index), Scope::Arguments(arguments)) => {
                 let argument = usize::try_from(*index).ok().and_then(|index| arguments.get(index));
-                Ok(argument.cloned().into_iter().collect())
+                Ok(argument.cloned().flatten().into_iter().collect())
             },
             (ArgKey::Parameter(path), Scope::Expressions(arguments)) => {
                 match arguments.iter().find(|(parameter, _)| parameter == path) {

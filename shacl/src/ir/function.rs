@@ -92,10 +92,10 @@ fn shapes_of(id: &IriS, functions: &Functions<IRNodeExpr>) -> BTreeSet<ShapeLabe
     let mut pending: Vec<&IRNodeExpr> = functions.get(id).map(|function| &function.body).into_iter().collect();
     while let Some(expr) = pending.pop() {
         shapes.extend(expr.referred_shape());
-        if let IRNodeExpr::Call(call) = expr
-            && called.insert(call.function())
-        {
-            pending.extend(functions.get(call.function()).map(|function| &function.body));
+        for id in expr.called() {
+            if called.insert(id) {
+                pending.extend(functions.get(id).map(|function| &function.body));
+            }
         }
         pending.extend(expr.nested());
     }

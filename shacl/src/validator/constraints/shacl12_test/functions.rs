@@ -41,7 +41,8 @@ fn named_function(name: &str, parameters: &str, body: &str) -> String {
 
 /// The output nodes of `expr` for the focus node `focus`, or for none, in the shapes graph `graph`.
 pub(super) fn evaluate(expr: &str, graph: &str, focus: Option<&str>) -> Result<String, String> {
-    let rdf = parse(&format!("{graph} :test :expr {expr} ."));
+    let mut rdf = parse(&format!("{graph} :test :expr {expr} ."));
+    rdf.check_store().map_err(|e| e.to_string())?;
     let mut parser = ShaclParser::new(rdf.clone());
     let ast = parser.parse().map_err(|e| format!("parse: {e}"))?;
     let test = NamedNode::new_unchecked("http://example.org/test").into();

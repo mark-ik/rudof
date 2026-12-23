@@ -47,7 +47,7 @@ impl Call {
                 let Some(arguments) = single_nodes(self, arguments, store, focus, scope, runner, ir)? else {
                     return Ok(Vec::new());
                 };
-                let scope = Scope::Arguments(arguments);
+                let scope = Scope::Arguments(arguments.into_iter().map(Some).collect());
                 let nodes = function.body().evaluate(store, focus, &scope, runner, ir)?;
                 if nodes.len() > 1 {
                     return Err(NodeExprEvalError::MultipleOutputNodes(self.to_string(), nodes.len()).into());

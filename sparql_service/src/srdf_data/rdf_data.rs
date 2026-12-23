@@ -13,7 +13,7 @@ use rudof_rdf::{rdf_core::RdfDataConfig, rdf_impl::OxigraphEndpoint};
 use rudof_rdf::{
     rdf_core::{
         BlankNodeMode, BuildRDF, FocusRDF, Matcher, NeighsRDF, RDFFormat, Rdf,
-        query::{QueryRDF, QueryResultFormat, QuerySolution, QuerySolutions},
+        query::{QueryFunction, QueryRDF, QueryResultFormat, QuerySolution, QuerySolutions},
     },
     rdf_impl::{OxigraphInMemory, RdfBackend, ReaderMode},
 };
@@ -473,31 +473,35 @@ impl QueryRDF for RdfData {
         Ok(false)
     }
 
-    fn query_term_function(&self) -> Option<OxNamedNode> {
-        (!self.is_federated()).then(|| self.primary.query_term_function())?
-    }
-
-    fn query_select_algebra(&self, query: &spargebra::Query) -> Result<QuerySolutions<RdfData>, RdfDataError> {
+    /// Federated endpoints only take the text of a query.
+    fn query_select_algebra(
+        &self,
+        query: &spargebra::Query,
+        functions: &[(OxNamedNode, QueryFunction)],
+    ) -> Option<Result<QuerySolutions<RdfData>, RdfDataError>> {
         if self.is_federated() {
-            return self.query_select(&query.to_string());
+            return None;
         }
-        let solutions = self
-            .primary
-            .query_select_algebra(query)
-            .map_err(|e| RdfDataError::Backend { err: Box::new(e) })?;
+        let solutions = match self.primary.query_select_algebra(query, functions)? {
+            Ok(solutions) => solutions,
+            Err(e) => return Some(Err(RdfDataError::Backend { err: Box::new(e) })),
+        };
         let pm = <RdfBackend as Rdf>::prefixmap(&self.primary).unwrap_or_default();
         let mut sols = QuerySolutions::empty();
         sols.extend(solutions.iter().map(|s| s.convert(Clone::clone)).collect(), pm);
-        Ok(sols)
+        Some(Ok(sols))
     }
 
-    fn query_ask_algebra(&self, query: &spargebra::Query) -> Result<bool, RdfDataError> {
+    fn query_ask_algebra(
+        &self,
+        query: &spargebra::Query,
+        functions: &[(OxNamedNode, QueryFunction)],
+    ) -> Option<Result<bool, RdfDataError>> {
         if self.is_federated() {
-            return self.query_ask(&query.to_string());
+            return None;
         }
-        self.primary
-            .query_ask_algebra(query)
-            .map_err(|e| RdfDataError::Backend { err: Box::new(e) })
+        let answer = self.primary.query_ask_algebra(query, functions)?;
+        Some(answer.map_err(|e| RdfDataError::Backend { err: Box::new(e) }))
     }
 
     /// Pre-binds only when there are no federated endpoints, which cannot pre-bind.

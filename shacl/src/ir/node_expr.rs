@@ -7,8 +7,9 @@ use crate::ir::node_exprs::{
     InstancesOf, Intersection, Iri, Limit, List, Literal, MatchAll, Max, Min, NodesMatching, Offset, OrderBy,
     PathValues, Remove, Select, SparqlCall, SparqlExpr, Sum, TripleTerm, Var,
 };
-use crate::ir::{IRSchema, Scope, ShapeLabelIdx, add_shape_edge, convert_iri_ref};
+use crate::ir::{IRSchema, Scope, ShapeLabelIdx, add_call_edges, add_shape_edge, convert_iri_ref};
 use crate::validator::engine::Engine;
+use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::{IriOrBlankNode, Object};
 use rudof_rdf::rdf_core::vocabs::{ShaclNodeExprVocab, ShaclVocab};
 use rudof_rdf::rdf_core::{BuildRDF, NeighsRDF};
@@ -192,8 +193,10 @@ impl IRNodeExpr {
                 let s = IRNodeExpr::compile(sum.as_ref(), ast, ir)?;
                 Self::Sum(Sum::new(s))
             },
-            ASTNodeExpr::Select { query, prefixes } => Self::Select(Select::new(query, prefixes)),
-            ASTNodeExpr::SparqlExpr { expr, prefixes } => Self::SparqlExpr(SparqlExpr::new(expr, prefixes)),
+            ASTNodeExpr::Select { query, prefixes } => Self::Select(Select::compile(query, prefixes, ast.functions())?),
+            ASTNodeExpr::SparqlExpr { expr, prefixes } => {
+                Self::SparqlExpr(SparqlExpr::compile(expr, prefixes, ast.functions())?)
+            },
             ASTNodeExpr::InstancesOf(classes) => {
                 let c = IRNodeExpr::compile(classes.as_ref(), ast, ir)?;
                 Self::InstancesOf(InstancesOf::new(c))
@@ -394,6 +397,16 @@ impl IRNodeExpr {
         }
     }
 
+    /// The functions of the shapes graph that the expression calls itself.
+    pub(crate) fn called(&self) -> Vec<&IriS> {
+        match self {
+            IRNodeExpr::Call(call) => vec![call.function()],
+            IRNodeExpr::Select(select) => select.functions(),
+            IRNodeExpr::SparqlExpr(expr) => expr.functions(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Records the shapes the expression refers to as dependencies of the shape at `idx`.
     pub(crate) fn add_edges(
         &self,
@@ -407,13 +420,7 @@ impl IRNodeExpr {
             if let Some(shape) = self.referred_shape() {
                 add_shape_edge(idx, shape, dg, posneg.change(), ir, cache);
             }
-            if let IRNodeExpr::Call(call) = self
-                && let Some(function) = ir.function(call.function())
-            {
-                for shape in function.shapes() {
-                    add_shape_edge(idx, *shape, dg, posneg.change(), ir, cache);
-                }
-            }
+            add_call_edges(idx, self.called(), dg, posneg, ir, cache);
 
             for nested in self.nested() {
                 nested.add_edges(idx, dg, posneg, ir, cache);

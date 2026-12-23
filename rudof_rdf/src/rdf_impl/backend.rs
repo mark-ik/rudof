@@ -15,7 +15,7 @@ use super::OxigraphEndpoint;
 use super::QleverGraphContainer;
 use super::{OxigraphInMemory, RdfBackendError};
 #[cfg(feature = "sparql")]
-use crate::rdf_core::query::{QueryRDF, QueryResultFormat, QuerySolution, QuerySolutions};
+use crate::rdf_core::query::{QueryFunction, QueryRDF, QueryResultFormat, QuerySolution, QuerySolutions};
 use crate::rdf_core::{BlankNodeMode, BuildRDF, FocusRDF, Matcher, NeighsRDF, RDFFormat, Rdf};
 
 /// Strategy enum that owns one concrete RDF backend.
@@ -298,9 +298,16 @@ impl QueryRDF for RdfBackend {
         }
     }
 
-    fn query_term_function(&self) -> Option<OxNamedNode> {
+    fn query_select_algebra(
+        &self,
+        query: &spargebra::Query,
+        functions: &[(OxNamedNode, QueryFunction)],
+    ) -> Option<Result<QuerySolutions<Self>, Self::Err>> {
         match self {
-            RdfBackend::InMemory(b) => b.query_term_function(),
+            RdfBackend::InMemory(b) => Some(b.query_select_algebra(query, functions)?.map_err(Into::into).map(|s| {
+                let raw = s.iter().map(|x| x.convert(Clone::clone)).collect();
+                QuerySolutions::new(raw, b.prefixmap().clone())
+            })),
             #[cfg(any(all(not(target_family = "wasm"), feature = "sparql"), feature = "jspi"))]
             RdfBackend::Endpoint(_) => None,
             #[cfg(all(not(target_family = "wasm"), feature = "qlever"))]
@@ -308,27 +315,17 @@ impl QueryRDF for RdfBackend {
         }
     }
 
-    fn query_select_algebra(&self, query: &spargebra::Query) -> Result<QuerySolutions<Self>, Self::Err> {
+    fn query_ask_algebra(
+        &self,
+        query: &spargebra::Query,
+        functions: &[(OxNamedNode, QueryFunction)],
+    ) -> Option<Result<bool, Self::Err>> {
         match self {
-            RdfBackend::InMemory(b) => {
-                let solutions = b.query_select_algebra(query)?;
-                let raw = solutions.iter().map(|x| x.convert(Clone::clone)).collect();
-                Ok(QuerySolutions::new(raw, b.prefixmap().clone()))
-            },
+            RdfBackend::InMemory(b) => Some(b.query_ask_algebra(query, functions)?.map_err(Into::into)),
             #[cfg(any(all(not(target_family = "wasm"), feature = "sparql"), feature = "jspi"))]
-            RdfBackend::Endpoint(_) => self.query_select(&query.to_string()),
+            RdfBackend::Endpoint(_) => None,
             #[cfg(all(not(target_family = "wasm"), feature = "qlever"))]
-            RdfBackend::Qlever(_) => self.query_select(&query.to_string()),
-        }
-    }
-
-    fn query_ask_algebra(&self, query: &spargebra::Query) -> Result<bool, Self::Err> {
-        match self {
-            RdfBackend::InMemory(b) => Ok(b.query_ask_algebra(query)?),
-            #[cfg(any(all(not(target_family = "wasm"), feature = "sparql"), feature = "jspi"))]
-            RdfBackend::Endpoint(_) => self.query_ask(&query.to_string()),
-            #[cfg(all(not(target_family = "wasm"), feature = "qlever"))]
-            RdfBackend::Qlever(_) => self.query_ask(&query.to_string()),
+            RdfBackend::Qlever(_) => None,
         }
     }
 }
