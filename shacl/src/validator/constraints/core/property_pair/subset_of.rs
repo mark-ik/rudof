@@ -1,7 +1,7 @@
 use crate::error::ValidationError;
 use crate::ir::components::SubsetOf;
 use crate::ir::{IRComponent, IRSchema, IRShape};
-use crate::validator::constraints::{Validator, apply_with_focus};
+use crate::validator::constraints::{Validator, apply};
 use crate::validator::engine::Engine;
 use crate::validator::iteration::ValueNodeIteration;
 use crate::validator::nodes::ValueNodes;
@@ -38,13 +38,13 @@ impl<S: NeighsRDF + Debug> Validator<S> for SubsetOf {
             Ok(!other_nodes[focus].contains(vn))
         };
 
-        apply_with_focus(
+        apply(
             component,
             shape,
             value_nodes,
             ValueNodeIteration,
             check_fn,
-            &format!("SubsetOf failed. Values are not a subset of path {}", self.path()),
+            |_| format!("SubsetOf failed. Values are not a subset of path {}", self.path()),
             maybe_path,
         )
     }

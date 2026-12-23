@@ -19,7 +19,6 @@ use crate::validator::iteration::IterationStrategy;
 use crate::validator::iteration::ValueNodeIteration;
 use crate::validator::nodes::ValueNodes;
 use crate::validator::report::{Evidence, ValidationOutcome, ValidationResult};
-use either::Either;
 #[cfg(feature = "sparql-constraints")]
 use rudof_rdf::rdf_core::query::QueryRDF;
 use rudof_rdf::rdf_core::term::Object;
@@ -258,96 +257,38 @@ impl<'a, S: QueryRDF + NeighsRDF + Debug + 'static> ValidatorDeref<'a, dyn Basic
     }
 }
 
+/// Adds a result to the outcome for each item that `violates` is true for, and an evidence for the others.
 fn apply<S: Rdf, I: IterationStrategy<S>>(
     component: &IRComponent,
     shape: &IRShape,
     value_nodes: &ValueNodes<S>,
     strategy: I,
-    evaluator: impl Fn(&I::Item) -> Result<bool, ValidationError>,
+    violates: impl Fn(&S::Term, &I::Item) -> Result<bool, ValidationError>,
     msg: impl Fn(&I::Item) -> String,
     maybe_path: Option<&SHACLPath>,
 ) -> Result<ValidationOutcome, ValidationError> {
-    let outcome = strategy
-        .iterate(value_nodes)
-        .flat_map(|(focus_node, item)| {
-            let focus = S::term_as_object(focus_node).ok()?;
-            let component_obj = Object::iri(component.into());
-            let shape_id = shape.id();
-            let source = Some(shape_id);
-            let value = strategy.to_object(item);
-
-            let condition = evaluator(item).ok()?;
-            if condition {
-                let msg = MessageMap::from(msg(item).as_str());
-                Some(Either::Left(
-                    ValidationResult::new(focus, component_obj, shape.severity().clone())
-                        .with_source(source.cloned())
-                        .with_message(msg)
-                        .with_path(maybe_path.cloned())
-                        .with_value(value),
-                ))
-            } else {
-                Some(Either::Right(
-                    Evidence::new(focus, component_obj)
-                        .with_source(source.cloned())
-                        .with_path(maybe_path.cloned())
-                        .with_value(value),
-                ))
-            }
-        })
-        .fold(ValidationOutcome::new(), |mut acc, item| {
-            match item {
-                Either::Left(violation) => acc.push_violation(violation),
-                Either::Right(evidence) => acc.push_evidence(evidence),
-            }
-            acc
-        });
-    Ok(outcome)
-}
-
-// TODO - Extract common logic with above fn?
-fn apply_with_focus<S: Rdf, I: IterationStrategy<S>>(
-    component: &IRComponent,
-    shape: &IRShape,
-    value_nodes: &ValueNodes<S>,
-    strategy: I,
-    evaluator: impl Fn(&S::Term, &I::Item) -> Result<bool, ValidationError>,
-    msg: &str,
-    maybe_path: Option<&SHACLPath>,
-) -> Result<ValidationOutcome, ValidationError> {
-    let outcome = strategy
-        .iterate(value_nodes)
-        .flat_map(|(focus_node, item)| {
-            let focus = S::term_as_object(focus_node).ok()?;
-            let component_obj = Object::iri(component.into());
-            let shape_id = shape.id();
-            let source = Some(shape_id);
-            let value = strategy.to_object(item);
-            match evaluator(focus_node, item) {
-                Ok(true) => Some(Either::Left(
-                    ValidationResult::new(focus, component_obj, shape.severity().clone())
-                        .with_source(source.cloned())
-                        .with_message(MessageMap::from(msg))
-                        .with_path(maybe_path.cloned())
-                        .with_value(value),
-                )),
-                Ok(false) => Some(Either::Right(
-                    Evidence::new(focus, component_obj)
-                        .with_source(source.cloned())
-                        .with_path(maybe_path.cloned())
-                        .with_value(value),
-                )),
-                Err(_) => None,
-            }
-        })
-        .fold(ValidationOutcome::new(), |mut acc, item| {
-            match item {
-                Either::Left(violation) => acc.push_violation(violation),
-                Either::Right(evidence) => acc.push_evidence(evidence),
-            }
-            acc
-        });
-
+    let mut outcome = ValidationOutcome::new();
+    for (focus_node, item) in strategy.iterate(value_nodes) {
+        let focus = S::term_as_object(focus_node)?;
+        let component_iri = Object::iri(component.into());
+        let value = strategy.to_object(item);
+        if violates(focus_node, item)? {
+            outcome.push_violation(
+                ValidationResult::new(focus, component_iri, shape.severity().clone())
+                    .with_source(Some(shape.id().clone()))
+                    .with_message(MessageMap::from(msg(item).as_str()))
+                    .with_path(maybe_path.cloned())
+                    .with_value(value),
+            );
+        } else {
+            outcome.push_evidence(
+                Evidence::new(focus, component_iri)
+                    .with_source(Some(shape.id().clone()))
+                    .with_path(maybe_path.cloned())
+                    .with_value(value),
+            );
+        }
+    }
     Ok(outcome)
 }
 
@@ -366,7 +307,7 @@ fn validate_with<S: Rdf, I: IterationStrategy<S>>(
         shape,
         value_nodes,
         strategy,
-        |item| Ok(evaluator(item)),
+        |_, item| Ok(evaluator(item)),
         |_| msg.to_owned(),
         maybe_path,
     )
@@ -387,7 +328,7 @@ fn validate_with_message<S: Rdf, I: IterationStrategy<S>>(
         shape,
         value_nodes,
         strategy,
-        |item| Ok(evaluator(item)),
+        |_, item| Ok(evaluator(item)),
         msg,
         maybe_path,
     )
@@ -403,13 +344,13 @@ fn validate_with_focus<S: Rdf, I: IterationStrategy<S>>(
     msg: &str,
     maybe_path: Option<&SHACLPath>,
 ) -> Result<ValidationOutcome, ValidationError> {
-    apply_with_focus(
+    apply(
         component,
         shape,
         value_nodes,
         strategy,
         |f, i| Ok(evaluator(f, i)),
-        msg,
+        |_| msg.to_owned(),
         maybe_path,
     )
 }
@@ -434,7 +375,7 @@ fn validate_ask_with_opt<S: QueryRDF>(
         shape,
         value_nodes,
         ValueNodeIteration,
-        |vn| match eval_query(vn) {
+        |_, vn| match eval_query(vn) {
             None => Ok(false),
             Some(query) => match store.query_ask(&query) {
                 Ok(ask) => Ok(!ask),
