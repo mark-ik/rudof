@@ -1,14 +1,17 @@
 use crate::{
     Result,
+    api::rules::InferenceReport,
     api::shacl::implementations::{
-        load_shacl_schema, reset_shacl_schema, reset_shacl_validation, serialize_shacl_schema,
-        serialize_shacl_validation_results, validate_shacl,
+        infer_shacl, load_shacl_schema, reset_shacl_schema, reset_shacl_validation, serialize_shacl_inference,
+        serialize_shacl_schema, serialize_shacl_validation_results, validate_shacl,
     },
     formats::{
-        DataReaderMode, InputSpec, ResultShaclValidationFormat, ShaclFormat, ShaclValidationMode,
+        DataReaderMode, InputSpec, ResultDataFormat, ResultShaclValidationFormat, ShaclFormat, ShaclValidationMode,
         ShaclValidationSortByMode,
     },
 };
+use rudof_rdf_sink::RdfSink;
+use rudof_viz::VizEngine;
 use std::io;
 
 /// Operations for SHACL (Shapes Constraint Language) validation.
@@ -49,15 +52,53 @@ pub trait ShaclOperations {
     /// # Arguments
     ///
     /// * `shacl_format` - Optional output format (uses default if None)
+    /// * `viz_engine` - Optional engine that draws the visual formats (PlantUML for images and
+    ///   D3 for HTML if None)
     /// * `writer` - The destination to write to
     ///
     /// # Errors
     ///
     /// Returns an error if no schema is loaded or serialization fails.
-    fn serialize_shacl_schema<W: io::Write>(&self, shacl_format: Option<&ShaclFormat>, writer: &mut W) -> Result<()>;
+    fn serialize_shacl_schema<W: io::Write>(
+        &self,
+        shacl_format: Option<&ShaclFormat>,
+        viz_engine: Option<&VizEngine>,
+        writer: &mut W,
+    ) -> Result<()>;
 
     /// Resets the SHACL schema.
     fn reset_shacl_schema(&mut self);
+
+    /// Executes the SHACL 1.2 inference rules of the loaded shapes on the loaded RDF data, and
+    /// pushes the inferred triples into `sink`. With no data loaded, the base graph is empty.
+    ///
+    /// The prefixes of the data and of the shapes are declared on the sink first. The sink is
+    /// not finished: the caller finishes it.
+    ///
+    /// # Arguments
+    ///
+    /// * `rule_sets` - The rule sets to run, as IRIs or prefixed names. Every rule of the
+    ///   shapes graph runs if it is `None` or empty
+    /// * `sink` - The destination of the inferred triples
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no shapes are loaded, if the execution of the rules fails, or if the
+    /// sink rejects a triple.
+    fn infer_shacl(&self, rule_sets: Option<&[String]>, sink: &mut dyn RdfSink) -> Result<InferenceReport>;
+
+    /// Infers the triples like [`infer_shacl`](Self::infer_shacl) and writes them to `writer`
+    /// in `result_format`, Turtle by default.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of `infer_shacl`, and an error if `result_format` is not an RDF format.
+    fn serialize_shacl_inference<W: io::Write>(
+        &self,
+        rule_sets: Option<&[String]>,
+        result_format: Option<&ResultDataFormat>,
+        writer: &mut W,
+    ) -> Result<InferenceReport>;
 
     /// Validates the current RDF data using the loaded SHACL schema and shapes.
     ///
@@ -109,8 +150,26 @@ impl ShaclOperations for crate::Rudof {
         load_shacl_schema(self, schema, schema_format, base, reader_mode)
     }
 
-    fn serialize_shacl_schema<W: io::Write>(&self, shacl_format: Option<&ShaclFormat>, writer: &mut W) -> Result<()> {
-        serialize_shacl_schema(self, shacl_format, writer)
+    fn serialize_shacl_schema<W: io::Write>(
+        &self,
+        shacl_format: Option<&ShaclFormat>,
+        viz_engine: Option<&VizEngine>,
+        writer: &mut W,
+    ) -> Result<()> {
+        serialize_shacl_schema(self, shacl_format, viz_engine, writer)
+    }
+
+    fn infer_shacl(&self, rule_sets: Option<&[String]>, sink: &mut dyn RdfSink) -> Result<InferenceReport> {
+        infer_shacl(self, rule_sets, sink)
+    }
+
+    fn serialize_shacl_inference<W: io::Write>(
+        &self,
+        rule_sets: Option<&[String]>,
+        result_format: Option<&ResultDataFormat>,
+        writer: &mut W,
+    ) -> Result<InferenceReport> {
+        serialize_shacl_inference(self, rule_sets, result_format, writer)
     }
 
     fn reset_shacl_schema(&mut self) {

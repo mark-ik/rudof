@@ -74,6 +74,204 @@ Read RDF data, merge extra triples, and serialize
 - **Data**: `person.ttl <https://github.com/rudof-project/rudof/blob/master/bindings/python/examples/person.ttl>`_
 
 
+HTML Data
+^^^^^^^^^
+
+Read the RDF of the microdata in an HTML page, then validate it with ShEx and query it with SPARQL
+
+**Source**: `rdf_data/html_data.py <https://github.com/rudof-project/rudof/blob/master/bindings/python/examples/rdf_data/html_data.py>`_
+
+**Python code:**
+
+.. code-block:: python
+
+    """Read the RDF of the microdata in an HTML page, then validate and query it.
+
+    With ``RDFFormat.Html``, rudof extracts the RDF of the microdata in the page.
+    The result is ordinary RDF data: ShEx, SHACL and SPARQL work on it as on Turtle.
+    """
+
+    from pathlib import Path
+
+    from pyrudof import RDFFormat, Rudof, ShExFormat
+
+    HERE = Path(__file__).resolve().parent.parent
+
+    BASE = "http://example.org/people"
+
+    SCHEMA = """
+    prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+    prefix schema: <http://schema.org/>
+    prefix xsd: <http://www.w3.org/2001/XMLSchema#>
+    <http://example.org/people#Person> {
+      schema:name rdf:langString ;
+      schema:age xsd:integer
+    }
+    """
+
+    SHAPEMAP = "<http://example.org/people#alice>@<http://example.org/people#Person>, <http://example.org/people#bob>@<http://example.org/people#Person>"
+
+    QUERY = """
+    prefix schema: <http://schema.org/>
+    select ?name where { ?person a schema:Person ; schema:name ?name } order by ?name
+    """
+
+
+    def main() -> None:
+        with Rudof() as rudof:
+            rudof.read_data(input=HERE / "person.html", format=RDFFormat.Html, base=BASE)
+
+            rudof.read_shex(SCHEMA, ShExFormat.ShExC)
+            rudof.read_shapemap(SHAPEMAP)
+            report = rudof.validate_shex()
+            for entry in report:
+                print(f"{entry.node} @ {entry.shape}: {entry.status}")
+
+            rudof.read_query(QUERY)
+            for row in rudof.run_query():
+                print(row)
+
+
+    if __name__ == "__main__":
+        main()
+
+**Referenced files:**
+
+- **Data**: `person.html <https://github.com/rudof-project/rudof/blob/master/bindings/python/examples/person.html>`_
+
+
+HTML Extraction
+^^^^^^^^^^^^^^^
+
+Read the microdata, the RDFa, the JSON-LD, or any of them from an HTML page
+
+**Source**: `rdf_data/html_extraction.py <https://github.com/rudof-project/rudof/blob/master/bindings/python/examples/rdf_data/html_extraction.py>`_
+
+**Python code:**
+
+.. code-block:: python
+
+    """Choose the RDF that rudof reads from an HTML page: microdata, RDFa, JSON-LD, or any.
+
+    The page has Alice in microdata, Bob in RDFa and Carol in a JSON-LD script element.
+    ``HtmlExtraction.Any`` is the default. It merges the RDF of the three in one graph.
+    """
+
+    from pathlib import Path
+
+    from pyrudof import HtmlExtraction, RDFFormat, ResultDataFormat, Rudof
+
+    HERE = Path(__file__).resolve().parent.parent
+
+    BASE = "http://example.org/people"
+
+
+    def names(extraction: HtmlExtraction | None) -> list[str]:
+        with Rudof() as rudof:
+            rudof.read_data(
+                input=HERE / "person_mixed.html",
+                format=RDFFormat.Html,
+                base=BASE,
+                html_extraction=extraction,
+            )
+            ntriples = rudof.serialize_data(ResultDataFormat.NTriples)
+        return sorted(name for name in ("Alice", "Bob", "Carol") if f'"{name}"' in ntriples)
+
+
+    def main() -> None:
+        print(f"default: {names(None)}")
+        print(f"microdata: {names(HtmlExtraction.Microdata)}")
+        print(f"rdfa: {names(HtmlExtraction.Rdfa)}")
+        print(f"jsonld: {names(HtmlExtraction.JsonLd)}")
+
+
+    if __name__ == "__main__":
+        main()
+
+**Referenced files:**
+
+- **Data**: `person_mixed.html <https://github.com/rudof-project/rudof/blob/master/bindings/python/examples/person_mixed.html>`_
+
+
+Interactive Diagrams
+^^^^^^^^^^^^^^^^^^^^
+
+Draw RDF data, a ShEx schema and its UML conversion as interactive HTML pages with D3, Cytoscape or JointJs
+
+**Source**: `rdf_data/interactive_diagrams.py <https://github.com/rudof-project/rudof/blob/master/bindings/python/examples/rdf_data/interactive_diagrams.py>`_
+
+**Python code:**
+
+.. code-block:: python
+
+    """Draw RDF data and a ShEx schema as interactive HTML pages.
+
+    ``ResultDataFormat.Html``, ``ShExFormat.Html`` and ``ResultConversionFormat.Html``
+    write a standalone HTML page. ``VizEngine`` selects the library that draws it:
+    D3 (the default), Cytoscape or JointJs. In the page, you can drag the boxes
+    with the mouse. Save the page to a file and open it in a web browser.
+    """
+
+    from pyrudof import (
+        ConversionFormat,
+        ConversionMode,
+        RDFFormat,
+        ResultConversionFormat,
+        ResultConversionMode,
+        ResultDataFormat,
+        Rudof,
+        ShExFormat,
+        VizEngine,
+    )
+
+    DATA = """
+    prefix : <http://example.org/>
+    :alice :knows :bob ; :name "Alice" .
+    """
+
+    SCHEMA = """
+    prefix : <http://example.org/>
+    prefix xsd: <http://www.w3.org/2001/XMLSchema#>
+    :Person { :name xsd:string ; :worksFor @:Company * }
+    :Company { :name xsd:string }
+    """
+
+    LIBRARIES = {
+        VizEngine.D3: "/d3@",
+        VizEngine.Cytoscape: "/cytoscape@",
+        VizEngine.JointJs: "/@joint/core@",
+    }
+
+
+    def main() -> None:
+        with Rudof() as rudof:
+            rudof.read_data(DATA, RDFFormat.Turtle)
+            for engine, library in LIBRARIES.items():
+                page = rudof.serialize_data(ResultDataFormat.Html, viz_engine=engine)
+                print(f"data with {engine}: html={page.startswith('<!DOCTYPE html>')}, library={library in page}")
+
+            page = rudof.serialize_data(ResultDataFormat.Html)
+            print(f"data with the default engine: d3={'/d3@' in page}")
+
+            rudof.read_shex(SCHEMA, ShExFormat.ShExC)
+            page = rudof.serialize_current_shex(format=ShExFormat.Html, viz_engine=VizEngine.Cytoscape)
+            print(f"schema with Cytoscape: library={'/cytoscape@' in page}")
+
+            page = rudof.convert_schemas(
+                SCHEMA,
+                ConversionMode.ShEx,
+                ResultConversionMode.Uml,
+                ConversionFormat.ShExC,
+                ResultConversionFormat.Html,
+                viz_engine=VizEngine.JointJs,
+            )
+            print(f"UML with JointJs: library={'/@joint/core@' in page}")
+
+
+    if __name__ == "__main__":
+        main()
+
+
 Compare RDF Graphs
 ^^^^^^^^^^^^^^^^^^
 
@@ -1122,6 +1320,64 @@ Check well-formedness of a valid and an invalid ShEx schema
         main()
 
 
+Select ShEx Schema Elements with ShExPath
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Evaluate ShExPaths against a ShEx schema and print what they select
+
+**Source**: `shex/shex_path.py <https://github.com/rudof-project/rudof/blob/master/bindings/python/examples/shex/shex_path.py>`_
+
+**Python code:**
+
+.. code-block:: python
+
+    """Select elements of a ShEx schema with ShExPath.
+
+    ``evaluate_shex_path`` evaluates a `ShExPath <https://shexspec.github.io/spec/ShExPath>`_
+    against the loaded schema, written with the schema's prefixes and base. Each selected
+    element comes back as a dict with its ``location`` in the ShExJ form of the schema (a
+    JSON Pointer) and its ``value`` as ShExJ.
+    """
+
+    from pyrudof import Rudof
+
+    SCHEMA = """
+    PREFIX : <http://ex.example/ns#>
+    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+    BASE <http://ex.example/schema>
+
+    <#IssueShape> {
+      :name xsd:string MINLENGTH 4 ;
+      :category ["bug" "feature request"] ;
+      $<#reportedBy> :postedBy @<#UserShape>
+    }
+
+    <#UserShape> IRI
+    """
+
+
+    def main() -> None:
+        with Rudof() as rudof:
+            rudof.read_shex(SCHEMA)
+
+            # The :category triple constraint of #IssueShape.
+            for match in rudof.evaluate_shex_path("@<#IssueShape>~:category"):
+                print(match["location"])
+                print(match["value"]["predicate"])
+
+            # A reference to a shape is an IRI, not the shape.
+            [reference] = rudof.evaluate_shex_path("$<#reportedBy>/valueExpr")
+            print(reference["value"])
+
+            # Every triple constraint of #IssueShape.
+            constraints = rudof.evaluate_shex_path("@<#IssueShape>/expression/expressions/*")
+            print(f"{len(constraints)} constraints")
+
+
+    if __name__ == "__main__":
+        main()
+
+
 Precompiled ShEx Schema Cache
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -1305,6 +1561,113 @@ Load a ShExJ schema and a MapState file, then materialize with an explicit root 
 
 - **Schema**: `person_map.shexj <https://github.com/rudof-project/rudof/blob/master/bindings/python/examples/person_map.shexj>`_
 - **Map_state**: `person_map_state.json <https://github.com/rudof-project/rudof/blob/master/bindings/python/examples/person_map_state.json>`_
+
+
+Rules and Inference
+-------------------
+
+Examples for inferring RDF triples with SPARQL 1.2 RL rules and SHACL 1.2 inference rules.
+
+
+Infer Triples with Rules
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+Apply recursive SPARQL 1.2 RL rules to inline data and print the inferred triples
+
+**Source**: `rules/infer_inline.py <https://github.com/rudof-project/rudof/blob/master/bindings/python/examples/rules/infer_inline.py>`_
+
+**Python code:**
+
+.. code-block:: python
+
+    """Infer RDF triples from inline data with SPARQL 1.2 RL rules.
+
+    The second rule is recursive: it computes the ancestors of each person.
+    The result has only the inferred triples, not the data.
+    """
+
+    from pyrudof import RDFFormat, ResultDataFormat, Rudof
+
+    DATA = """
+    PREFIX : <http://example.org/>
+    :alice :parent :bob .
+    :bob :parent :carol .
+    """
+
+    RULES = """
+    PREFIX : <http://example.org/>
+    RULE { ?x :ancestor ?y } WHERE { ?x :parent ?y }
+    RULE { ?x :ancestor ?z } WHERE { ?x :parent ?y . ?y :ancestor ?z }
+    """
+
+
+    def main() -> None:
+        with Rudof() as rudof:
+            rudof.read_data(DATA, RDFFormat.Turtle)
+            rudof.read_rules(RULES)
+            print(rudof.infer(ResultDataFormat.NTriples))
+
+
+    if __name__ == "__main__":
+        main()
+
+
+Infer Triples with SHACL Rules
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Run the SHACL 1.2 inference rules of a shapes graph, or only the rules of a rule set
+
+**Source**: `rules/infer_shacl_rules.py <https://github.com/rudof-project/rudof/blob/master/bindings/python/examples/rules/infer_shacl_rules.py>`_
+
+**Python code:**
+
+.. code-block:: python
+
+    """Infer RDF triples with the SHACL 1.2 inference rules of a shapes graph.
+
+    A SPARQL rule computes the area of each rectangle. A triple rule types the
+    rectangles with the same width and height as squares. ``rule_sets`` selects
+    the rules of some rule sets only.
+    """
+
+    from pyrudof import RDFFormat, ResultDataFormat, Rudof, ShaclFormat
+
+    DATA = """
+    PREFIX : <http://example.org/>
+    :r1 a :Rectangle ; :width 2 ; :height 3 .
+    :r2 a :Rectangle ; :width 4 ; :height 4 .
+    """
+
+    SHAPES = """
+    PREFIX : <http://example.org/>
+    PREFIX sh: <http://www.w3.org/ns/shacl#>
+
+    :RectangleShape a sh:NodeShape ;
+      sh:targetClass :Rectangle ;
+      sh:rule :AreaRule , :SquareRule .
+
+    :AreaRule a sh:SPARQLRule ;
+      sh:construct "CONSTRUCT { $this <http://example.org/area> ?a } WHERE { $this <http://example.org/width> ?w ; <http://example.org/height> ?h . BIND (?w * ?h AS ?a) }" .
+
+    :SquareRule a sh:TripleRule ;
+      sh:condition [ sh:property [ sh:path :width ; sh:equals :height ] ] ;
+      sh:predicate <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> ;
+      sh:object :Square .
+
+    :Squares a sh:RuleSet ; sh:hasRule :SquareRule .
+    """
+
+
+    def main() -> None:
+        with Rudof() as rudof:
+            rudof.read_data(DATA, RDFFormat.Turtle)
+            rudof.read_shacl(SHAPES, ShaclFormat.Turtle)
+            print(rudof.infer_shacl(ResultDataFormat.NTriples))
+            print(rudof.infer_shacl(ResultDataFormat.NTriples, rule_sets=[":Squares"]))
+
+
+    if __name__ == "__main__":
+        main()
 
 
 SHACL Validation
@@ -1553,6 +1916,60 @@ Serialize the currently loaded SHACL graph
 - **Schema**: `timbl_shapes.ttl <https://github.com/rudof-project/rudof/blob/master/bindings/python/examples/timbl_shapes.ttl>`_
 
 
+Draw SHACL shapes
+^^^^^^^^^^^^^^^^^
+
+Draw a SHACL shapes graph as PlantUML and as an interactive HTML page, with a box for each shape and a line for each property shape
+
+**Source**: `shacl/shacl_diagram.py <https://github.com/rudof-project/rudof/blob/master/bindings/python/examples/shacl/shacl_diagram.py>`_
+
+**Python code:**
+
+.. code-block:: python
+
+    """Draw a SHACL shapes graph as a class diagram.
+
+    Each shape is a box. Its targets are at the top, and each property shape is a
+    line below, as in ``:name : xsd:string ?``. A ``sh:node`` reference is an arrow
+    labelled with the path, and ``sh:or`` with shapes is an ``OR`` box.
+    ``ShaclFormat.PlantUML`` writes PlantUML text, ``ShaclFormat.Svg`` and
+    ``ShaclFormat.Png`` draw an image, and ``ShaclFormat.Html`` writes an
+    interactive HTML page.
+    """
+
+    from pyrudof import Rudof, ShaclFormat, VizEngine
+
+    SHAPES = """
+    prefix :    <http://example.org/>
+    prefix sh:  <http://www.w3.org/ns/shacl#>
+    prefix xsd: <http://www.w3.org/2001/XMLSchema#>
+
+    :Person a sh:NodeShape ;
+      sh:targetClass :Human ;
+      sh:property [ sh:path :name ; sh:datatype xsd:string ; sh:maxCount 1 ] ;
+      sh:property [ sh:path :worksFor ; sh:node :Company ] .
+    :Company a sh:NodeShape .
+    """
+
+    SHAPE = 'class ":Person"'
+    PROPERTY = ":name : xsd:string ?"
+
+
+    def main() -> None:
+        with Rudof() as rudof:
+            rudof.read_shacl(SHAPES, ShaclFormat.Turtle)
+            plantuml = rudof.serialize_shacl(ShaclFormat.PlantUML)
+            print(f"shape: {SHAPE in plantuml}")
+            print(f"property: {PROPERTY in plantuml}")
+
+            page = rudof.serialize_shacl(ShaclFormat.Html, viz_engine=VizEngine.JointJs)
+            print(f"html={page.startswith('<!DOCTYPE html>')}, company={':Company' in page}")
+
+
+    if __name__ == "__main__":
+        main()
+
+
 PG Schema Validation
 --------------------
 
@@ -1642,6 +2059,101 @@ Load PG data, a PG schema and a typemap, then validate and read the report
                 print(f"violation: {entry.node_id} as {entry.type_name}")
 
             print(rudof.serialize_pgschema_validation_results(ResultPgSchemaValidationFormat.Compact))
+
+
+    if __name__ == "__main__":
+        main()
+
+
+Draw PG Data
+^^^^^^^^^^^^
+
+Draw property graph data as PlantUML and as an interactive HTML page, with the labels and the properties of each node and edge in a box
+
+**Source**: `pgschema/pg_diagram.py <https://github.com/rudof-project/rudof/blob/master/bindings/python/examples/pgschema/pg_diagram.py>`_
+
+**Python code:**
+
+.. code-block:: python
+
+    """Draw property graph data as a diagram.
+
+    Each node and each edge is a box. The labels are at the top, and the
+    properties are below a line, one ``key: values`` line per key.
+    ``ResultDataFormat.PlantUML`` writes PlantUML text, ``ResultDataFormat.Svg``
+    and ``ResultDataFormat.Png`` draw an image, and ``ResultDataFormat.Html``
+    writes an interactive HTML page.
+    """
+
+    from pyrudof import RDFFormat, ResultDataFormat, Rudof, VizEngine
+
+    PG_DATA = """
+    (n1 {Person} [ name: "Tim Berners-Lee", birthDate: 1955 ])
+    (n2 {City, Metropolis} [ name: "London" ])
+    (n1) - (r1 {birthPlace}) -> (n2)
+    """
+
+    NODE_BOX = 'class "n2 : City, Metropolis"'
+    EDGE_TITLE = "r1 : birthPlace"
+
+
+    def main() -> None:
+        with Rudof() as rudof:
+            rudof.read_data(PG_DATA, RDFFormat.Pg)
+            plantuml = rudof.serialize_data(ResultDataFormat.PlantUML)
+            print(f"node box: {NODE_BOX in plantuml}")
+            print(f"node fields: {'name: London' in plantuml}")
+
+            page = rudof.serialize_data(ResultDataFormat.Html, viz_engine=VizEngine.Cytoscape)
+            print(f"html={page.startswith('<!DOCTYPE html>')}, edge={EDGE_TITLE in page}")
+
+
+    if __name__ == "__main__":
+        main()
+
+
+Draw a PG Schema
+^^^^^^^^^^^^^^^^
+
+Draw a property graph schema as PlantUML and as an interactive HTML page, with the labels and the properties of each node type and edge type in a box
+
+**Source**: `pgschema/pgschema_diagram.py <https://github.com/rudof-project/rudof/blob/master/bindings/python/examples/pgschema/pgschema_diagram.py>`_
+
+**Python code:**
+
+.. code-block:: python
+
+    """Draw a property graph schema as a class diagram.
+
+    Each node type and each edge type is a box. The type name and the labels are at
+    the top, and each property is a line below, in the PG-Schema syntax. A reference
+    ``@PersonType`` in the labels is an arrow to the box of ``PersonType``.
+    ``PgSchemaFormat.PlantUML`` writes PlantUML text, ``PgSchemaFormat.Svg`` and
+    ``PgSchemaFormat.Png`` draw an image, and ``PgSchemaFormat.Html`` writes an
+    interactive HTML page.
+    """
+
+    from pyrudof import PgSchemaFormat, Rudof, VizEngine
+
+    SCHEMA = """
+    CREATE NODE TYPE ( PersonType : Person { name: STRING, OPTIONAL age: INTEGER CHECK > 18 }) ;
+    CREATE NODE TYPE ( StudentType : @PersonType & Student { id: INTEGER }) ;
+    CREATE EDGE TYPE (:@PersonType) -[KnowsType : knows { since: INTEGER }]-> (:@PersonType)
+    """
+
+    NODE_TYPE = 'class "StudentType : Student"'
+    PROPERTY = "OPTIONAL age: INTEGER CHECK > 18"
+
+
+    def main() -> None:
+        with Rudof() as rudof:
+            rudof.read_pgschema(SCHEMA, PgSchemaFormat.PgSchemaC)
+            plantuml = rudof.serialize_pgschema(PgSchemaFormat.PlantUML)
+            print(f"node type: {NODE_TYPE in plantuml}")
+            print(f"property: {PROPERTY in plantuml}")
+
+            page = rudof.serialize_pgschema(PgSchemaFormat.Html, viz_engine=VizEngine.JointJs)
+            print(f"html={page.startswith('<!DOCTYPE html>')}, edge type={'KnowsType : knows' in page}")
 
 
     if __name__ == "__main__":

@@ -11,10 +11,11 @@ use crate::error::{Error, Result};
 #[cfg(feature = "pgschema")]
 use crate::reports::PgSchemaValidationReport;
 use crate::reports::{
-    ExternalResolver, GraphDiff, NodeNeighborhood, QueryResults, ShExCheck, ShExValidationReport,
-    ShaclValidationReport, Triples,
+    ExternalResolver, GraphDiff, NodeNeighborhood, QueryResults, ShExCheck, ShExPathMatch, ShExValidationReport,
+    ShaclValidationReport, Triples, TriplesRecorded,
 };
 use rudof_lib::errors::RudofError;
+use rudof_lib::formats::VizEngine;
 #[cfg(feature = "comparison")]
 use rudof_lib::formats::{ComparisonFormat, ComparisonMode};
 #[cfg(feature = "conversion")]
@@ -22,10 +23,10 @@ use rudof_lib::formats::{ConversionFormat, ConversionMode, ResultConversionForma
 #[cfg(feature = "dctap")]
 use rudof_lib::formats::{DCTapFormat, ResultDCTapFormat};
 use rudof_lib::formats::{
-    DataFormat, DataReaderMode, InputSpec, IriNormalizationMode, NodeInspectionMode, QueryType, ResultDataFormat,
-    ResultQueryFormat, ResultServiceFormat, ResultShExValidationFormat, ResultShaclValidationFormat, ShExFormat,
-    ShExValidationSortByMode, ShaclFetchStrategy, ShaclFormat, ShaclValidationMode, ShaclValidationSortByMode,
-    ShapeMapFormat,
+    DataFormat, DataReaderMode, InferenceStrategy, InputSpec, IriNormalizationMode, NodeInspectionMode, QueryType,
+    ResultDataFormat, ResultQueryFormat, ResultServiceFormat, ResultShExValidationFormat, ResultShaclValidationFormat,
+    RulesFormat, ShExFormat, ShExValidationSortByMode, ShaclFetchStrategy, ShaclFormat, ShaclValidationMode,
+    ShaclValidationSortByMode, ShapeMapFormat,
 };
 #[cfg(feature = "pgschema")]
 use rudof_lib::formats::{PgSchemaFormat, ResultPgSchemaValidationFormat};
@@ -60,7 +61,7 @@ impl Session {
 
     /// The version of the underlying rudof library.
     pub fn version(&self) -> String {
-        self.rudof.version().execute().to_string()
+        self.rudof.version().execute().to_owned()
     }
 
     // ------------------------------------------------------------------------
@@ -106,7 +107,6 @@ impl Session {
     /// Returns `isomorphic`, `equivalent` (each contained in the other, not
     /// isomorphic), `subgraph` (the first contained in the second),
     /// `supergraph` or `different`.
-    #[allow(clippy::too_many_arguments)]
     pub fn compare_data(
         &self,
         data1: &str,
@@ -179,7 +179,6 @@ impl Session {
     /// the triples of each graph that the other one does not have. When neither
     /// graph is contained in the other, the search for the best blank node
     /// mapping takes at most `exact_search_limit` steps (100 000 by default).
-    #[allow(clippy::too_many_arguments)]
     pub fn diff_data(
         &self,
         data1: &str,
@@ -255,13 +254,18 @@ impl Session {
         Ok(b.execute_diff()?.into())
     }
 
-    /// Serializes the current RDF data.
-    pub fn serialize_data(&mut self, format: Option<&str>) -> Result<String> {
+    /// Serializes the current RDF data. `viz_engine` selects the engine that draws the
+    /// `html` format: `d3` (the default), `cytoscape` or `jointjs`.
+    pub fn serialize_data(&mut self, format: Option<&str>, viz_engine: Option<&str>) -> Result<String> {
         let format: Option<ResultDataFormat> = parse(format, "result data format")?;
+        let viz_engine: Option<VizEngine> = parse(viz_engine, "visualization engine")?;
         capture(|w| {
             let mut s = self.rudof.serialize_data(w);
             if let Some(f) = &format {
                 s = s.with_result_data_format(f);
+            }
+            if let Some(e) = &viz_engine {
+                s = s.with_viz_engine(e);
             }
             s.execute()
         })
@@ -295,13 +299,24 @@ impl Session {
         Ok(b.execute()?)
     }
 
-    /// Serializes the current ShEx schema, or only the shape `shape_label`.
-    pub fn serialize_current_shex(&self, format: Option<&str>, shape_label: Option<&str>) -> Result<String> {
+    /// Serializes the current ShEx schema, or only the shape `shape_label`. `viz_engine`
+    /// selects the engine that draws the `html` format: `d3` (the default), `cytoscape` or
+    /// `jointjs`.
+    pub fn serialize_current_shex(
+        &self,
+        format: Option<&str>,
+        shape_label: Option<&str>,
+        viz_engine: Option<&str>,
+    ) -> Result<String> {
         let format: Option<ShExFormat> = parse(format, "ShEx format")?;
+        let viz_engine: Option<VizEngine> = parse(viz_engine, "visualization engine")?;
         capture(|w| {
             let mut s = self.rudof.serialize_shex_schema(w);
             if let Some(f) = &format {
                 s = s.with_result_shex_format(f);
+            }
+            if let Some(e) = &viz_engine {
+                s = s.with_viz_engine(e);
             }
             if let Some(l) = shape_label {
                 s = s.with_shape(l);
@@ -349,54 +364,35 @@ impl Session {
     /// associations in the current ShapeMap.
     ///
     /// With `read_triples`, the report also carries the triples the
-    /// validation read, serialized in `read_triples_format` (default Turtle).
+    /// validation read; with `subgraphs`, the valid subgraph (the triples
+    /// matched by the conformant node/shape pairs) and the invalid one (the
+    /// triples read that are not valid). The triples are serialized in
+    /// `triples_format` (default Turtle).
     pub fn validate_shex(
         &mut self,
         read_triples: bool,
-        read_triples_format: Option<&str>,
+        triples_format: Option<&str>,
+        subgraphs: bool,
     ) -> Result<ShExValidationReport> {
-        let format: Option<DataFormat> = parse(read_triples_format, "RDF format")?;
-        let read = if read_triples {
-            Some(self.validate_shex_reading(format.unwrap_or(DataFormat::Turtle))?)
-        } else {
-            self.rudof.validate_shex().execute()?;
-            None
-        };
+        let format: Option<DataFormat> = parse(triples_format, "RDF format")?;
+        let sinks = RecordingSinks::new(&self.rudof, read_triples, subgraphs)?;
+        let mut b = self.rudof.validate_shex();
+        if let Some(sink) = sinks.read() {
+            b = b.with_read_sink(sink);
+        }
+        if let Some(sink) = sinks.valid() {
+            b = b.with_valid_sink(sink);
+        }
+        if let Some(sink) = sinks.invalid() {
+            b = b.with_invalid_sink(sink);
+        }
+        b.execute()?;
         let results = self
             .rudof
             .shex_validation_results()
             .ok_or_else(|| Error::new("ValidationError", "ShEx validation produced no results"))?;
-        let mut report: ShExValidationReport = results.into();
-        if let Some((reads, distinct, serialized)) = read {
-            report.triples_read = Some(reads);
-            report.distinct_triples_read = Some(distinct);
-            report.read_triples = Some(serialized);
-        }
-        Ok(report)
-    }
-
-    /// Validates with a `GraphSink` as read sink and returns how many triples
-    /// were read, how many are distinct, and the distinct ones in `format`.
-    fn validate_shex_reading(&mut self, format: DataFormat) -> Result<(usize, usize, String)> {
-        let format = RDFFormat::try_from(format).map_err(|e| Error::from(RudofError::from(e)))?;
-        let generic = |e: &dyn Display| Error::from(RudofError::Generic { error: e.to_string() });
-        let mut sink = GraphSink::new(OxigraphInMemory::new());
-        sink.declare_prefixes(self.rudof.prefixes().execute())
-            .map_err(|e| generic(&e))?;
-        let sink = Arc::new(Mutex::new(sink));
-        self.rudof
-            .validate_shex()
-            .with_read_sink(TriplesSink::new(sink.clone()))
-            .execute()?;
-        let mut sink = sink.lock().map_err(|e| generic(&e))?;
-        let reads = sink.finish().map_err(|e| generic(&e))?.triples;
-        let mut buffer = Vec::new();
-        sink.graph().serialize(&format, &mut buffer).map_err(|e| generic(&e))?;
-        Ok((
-            reads as usize,
-            sink.graph().len(),
-            String::from_utf8_lossy(&buffer).into_owned(),
-        ))
+        let report: ShExValidationReport = results.into();
+        Ok(report.with_triples(sinks.finish(format)?))
     }
 
     /// Serializes the results of the most recent ShEx validation.
@@ -447,13 +443,18 @@ impl Session {
         Ok(b.execute()?)
     }
 
-    /// Serializes the current SHACL shapes graph.
-    pub fn serialize_shacl(&self, format: Option<&str>) -> Result<String> {
+    /// Serializes the current SHACL shapes graph. The `plantuml`, `svg`, `png` and `html`
+    /// formats draw it, with the engine `viz_engine`.
+    pub fn serialize_shacl(&self, format: Option<&str>, viz_engine: Option<&str>) -> Result<String> {
         let format: Option<ShaclFormat> = parse(format, "SHACL format")?;
+        let viz_engine: Option<VizEngine> = parse(viz_engine, "visualization engine")?;
         capture(|w| {
             let mut s = self.rudof.serialize_shacl_shapes(w);
             if let Some(f) = &format {
                 s = s.with_shacl_result_format(f);
+            }
+            if let Some(e) = &viz_engine {
+                s = s.with_viz_engine(e);
             }
             s.execute()
         })
@@ -466,24 +467,24 @@ impl Session {
     /// `on-demand` (the default) when the validation needs it, `by-shape`
     /// shape by shape before validating, many nodes per query. It has no
     /// effect on data in memory.
+    ///
+    /// With `read_triples`, the report also carries the triples the
+    /// validation read; with `subgraphs`, the valid subgraph (the triples read
+    /// while validating the conformant focus node/shape pairs) and the invalid
+    /// one (the triples read that are not valid). The triples are serialized
+    /// in `triples_format` (default Turtle). Both need the native engine.
     pub fn validate_shacl(
         &mut self,
         mode: Option<&str>,
         fetch_strategy: Option<&str>,
         read_triples: bool,
-        read_triples_format: Option<&str>,
+        triples_format: Option<&str>,
+        subgraphs: bool,
     ) -> Result<ShaclValidationReport> {
         let mode: Option<ShaclValidationMode> = parse(mode, "SHACL validation mode")?;
         let fetch_strategy: Option<ShaclFetchStrategy> = parse(fetch_strategy, "SHACL fetch strategy")?;
-        let format: Option<DataFormat> = parse(read_triples_format, "RDF format")?;
-        let sink = if read_triples {
-            let mut sink = GraphSink::new(OxigraphInMemory::new());
-            sink.declare_prefixes(self.rudof.prefixes().execute())
-                .map_err(|e| Error::from(RudofError::Generic { error: e.to_string() }))?;
-            Some(Arc::new(Mutex::new(sink)))
-        } else {
-            None
-        };
+        let format: Option<DataFormat> = parse(triples_format, "RDF format")?;
+        let sinks = RecordingSinks::new(&self.rudof, read_triples, subgraphs)?;
         let mut b = self.rudof.validate_shacl();
         if let Some(m) = &mode {
             b = b.with_shacl_validation_mode(m);
@@ -491,28 +492,22 @@ impl Session {
         if let Some(s) = fetch_strategy {
             b = b.with_fetch_strategy(s);
         }
-        if let Some(sink) = &sink {
-            b = b.with_read_sink(TriplesSink::new(sink.clone()));
+        if let Some(sink) = sinks.read() {
+            b = b.with_read_sink(sink);
+        }
+        if let Some(sink) = sinks.valid() {
+            b = b.with_valid_sink(sink);
+        }
+        if let Some(sink) = sinks.invalid() {
+            b = b.with_invalid_sink(sink);
         }
         b.execute()?;
         let report = self
             .rudof
             .shacl_validation_results()
             .ok_or_else(|| Error::new("ValidationError", "SHACL validation produced no results"))?;
-        let mut report: ShaclValidationReport = report.into();
-        if let Some(sink) = sink {
-            let format = RDFFormat::try_from(format.unwrap_or(DataFormat::Turtle))
-                .map_err(|e| Error::from(RudofError::from(e)))?;
-            let generic = |e: &dyn Display| Error::from(RudofError::Generic { error: e.to_string() });
-            let mut sink = sink.lock().map_err(|e| generic(&e))?;
-            let reads = sink.finish().map_err(|e| generic(&e))?.triples;
-            let mut buffer = Vec::new();
-            sink.graph().serialize(&format, &mut buffer).map_err(|e| generic(&e))?;
-            report.triples_read = Some(reads as usize);
-            report.distinct_triples_read = Some(sink.graph().len());
-            report.read_triples = Some(String::from_utf8_lossy(&buffer).into_owned());
-        }
-        Ok(report)
+        let report: ShaclValidationReport = report.into();
+        Ok(report.with_triples(sinks.finish(format)?))
     }
 
     /// Serializes the results of the most recent SHACL validation.
@@ -968,6 +963,61 @@ impl Session {
     }
 
     // ------------------------------------------------------------------------
+    // Rules and inference
+    // ------------------------------------------------------------------------
+
+    /// Loads a SPARQL 1.2 RL rule set from a string (`srl` by default) and compiles it.
+    pub fn read_rules(&mut self, rules: &str, format: Option<&str>, base: Option<&str>) -> Result<()> {
+        let input = InputSpec::str(rules);
+        let format: Option<RulesFormat> = parse(format, "rules format")?;
+        let mut b = self.rudof.load_rules(&input);
+        if let Some(f) = &format {
+            b = b.with_rules_format(f);
+        }
+        if let Some(base) = base {
+            b = b.with_base(base);
+        }
+        Ok(b.execute()?)
+    }
+
+    /// Applies the loaded rules to the loaded data and returns the inferred triples in
+    /// an RDF format, Turtle by default.
+    pub fn infer(&self, format: Option<&str>, strategy: Option<&str>) -> Result<String> {
+        let format: Option<ResultDataFormat> = parse(format, "result data format")?;
+        let strategy: Option<InferenceStrategy> = parse(strategy, "inference strategy")?;
+        capture(|w| {
+            let mut b = self.rudof.serialize_inference(w);
+            if let Some(f) = &format {
+                b = b.with_result_format(f);
+            }
+            if let Some(s) = &strategy {
+                b = b.with_strategy(s);
+            }
+            b.execute().map(|_| ())
+        })
+    }
+
+    /// Runs the SHACL 1.2 inference rules of the loaded shapes on the loaded data and
+    /// returns the inferred triples in an RDF format, Turtle by default. With
+    /// `rule_sets`, only the rules of those rule sets run.
+    pub fn infer_shacl(&self, format: Option<&str>, rule_sets: Option<Vec<String>>) -> Result<String> {
+        let format: Option<ResultDataFormat> = parse(format, "result data format")?;
+        let rule_sets = rule_sets.unwrap_or_default();
+        capture(|w| {
+            let mut b = self.rudof.serialize_shacl_inference(w).with_rule_sets(&rule_sets);
+            if let Some(f) = &format {
+                b = b.with_result_format(f);
+            }
+            b.execute().map(|_| ())
+        })
+    }
+
+    /// Forgets the loaded rule set.
+    pub fn reset_rules(&mut self) {
+        self.rudof.reset_rules().execute();
+    }
+
+    // ------------------------------------------------------------------------
     // More ShEx operations
     // ------------------------------------------------------------------------
 
@@ -991,6 +1041,13 @@ impl Session {
         Ok(ShExCheck { valid, message })
     }
 
+    /// Evaluates a [ShExPath](https://shexspec.github.io/spec/ShExPath) against the loaded ShEx
+    /// schema. The path is written with the prefixes and base of the schema; the selected
+    /// elements come in order, with their duplicates.
+    pub fn evaluate_shex_path(&self, path: &str) -> Result<Vec<ShExPathMatch>> {
+        Ok(self.rudof.evaluate_shex_path(path).execute()?)
+    }
+
     /// Adds an external shape resolver, configured by `spec` (see
     /// [`Session::list_external_resolvers`] for the syntax of each kind).
     pub fn add_external_resolver(&mut self, spec: &str) -> Result<()> {
@@ -1006,9 +1063,9 @@ impl Session {
         Rudof::list_external_resolvers()
             .into_iter()
             .map(|info| ExternalResolver {
-                name: info.name.to_string(),
-                description: info.description.to_string(),
-                spec_syntax: info.spec_syntax.to_string(),
+                name: info.name.to_owned(),
+                description: info.description.to_owned(),
+                spec_syntax: info.spec_syntax.to_owned(),
             })
             .collect()
     }
@@ -1020,7 +1077,7 @@ impl Session {
     /// Compares two schemas (`mode1`/`mode2`: `shex`, `shacl`, ...), or only
     /// the shapes `label1` and `label2`.
     #[cfg(feature = "comparison")]
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub fn compare_schemas(
         &mut self,
         schema1: &str,
@@ -1066,9 +1123,9 @@ impl Session {
 
     /// Converts a schema between modes (e.g. `shex` to `uml`, `shacl` to
     /// `shex`, `dctap` to `shex`). Conversions that write to a folder (HTML)
-    /// or render images are not available on `wasm`.
+    /// or render images are not available on `wasm`. The `uml` mode with the
+    /// `html` format writes an interactive page, drawn with `viz_engine`.
     #[cfg(feature = "conversion")]
-    #[allow(clippy::too_many_arguments)]
     pub fn convert_schemas(
         &mut self,
         schema: &str,
@@ -1079,8 +1136,10 @@ impl Session {
         base: Option<&str>,
         reader_mode: Option<&str>,
         shape: Option<&str>,
+        viz_engine: Option<&str>,
     ) -> Result<String> {
         let input = InputSpec::str(schema);
+        let viz_engine: Option<VizEngine> = parse(viz_engine, "visualization engine")?;
         let input_mode = required::<ConversionMode>(input_mode, "conversion mode")?;
         let output_mode = required::<ResultConversionMode>(output_mode, "result conversion mode")?;
         let input_format = required::<ConversionFormat>(input_format, "conversion format")?;
@@ -1098,6 +1157,9 @@ impl Session {
             }
             if let Some(s) = shape {
                 c = c.with_shape(s);
+            }
+            if let Some(e) = &viz_engine {
+                c = c.with_viz_engine(e);
             }
             c.execute()
         })
@@ -1206,13 +1268,19 @@ impl Session {
         Ok(b.execute()?)
     }
 
+    /// Serializes the current property graph schema. The `plantuml`, `svg`, `png` and `html`
+    /// formats draw it, and `viz_engine` selects the engine that draws the `html` page.
     #[cfg(feature = "pgschema")]
-    pub fn serialize_pgschema(&self, format: Option<&str>) -> Result<String> {
+    pub fn serialize_pgschema(&self, format: Option<&str>, viz_engine: Option<&str>) -> Result<String> {
         let format: Option<PgSchemaFormat> = parse(format, "property graph schema format")?;
+        let viz_engine: Option<VizEngine> = parse(viz_engine, "visualization engine")?;
         capture(|w| {
             let mut s = self.rudof.serialize_pg_schema(w);
             if let Some(f) = &format {
                 s = s.with_result_pg_schema_format(f);
+            }
+            if let Some(e) = &viz_engine {
+                s = s.with_viz_engine(e);
             }
             s.execute()
         })
@@ -1290,4 +1358,80 @@ fn borrowed(triples: &[(String, String, String)]) -> Vec<(&str, &str, &str)> {
         .iter()
         .map(|(subject, predicate, object)| (subject.as_str(), predicate.as_str(), object.as_str()))
         .collect()
+}
+
+type SharedGraphSink = Arc<Mutex<GraphSink>>;
+
+/// The graph sinks of a validation that records the triples it reads and/or
+/// its valid and invalid subgraphs.
+struct RecordingSinks {
+    read: Option<SharedGraphSink>,
+    valid: Option<SharedGraphSink>,
+    invalid: Option<SharedGraphSink>,
+}
+
+fn generic_error(e: &dyn Display) -> Error {
+    Error::from(RudofError::Generic { error: e.to_string() })
+}
+
+impl RecordingSinks {
+    fn new(rudof: &Rudof, read_triples: bool, subgraphs: bool) -> Result<Self> {
+        let new_sink = || -> Result<SharedGraphSink> {
+            let mut sink = GraphSink::new(OxigraphInMemory::new());
+            sink.declare_prefixes(rudof.prefixes().execute())
+                .map_err(|e| generic_error(&e))?;
+            Ok(Arc::new(Mutex::new(sink)))
+        };
+        let new_sink_if = |wanted: bool| if wanted { new_sink().map(Some) } else { Ok(None) };
+        Ok(RecordingSinks {
+            read: new_sink_if(read_triples)?,
+            valid: new_sink_if(subgraphs)?,
+            invalid: new_sink_if(subgraphs)?,
+        })
+    }
+
+    fn handle(sink: &Option<SharedGraphSink>) -> Option<TriplesSink> {
+        sink.as_ref().map(|s| TriplesSink::new(s.clone()))
+    }
+
+    fn read(&self) -> Option<TriplesSink> {
+        Self::handle(&self.read)
+    }
+
+    fn valid(&self) -> Option<TriplesSink> {
+        Self::handle(&self.valid)
+    }
+
+    fn invalid(&self) -> Option<TriplesSink> {
+        Self::handle(&self.invalid)
+    }
+
+    /// How many triples each sink received, how many are distinct, and the
+    /// distinct ones serialized in `format` (default Turtle).
+    fn finish(self, format: Option<DataFormat>) -> Result<TriplesRecorded> {
+        let format =
+            RDFFormat::try_from(format.unwrap_or(DataFormat::Turtle)).map_err(|e| Error::from(RudofError::from(e)))?;
+        let finish = |sink: Option<SharedGraphSink>| -> Result<Option<(usize, usize, String)>> {
+            let Some(sink) = sink else {
+                return Ok(None);
+            };
+            let mut sink = sink.lock().map_err(|e| generic_error(&e))?;
+            let reads = sink.finish().map_err(|e| generic_error(&e))?.triples;
+            let mut buffer = Vec::new();
+            sink.graph()
+                .serialize(&format, &mut buffer)
+                .map_err(|e| generic_error(&e))?;
+            Ok(Some((
+                reads as usize,
+                sink.graph().len(),
+                String::from_utf8_lossy(&buffer).into_owned(),
+            )))
+        };
+        let subgraph = |sink| finish(sink).map(|found| found.map(|(_, distinct, serialized)| (distinct, serialized)));
+        Ok(TriplesRecorded {
+            read: finish(self.read)?,
+            valid: subgraph(self.valid)?,
+            invalid: subgraph(self.invalid)?,
+        })
+    }
 }

@@ -9,6 +9,7 @@ use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
 use serde::Serialize;
 use serde::ser::SerializeMap;
+use shape_path::SchemaPath;
 use shex_ast::ir::node_constraint::NodeConstraint;
 use shex_ast::ir::preds::Preds;
 use shex_ast::ir::schema_ir::SchemaIR;
@@ -21,7 +22,7 @@ use thiserror::Error;
 
 #[derive(Error, Debug, Clone)]
 pub enum ValidatorError {
-    #[error("Failed to record a triple read by the validator: {error}")]
+    #[error("Failed to record a triple in a validator sink: {error}")]
     ReadSinkFailed { error: String },
 
     #[error("Parent shape {idx} failed for node {node} with errors: {errors}")]
@@ -124,7 +125,7 @@ pub enum ValidatorError {
     #[error("Serialization of error failed: {source_error} with error: {error}")]
     ErrorSerializationError { source_error: String, error: String },
 
-    #[error("References failed: Shape pattern matches, but references failed: {}", failed_pending.iter().map(|(n, s, ks, _errs)| format!("({n}, {s}, preds: [{}])", ks.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>().join(", "))]
+    #[error("References failed: Shape pattern matches, but references failed: {}", failed_pending.iter().map(|(n, s, ks, _errs)| format!("({n}, {s}, preds: [{}])", ks.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>().join(", "))]
     FailedPending {
         failed_pending: Vec<(Node, ShapeLabelIdx, Vec<Pred>, Vec<ValidatorError>)>,
     },
@@ -157,7 +158,11 @@ pub enum ValidatorError {
     #[error(
         "Closed shape but found properties {remainder} which are not part of shape declared properties: {declared}"
     )]
-    ClosedShapeWithRemainderPreds { remainder: Preds, declared: Preds },
+    ClosedShapeWithRemainderPreds {
+        idx: ShapeLabelIdx,
+        remainder: Preds,
+        declared: Preds,
+    },
 
     #[error(transparent)]
     RbeError(#[from] RbeError<Pred, Node, ShapeLabelIdx, SemanticActionContext, CondKind>),
@@ -210,7 +215,7 @@ pub enum ValidatorError {
     #[error("Shape not found for index {idx}")]
     ShapeExprNotFound { idx: ShapeLabelIdx },
 
-    #[error("Shape {idx} failed for node {node} with errors {}", errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join(", "))]
+    #[error("Shape {idx} failed for node {node} with errors {}", errors.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))]
     ShapeFailed {
         node: Box<Node>,
         shape: Box<Shape>,
@@ -263,20 +268,80 @@ pub enum ValidatorError {
     Cancelled { node: Box<Node>, idx: ShapeLabelIdx },
 }
 
-fn add_errors_to_tree(
+/// Adds `errors` under `tree`, each as a line with the lines that explain it below.
+///
+/// When the line of `tree` already says that `node` does not conform to a shape, an error that
+/// only says that again (that `node` does not conform to some shape, or that references failed)
+/// adds no line of its own: its explanation goes right under `tree`. This keeps chains like
+/// "reference failed" / "shape failed" / "no match" down to the line that says why.
+fn add_errors_to_tree<'a>(
     tree: &mut Tree<String>,
-    errors: &ValidatorErrors,
+    errors: impl IntoIterator<Item = &'a ValidatorError>,
+    node: Option<&Node>,
     nodes_prefixmap: &PrefixMap,
     schema: &SchemaIR,
     width: usize,
 ) -> Result<(), PrefixMapError> {
-    for err in errors.iter() {
-        let child_root = err.root_qualified(nodes_prefixmap, schema, width)?;
-        let mut child_tree = Tree::new(child_root);
-        err.build_tree(&mut child_tree, nodes_prefixmap, schema, width)?;
-        tree.leaves.push(child_tree);
+    for err in errors {
+        let repeats_the_line = match err {
+            ValidatorError::FailedPending { .. } => node.is_some(),
+            _ => node.is_some() && err.non_conforming_node() == node,
+        };
+        if repeats_the_line {
+            err.build_tree(tree, nodes_prefixmap, schema, width)?;
+        } else {
+            let mut child_tree = Tree::new(err.root_qualified(nodes_prefixmap, schema, width)?);
+            err.build_tree(&mut child_tree, nodes_prefixmap, schema, width)?;
+            tree.leaves.push(child_tree);
+        }
     }
     Ok(())
+}
+
+/// Adds a line under `tree` for each reason why the neighbours of a node did not match a triple
+/// expression, without repeating a line. When the reasons were found with different candidate
+/// assignments of the neighbours, they are grouped under a line for each candidate.
+fn add_no_match_reasons_to_tree(
+    tree: &mut Tree<String>,
+    reasons: &[NoMatchReason],
+    nodes_prefixmap: &PrefixMap,
+    schema: &SchemaIR,
+) {
+    // (candidate, lines found with it), in the order the candidates were tried
+    let mut groups: Vec<(&[(Pred, Node)], Vec<String>)> = Vec::new();
+    for reason in reasons {
+        let line = reason.show_qualified(nodes_prefixmap, schema);
+        let candidate = reason.candidate();
+        match groups.iter_mut().find(|(c, _)| *c == candidate) {
+            Some((_, lines)) => {
+                if !lines.contains(&line) {
+                    lines.push(line)
+                }
+            },
+            None => groups.push((candidate, vec![line])),
+        }
+    }
+    let grouped = groups.iter().filter(|(candidate, _)| !candidate.is_empty()).count() > 1;
+    for (candidate, lines) in groups {
+        if grouped && !candidate.is_empty() {
+            let shown = candidate
+                .iter()
+                .map(|(p, v)| {
+                    format!(
+                        "{} {}",
+                        nodes_prefixmap.qualify(p.iri()),
+                        v.show_qualified(nodes_prefixmap)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut candidate_tree = Tree::new(format!("with {shown}"));
+            candidate_tree.leaves.extend(lines.into_iter().map(Tree::new));
+            tree.leaves.push(candidate_tree);
+        } else {
+            tree.leaves.extend(lines.into_iter().map(Tree::new));
+        }
+    }
 }
 
 impl ValidatorError {
@@ -312,18 +377,133 @@ impl ValidatorError {
                 }
             },
             ValidatorError::ShapeFailed { errors, .. } => {
-                *errors = errors.iter().map(|e| e.without_nested_references()).collect();
+                *errors = errors.iter().map(ValidatorError::without_nested_references).collect();
             },
             _ => {},
         }
         error
     }
 
+    /// The ShExPaths of the shape expressions and triple constraints of the schema this error
+    /// names, its own shape first and then those of the errors and reasons it contains, without
+    /// repeats.
+    pub fn paths(&self, schema: &SchemaIR) -> Vec<SchemaPath> {
+        let mut paths = Vec::new();
+        self.collect_paths(schema, &mut paths, &mut Vec::new());
+        paths
+    }
+
+    /// The ShExPath that says best where this error is: the triple constraint that failed when
+    /// there is one, and otherwise the shape the error is about.
+    pub fn path(&self, schema: &SchemaIR) -> Option<SchemaPath> {
+        let mut constraints = Vec::new();
+        self.collect_paths(schema, &mut Vec::new(), &mut constraints);
+        match constraints.as_slice() {
+            [constraint] => Some(constraint.clone()),
+            _ => self.shape_idx().and_then(|idx| schema.path_of(idx)),
+        }
+    }
+
+    /// The node this error says does not conform to a shape, when that and why is all it says.
+    fn non_conforming_node(&self) -> Option<&Node> {
+        match self {
+            ValidatorError::ShapeFailed { node, .. }
+            | ValidatorError::NoMatchesFound { node, .. }
+            | ValidatorError::ShapeRefFailed { node, .. } => Some(node),
+            _ => None,
+        }
+    }
+
+    /// The shape expression this error is about, if it is about one.
+    fn shape_idx(&self) -> Option<&ShapeLabelIdx> {
+        match self {
+            ValidatorError::ParentShapeFailed { idx, .. }
+            | ValidatorError::ShapeExtendsNoMainShape { idx, .. }
+            | ValidatorError::ParentShapeNodeConstraintFailed { idx, .. }
+            | ValidatorError::ParentShapeMainShapeFailed { idx, .. }
+            | ValidatorError::PartitionComponentFailed { idx, .. }
+            | ValidatorError::PartitionFailed { idx, .. }
+            | ValidatorError::TripleExprRefuted { idx, .. }
+            | ValidatorError::ShapeFailedNoPartitions { idx, .. }
+            | ValidatorError::AbstractShapeError { idx, .. }
+            | ValidatorError::DescendantsShapeError { idx, .. }
+            | ValidatorError::AbstractShapeNoDescendants { idx }
+            | ValidatorError::ClosedShapeWithRemainderPreds { idx, .. }
+            | ValidatorError::ShapeExtendsError { idx, .. }
+            | ValidatorError::ShapeAndError { shape_expr: idx, .. }
+            | ValidatorError::ShapeFailed { idx, .. }
+            | ValidatorError::NoMatchesFound { idx, .. }
+            | ValidatorError::ShapeRefFailed { idx, .. }
+            | ValidatorError::StartActFailed { idx, .. }
+            | ValidatorError::ExternalShapeRejected { idx, .. }
+            | ValidatorError::ExternalShapeUnresolved { idx, .. }
+            | ValidatorError::MaxStepsExceeded { idx, .. }
+            | ValidatorError::Cancelled { idx, .. } => Some(idx),
+            ValidatorError::DescendantShapeError { desc, .. } => Some(desc),
+            _ => None,
+        }
+    }
+
+    /// Adds to `paths` the paths this error names and to `constraints` those of the triple
+    /// constraints among them.
+    fn collect_paths(&self, schema: &SchemaIR, paths: &mut Vec<SchemaPath>, constraints: &mut Vec<SchemaPath>) {
+        fn add(path: Option<SchemaPath>, to: &mut Vec<SchemaPath>) {
+            if let Some(path) = path
+                && !to.contains(&path)
+            {
+                to.push(path);
+            }
+        }
+        add(self.shape_idx().and_then(|idx| schema.path_of(idx)), paths);
+        match self {
+            ValidatorError::NoMatchesFound { reasons, .. } => {
+                for reason in reasons {
+                    add(reason.path(schema), paths);
+                    add(reason.path(schema), constraints);
+                }
+            },
+            ValidatorError::PartitionComponentFailed { errors, .. }
+            | ValidatorError::PartitionFailed { errors, .. }
+            | ValidatorError::ShapeRefFailed { errors, .. }
+            | ValidatorError::AbstractShapeError { errors, .. }
+            | ValidatorError::DescendantShapeError { errors, .. }
+            | ValidatorError::DescendantsShapeError { errors, .. }
+            | ValidatorError::ShapeAndError { errors, .. }
+            | ValidatorError::ParentShapeMainShapeFailed { errors, .. }
+            | ValidatorError::ParentShapeFailed { errors, .. }
+            | ValidatorError::ShapeExtendsError { errors, .. } => {
+                for error in errors.iter() {
+                    error.collect_paths(schema, paths, constraints);
+                }
+            },
+            ValidatorError::ShapeFailed { errors, .. } => {
+                for error in errors {
+                    error.collect_paths(schema, paths, constraints);
+                }
+            },
+            ValidatorError::ShapeOrError { errors, .. } => {
+                for (idx, branch) in errors {
+                    add(schema.path_of(idx), paths);
+                    for error in branch.iter() {
+                        error.collect_paths(schema, paths, constraints);
+                    }
+                }
+            },
+            ValidatorError::FailedPending { failed_pending } => {
+                for (_, idx, _, errors) in failed_pending {
+                    add(schema.path_of(idx), paths);
+                    for error in errors {
+                        error.collect_paths(schema, paths, constraints);
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+
+    /// How the shape expression at `idx` is named in a message, see [`show_label`].
     fn show_idx(idx: &ShapeLabelIdx, schema: &SchemaIR) -> String {
-        schema
-            .shape_label_from_idx(idx)
-            .map(|l| schema.show_label(l))
-            .unwrap_or_else(|| idx.to_string())
+        show_label(idx, schema, 80)
     }
 
     // This method generates a string representation of the error, showing the root error message
@@ -338,14 +518,15 @@ impl ValidatorError {
         let show_idx = |idx: &ShapeLabelIdx| Self::show_idx(idx, schema);
 
         let s = match self {
-            ValidatorError::ShapeFailed { node, idx, .. } => {
-                format!("Shape {} failed for node {}", show_idx(idx), show_node(node))
+            ValidatorError::ShapeFailed { node, idx, .. }
+            | ValidatorError::NoMatchesFound { node, idx, .. }
+            | ValidatorError::ShapeRefFailed { node, idx, .. } => {
+                format!(
+                    "{} does not conform to {}",
+                    show_node(node),
+                    show_label(idx, schema, width)
+                )
             },
-            ValidatorError::NoMatchesFound { node, idx, .. } => format!(
-                "Shape {} failed for node {}: no candidates matched the expression",
-                show_label(idx, schema, width),
-                show_node(node)
-            ),
             ValidatorError::PartitionComponentFailed { node, idx, .. } => {
                 format!(
                     "Partition component failed ({}@{})",
@@ -391,76 +572,81 @@ impl ValidatorError {
                 show_node(node)
             ),
             ValidatorError::ShapeAndError { shape_expr, node, .. } => format!(
-                "And error: {} failed for node {}",
-                show_label(shape_expr, schema, width),
-                show_node(node)
+                "{} does not conform to {}, which an AND requires",
+                show_node(node),
+                show_label(shape_expr, schema, width)
             ),
             ValidatorError::ShapeOrError { node, .. } => {
-                format!("OR error: all branches failed for node {}", show_node(node))
+                format!("{} does not conform to any branch of the OR", show_node(node))
             },
             ValidatorError::ShapeNotError { node, shape_expr, .. } => {
                 format!(
-                    "Not {}: failed for node {}",
-                    show_shape_expr(shape_expr, schema, width),
-                    show_node(node)
+                    "{} conforms to {}, which a NOT forbids",
+                    show_node(node),
+                    show_shape_expr(shape_expr, schema, width)
                 )
             },
-            ValidatorError::ShapeRefFailed { node, idx, .. } => {
-                format!(
-                    "Reference to {} fails for node {}",
-                    show_label(idx, schema, width),
-                    show_node(node)
-                )
-            },
-            ValidatorError::FailedPending { .. } => "References failed:".to_string(),
+            ValidatorError::FailedPending { .. } => "References failed".to_owned(),
             ValidatorError::RbeError(err) => {
                 let show_pred = |p: &Pred| nodes_prefixmap.qualify(p.iri());
                 let show_node = |n: &Node| n.show_qualified(nodes_prefixmap);
                 err.show_qualified(&show_pred, &show_node)
             },
-            ValidatorError::ClosedShapeWithRemainderPreds { .. } => {
-                "Closed shape but found extra properties".to_string()
-            },
-            ValidatorError::ParentShapeFailed { .. } => "Parent shape failed".to_string(),
-            ValidatorError::ShapeExtendsNoMainShape { .. } => {
-                "Shape extends another shape but the parent shape has no main shape".to_string()
-            },
-            ValidatorError::ParentShapeNodeConstraintFailed { .. } => "Parent shape node constraint failed".to_string(),
-            ValidatorError::ParentShapeMainShapeFailed { .. } => "Parent shape main shape failed".to_string(),
-            ValidatorError::FillingShapeMapNodes { .. } => {
-                "Filling node from node selector to validate failed".to_string()
-            },
-            ValidatorError::AbstractShapeNoDescendants { .. } => "Abstract shape has no descendants".to_string(),
-            ValidatorError::NodeShapeError { .. } => "Creating shapemap from node and shape failed".to_string(),
-            ValidatorError::TermToRDFNodeFailed { .. } => "Converting Term to RDFNode failed".to_string(),
-            ValidatorError::ReasonSerializationError { .. } => "Serialization of reason failed".to_string(),
-            ValidatorError::ErrorSerializationError { .. } => "Serialization of error failed".to_string(),
-            ValidatorError::NegCycleError { .. } => "Negation cycle error".to_string(),
-            ValidatorError::SRDFError { .. } => "SRDF error".to_string(),
-            ValidatorError::ReadSinkFailed { .. } => "Recording a read triple failed".to_string(),
-            ValidatorError::NotFoundShapeLabel { .. } => "Shape label not found".to_string(),
-            ValidatorError::NotFoundShapeLabelWithIndex { .. } => "Shape label not found with index".to_string(),
-            ValidatorError::ConversionObjectIri { .. } => "Conversion of object IRI failed".to_string(),
-            ValidatorError::SchemaIRError { .. } => "Schema IRI error".to_string(),
-            ValidatorError::ShapeMapError { .. } => "Shape map error".to_string(),
-            ValidatorError::RbeFailed() => "Regular expression failed".to_string(),
-            ValidatorError::PrefixMapError(err) => format!("Prefix map error: {}", err),
-            ValidatorError::ShapeLabelNotFoundError { .. } => "Shape label not found".to_string(),
-            ValidatorError::ShapeExtendsError { .. } => "Shape extends error".to_string(),
-            ValidatorError::AddingNonConformantError { node, label, error } => {
+            ValidatorError::ClosedShapeWithRemainderPreds {
+                idx,
+                remainder,
+                declared,
+            } => {
+                let show_preds = |preds: &Preds| {
+                    preds
+                        .iter()
+                        .map(|p| nodes_prefixmap.qualify(p.iri()))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
                 format!(
-                    "Adding non-conformant for node: {} and label: {}, error: {}",
-                    node, label, error
+                    "Closed shape {} does not allow {} (allowed: {})",
+                    show_idx(idx),
+                    show_preds(remainder),
+                    show_preds(declared)
                 )
             },
-            ValidatorError::AddingConformantError { node, label, error } => format!(
-                "Adding conformant for node: {} and label: {}, error: {}",
-                node, label, error
-            ),
-            ValidatorError::AddingPendingError { node, label, error } => format!(
-                "Adding pending for node: {} and label: {}, error: {}",
-                node, label, error
-            ),
+            ValidatorError::ParentShapeFailed { .. } => "Parent shape failed".to_owned(),
+            ValidatorError::ShapeExtendsNoMainShape { .. } => {
+                "Shape extends another shape but the parent shape has no main shape".to_owned()
+            },
+            ValidatorError::ParentShapeNodeConstraintFailed { .. } => "Parent shape node constraint failed".to_owned(),
+            ValidatorError::ParentShapeMainShapeFailed { .. } => "Parent shape main shape failed".to_owned(),
+            ValidatorError::FillingShapeMapNodes { .. } => {
+                "Filling node from node selector to validate failed".to_owned()
+            },
+            ValidatorError::AbstractShapeNoDescendants { .. } => "Abstract shape has no descendants".to_owned(),
+            ValidatorError::NodeShapeError { .. } => "Creating shapemap from node and shape failed".to_owned(),
+            ValidatorError::TermToRDFNodeFailed { .. } => "Converting Term to RDFNode failed".to_owned(),
+            ValidatorError::ReasonSerializationError { .. } => "Serialization of reason failed".to_owned(),
+            ValidatorError::ErrorSerializationError { .. } => "Serialization of error failed".to_owned(),
+            ValidatorError::NegCycleError { .. } => "Negation cycle error".to_owned(),
+            ValidatorError::SRDFError { .. } => "SRDF error".to_owned(),
+            ValidatorError::ReadSinkFailed { .. } => "Recording a triple in a sink failed".to_owned(),
+            ValidatorError::NotFoundShapeLabel { .. } | ValidatorError::ShapeLabelNotFoundError { .. } => {
+                "Shape label not found".to_owned()
+            },
+            ValidatorError::NotFoundShapeLabelWithIndex { .. } => "Shape label not found with index".to_owned(),
+            ValidatorError::ConversionObjectIri { .. } => "Conversion of object IRI failed".to_owned(),
+            ValidatorError::SchemaIRError { .. } => "Schema IRI error".to_owned(),
+            ValidatorError::ShapeMapError { .. } => "Shape map error".to_owned(),
+            ValidatorError::RbeFailed() => "Regular expression failed".to_owned(),
+            ValidatorError::PrefixMapError(err) => format!("Prefix map error: {err}"),
+            ValidatorError::ShapeExtendsError { .. } => "Shape extends error".to_owned(),
+            ValidatorError::AddingNonConformantError { node, label, error } => {
+                format!("Adding non-conformant for node: {node} and label: {label}, error: {error}")
+            },
+            ValidatorError::AddingConformantError { node, label, error } => {
+                format!("Adding conformant for node: {node} and label: {label}, error: {error}")
+            },
+            ValidatorError::AddingPendingError { node, label, error } => {
+                format!("Adding pending for node: {node} and label: {label}, error: {error}")
+            },
             ValidatorError::ShapeExprNotFound { idx } => {
                 format!("Shape expression {} not found", show_label(idx, schema, width))
             },
@@ -469,22 +655,19 @@ impl ValidatorError {
                 show_node(node),
                 show_label(idx, schema, width)
             ),
+            // The node is said by the line above or the row of the result.
             ValidatorError::ExternalShapeRejected {
-                node,
                 idx,
                 resolver,
                 rationale,
+                ..
             } => format!(
-                "External shape {} rejected for node: {} and resolver {}: {}",
+                "resolver {resolver} rejected EXTERNAL shape {}: {rationale}",
                 show_label(idx, schema, width),
-                show_node(node),
-                resolver,
-                rationale
             ),
-            ValidatorError::ExternalShapeUnresolved { node, idx } => format!(
-                "External shape {} for node {} could not be resolved by any registered resolver",
+            ValidatorError::ExternalShapeUnresolved { idx, .. } => format!(
+                "no registered resolver resolved EXTERNAL shape {}",
                 show_label(idx, schema, width),
-                show_node(node),
             ),
             ValidatorError::MaxStepsExceeded { node, idx, max_steps } => format!(
                 "Validation aborted: exceeded the configured limit of {} step(s) while proving {}@{}",
@@ -511,21 +694,30 @@ impl ValidatorError {
         match self {
             ValidatorError::PartitionComponentFailed { errors, .. }
             | ValidatorError::PartitionFailed { errors, .. }
-            | ValidatorError::ShapeRefFailed { errors, .. }
             | ValidatorError::AbstractShapeError { errors, .. }
             | ValidatorError::DescendantShapeError { errors, .. }
             | ValidatorError::DescendantsShapeError { errors, .. }
-            | ValidatorError::ShapeAndError { errors, .. }
             | ValidatorError::ParentShapeMainShapeFailed { errors, .. }
             | ValidatorError::ParentShapeFailed { errors, .. }
             | ValidatorError::ShapeExtendsError { errors, .. } => {
-                add_errors_to_tree(tree, errors, nodes_prefixmap, schema, width)
+                add_errors_to_tree(tree, errors.iter(), None, nodes_prefixmap, schema, width)
             },
-            ValidatorError::ShapeOrError { errors, .. } => {
-                for (idx, errs) in errors {
-                    let label_str = Self::show_idx(idx, schema);
-                    let mut branch_tree = Tree::new(format!("Branch {label_str}:"));
-                    add_errors_to_tree(&mut branch_tree, errs, nodes_prefixmap, schema, width)?;
+            // The line of these errors already says that the node does not conform to the shape.
+            ValidatorError::ShapeRefFailed { node, errors, .. }
+            | ValidatorError::ShapeAndError { node, errors, .. } => {
+                add_errors_to_tree(tree, errors.iter(), Some(node), nodes_prefixmap, schema, width)
+            },
+            ValidatorError::ShapeOrError { node, errors, .. } => {
+                for (index, (idx, errs)) in errors.iter().enumerate() {
+                    let mut branch_tree = Tree::new(format!("branch {index} ({})", Self::show_idx(idx, schema)));
+                    add_errors_to_tree(
+                        &mut branch_tree,
+                        errs.iter(),
+                        Some(node),
+                        nodes_prefixmap,
+                        schema,
+                        width,
+                    )?;
                     tree.leaves.push(branch_tree);
                 }
                 Ok(())
@@ -537,61 +729,38 @@ impl ValidatorError {
                 }
                 Ok(())
             },
-            ValidatorError::ShapeFailed { errors, .. } => {
-                for err in errors {
-                    let child_root = err.root_qualified(nodes_prefixmap, schema, width)?;
-                    let mut child_tree = Tree::new(child_root);
-                    err.build_tree(&mut child_tree, nodes_prefixmap, schema, width)?;
-                    tree.leaves.push(child_tree);
-                }
-                Ok(())
+            ValidatorError::ShapeFailed { node, errors, .. } => {
+                add_errors_to_tree(tree, errors.iter(), Some(node), nodes_prefixmap, schema, width)
             },
             ValidatorError::NoMatchesFound { reasons, .. } => {
-                for reason in reasons {
-                    tree.leaves.push(Tree::new(reason.show_qualified(nodes_prefixmap)));
-                }
-                Ok(())
-            },
-            ValidatorError::ClosedShapeWithRemainderPreds { declared, remainder } => {
-                let show_pred = |p: &Pred| nodes_prefixmap.qualify(p.iri());
-                let declared_str = declared.iter().map(show_pred).collect::<Vec<_>>().join(", ");
-                let remainder_str = remainder.iter().map(show_pred).collect::<Vec<_>>().join(", ");
-                tree.leaves
-                    .push(Tree::new(format!("Allowed properties: {declared_str}")));
-                tree.leaves
-                    .push(Tree::new(format!("Extra properties found: {remainder_str}")));
+                add_no_match_reasons_to_tree(tree, reasons, nodes_prefixmap, schema);
                 Ok(())
             },
             ValidatorError::FailedPending { failed_pending } => {
                 let show_pred = |p: &IriS| nodes_prefixmap.qualify(p);
                 for (n, s, ks, errs) in failed_pending {
-                    let keys = match ks.len() {
+                    let properties = match ks.len() {
                         0 => String::new(),
-                        1 => format!("Predicate {}", show_pred(ks[0].iri())),
+                        1 => format!("property {} ", show_pred(ks[0].iri())),
                         _ => format!(
-                            "Predicates {}",
+                            "properties {} ",
                             ks.iter().map(|k| show_pred(k.iri())).collect::<Vec<_>>().join(", ")
                         ),
                     };
                     let ref_root = format!(
-                        "{} -> {} as {}",
-                        keys,
+                        "{properties}value {} does not conform to {}",
                         n.show_qualified(nodes_prefixmap),
-                        Self::show_idx(s, schema)
+                        show_label(s, schema, width)
                     );
                     let mut ref_tree = Tree::new(ref_root);
-                    add_errors_to_tree(
-                        &mut ref_tree,
-                        &ValidatorErrors::new(errs.clone()),
-                        nodes_prefixmap,
-                        schema,
-                        width,
-                    )?;
+                    add_errors_to_tree(&mut ref_tree, errs.iter(), Some(n), nodes_prefixmap, schema, width)?;
                     tree.leaves.push(ref_tree);
                 }
                 Ok(())
             },
-            ValidatorError::ShapeExtendsNoMainShape { .. }
+            // Its line says everything.
+            ValidatorError::ClosedShapeWithRemainderPreds { .. }
+            | ValidatorError::ShapeExtendsNoMainShape { .. }
             | ValidatorError::ParentShapeNodeConstraintFailed { .. }
             | ValidatorError::ShapeFailedNoPartitions { .. }
             | ValidatorError::TripleExprRefuted { .. }
@@ -631,59 +800,25 @@ impl ValidatorError {
         schema: &SchemaIR,
         width: usize,
     ) -> Result<String, PrefixMapError> {
-        // A shape made of a single triple constraint rejected on its one
-        // and only candidate reduces to a single
-        // `ConditionFailed` reason. Render that flat, naming the node and
-        // property involved, instead of the generic
-        // "Shape ... failed ...: no candidates matched" + one-line tree.
-        if let ValidatorError::NoMatchesFound { node, reasons, .. } = self
-            && let [NoMatchReason::ConditionFailed { predicate, error, .. }] = reasons.as_slice()
-        {
-            // Datatype IRIs in the error (e.g. xsd:int) come from the schema, not
-            // necessarily from the validated data, so they may be unqualified in
-            // `nodes_prefixmap` alone (e.g. a data file that never mentions xsd:).
-            // Fall back to the schema's prefix map, keeping the data's own
-            // prefixes (for the node/value themselves) as the priority.
-            let mut combined = schema.prefixmap();
-            combined.merge(nodes_prefixmap.clone());
-            return Ok(describe_condition_error(node, Some(predicate), error, &combined));
-        }
+        // Datatype IRIs and predicates in an error (e.g. xsd:int) come from the schema, not
+        // necessarily from the validated data, so they may be unqualified in `nodes_prefixmap`
+        // alone (e.g. a data file that never mentions xsd:). Fall back to the schema's prefix
+        // map, keeping the data's own prefixes (for the nodes and values themselves) as the
+        // priority, at every level of the error.
+        let mut combined = schema.prefixmap();
+        combined.merge(nodes_prefixmap.clone());
+        let nodes_prefixmap = &combined;
         let root_str = self.root_qualified(nodes_prefixmap, schema, width)?;
         let mut tree = Tree::new(root_str);
         self.build_tree(&mut tree, nodes_prefixmap, schema, width)?;
+        // An error explained by a single line is shown in one line: `:x does not conform to :S:
+        // property :p: ...`, instead of a line and a tree with one leaf.
+        if let [leaf] = tree.leaves.as_slice()
+            && leaf.leaves.is_empty()
+        {
+            return Ok(format!("{}: {}", tree.root, leaf.root));
+        }
         Ok(format!("{tree}"))
-    }
-}
-
-/// Renders a condition failure (e.g. a datatype mismatch from `CondKind::Datatype`)
-/// naming the node and, when known, the property that carried the offending
-/// value — e.g. "Datatype error on node :x for property :age: expected xsd:int,
-/// found xsd:integer, lexical form "30"^^xsd:integer".
-fn describe_condition_error(
-    node: &Node,
-    predicate: Option<&Pred>,
-    error: &RbeError<Pred, Node, ShapeLabelIdx, SemanticActionContext, CondKind>,
-    nodes_prefixmap: &PrefixMap,
-) -> String {
-    let show_pred = |p: &Pred| nodes_prefixmap.qualify(p.iri());
-    let show_node = |n: &Node| n.show_qualified(nodes_prefixmap);
-    let location = match predicate {
-        Some(p) => format!("on node {} for property {}", show_node(node), show_pred(p)),
-        None => format!("on node {}", show_node(node)),
-    };
-    match error {
-        RbeError::CondFailed { prefix, details } => {
-            let details_str = details
-                .iter()
-                .map(|(label, v)| format!("{label} {}", show_node(v)))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("{prefix} {location}: {details_str}")
-        },
-        other => format!(
-            "Condition failed {location}: {}",
-            other.show_qualified(&show_pred, &show_node)
-        ),
     }
 }
 
@@ -711,16 +846,25 @@ fn show_neg_cycles(neg_cycles: &[Vec<(String, String, Vec<String>)>]) -> String 
         .join("; ")
 }
 
+/// How the shape expression at `idx` is named in a message: by its label, or, for an anonymous
+/// one, by where it is in the schema, its ShExPath (`@:S~:q/valueExpr`). An anonymous shape
+/// expression that a ShExPath can't name, inside one labelled with a blank node, is shown as it
+/// is written.
 fn show_label(idx: &ShapeLabelIdx, schema: &SchemaIR, width: usize) -> String {
     if let Some(label) = schema.shape_label_from_idx(idx) {
         schema.show_label(label)
+    } else if let Some(path) = show_path(idx, schema) {
+        path
+    } else if let Some(info) = schema.find_shape_idx(idx) {
+        show_shape_expr(info.expr(), schema, width)
     } else {
-        if let Some(info) = schema.find_shape_idx(idx) {
-            show_shape_expr(info.expr(), schema, width)
-        } else {
-            format!("Shape {idx}")
-        }
+        format!("Shape {idx}")
     }
+}
+
+/// The ShExPath of the shape expression at `idx`, with the prefixes of the schema.
+fn show_path(idx: &ShapeLabelIdx, schema: &SchemaIR) -> Option<String> {
+    schema.path_of(idx).map(|path| path.show_qualified(&schema.prefixmap()))
 }
 
 fn show_shape_expr(shape_expr: &ShapeExpr, schema: &SchemaIR, width: usize) -> String {
@@ -735,9 +879,9 @@ mod tests {
     fn neg_cycle_error_shows_the_shape_labels() {
         let error = ValidatorError::NegCycleError {
             neg_cycles: vec![vec![(
-                ":N".to_string(),
-                ":N2".to_string(),
-                vec![":N".to_string(), ":N2".to_string()],
+                ":N".to_owned(),
+                ":N2".to_owned(),
+                vec![":N".to_owned(), ":N2".to_owned()],
             )]],
         };
         assert_eq!(
@@ -749,6 +893,7 @@ mod tests {
     #[test]
     fn closed_shape_error_shows_the_predicates() {
         let error = ValidatorError::ClosedShapeWithRemainderPreds {
+            idx: ShapeLabelIdx::from(0),
             remainder: Preds::new(vec![Pred::new_unchecked("http://example.org/p")]),
             declared: Preds::new(vec![Pred::new_unchecked("http://example.org/q")]),
         };

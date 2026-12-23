@@ -1,20 +1,27 @@
 //! Technology-agnostic visualization primitives for rudof.
 //!
 //! This crate defines a small diagram model (boxes, connectors, styles) and renderer traits
-//! that a backend implements for a specific technology. Today the only backend is
-//! [`backends::plantuml::PlantUmlBackend`] and [`backends::graphviz::GraphVizBackend`]; future
-//! backends implement the same traits without any change to the code that builds the
-//! [`model::Diagram`]. [`VizEngine`] lets a caller pick which one to use at runtime.
+//! that a backend implements for a specific technology. [`backends::plantuml::PlantUmlBackend`]
+//! and [`backends::graphviz::GraphVizBackend`] write diagram source and images.
+//! [`backends::d3::D3Backend`], [`backends::cytoscape::CytoscapeBackend`] and
+//! [`backends::jointjs::JointJsBackend`] write interactive HTML pages. [`VizEngine`] lets a
+//! caller pick which one to use at runtime.
 
 pub mod backends;
+pub mod config;
 mod engine;
 pub mod model;
 pub mod render;
 pub mod style;
 
-pub use engine::{UnsupportedVizEngine, VizEngine, render_image_with_engine, render_with_engine};
+pub use config::{D3Config, EdgeShape, Layout, UnknownValue, VizConfig};
+pub use engine::{
+    UnsupportedVizEngine, VizEngine, render_html_with_config, render_html_with_engine, render_image_with_config,
+    render_image_with_engine, render_with_config, render_with_engine,
+};
 pub use model::{
-    BoxId, ClassSkin, Connector, ConnectorKind, Diagram, DiagramBox, DiagramScope, Direction, LineType, Shape,
+    BoxId, ClassSkin, Connector, ConnectorKind, Diagram, DiagramBox, DiagramScope, Direction, LineType, Nesting, Shape,
+    TripleOutline, TripleParts,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use render::ExternalToolRenderer;

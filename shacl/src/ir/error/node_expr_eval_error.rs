@@ -15,6 +15,9 @@ pub enum NodeExprEvalError {
     #[error("The focus node expression for ({0}) must evaluate to exactly one node, but got {1}")]
     MultipleFocusNodes(String, usize),
 
+    #[error("The {arg} argument of {expr} must evaluate to at most one node, but got {found}")]
+    MultipleArgumentNodes { expr: String, arg: String, found: usize },
+
     #[error("Expected a numeric literal, but got: {0}")]
     NotNumeric(String),
 
@@ -23,4 +26,19 @@ pub enum NodeExprEvalError {
 
     #[error("{0} depends on itself through sh:deactivated")]
     CyclicNodesMatching(String),
+
+    #[error("A SPARQL node expression cannot bind a blank node: the data graph cannot pre-bind variables")]
+    SparqlPrebindingUnsupported,
+
+    #[error("A SPARQL node expression cannot run on a scope with a variable named this")]
+    SparqlThisInScope,
+
+    #[error("SPARQL node expressions need a data graph that answers SPARQL queries")]
+    SparqlUnsupported,
+
+    #[error("The SPARQL query of a node expression failed: {0}")]
+    SparqlQuery(String),
+
+    #[error("The SPARQL query of a node expression must project exactly one variable, but it projects {0}")]
+    SparqlProjection(usize),
 }

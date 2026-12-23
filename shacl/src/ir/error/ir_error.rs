@@ -36,8 +36,17 @@ pub enum IRError {
     )]
     InvalidReifierShapePath { shape: Box<Object>, path: Box<SHACLPath> },
 
+    #[error(
+        "The property shape {shape} has sh:values or sh:defaultValue, so its path must be a predicate path, but got: {path}"
+    )]
+    ValuesNeedPredicatePath { shape: Box<Object>, path: Box<SHACLPath> },
+
     #[error(transparent)]
     RdfRegexError(#[from] Box<RDFRegexError>),
+
+    /// A SPARQL query that breaks a restriction of pre-binding, such as `MINUS`
+    #[error("The query of a SPARQL-based constraint cannot pre-bind $this, because {violation}: {query}")]
+    SparqlPrebinding { query: String, violation: String },
 
     #[error(transparent)]
     RDFError(#[from] Box<RDFError>),
@@ -64,7 +73,7 @@ impl IRError {
     pub fn from_rdf_err<RDF: Rdf>(op: &str, err: RDF::Err) -> Self {
         Self::GraphError {
             error: err.to_string(),
-            operation: op.to_string(),
+            operation: op.to_owned(),
         }
     }
 

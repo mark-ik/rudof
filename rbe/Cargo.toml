@@ -2,12 +2,15 @@
 name = "rbe"
 version.workspace = true
 authors.workspace = true
-description.workspace = true
+description = "Regular Bag Expressions, the matching engine of ShEx validation"
 edition.workspace = true
 license.workspace = true
 documentation = "https://docs.rs/rbe"
 homepage.workspace = true
 repository.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
 either.workspace = true
@@ -18,7 +21,6 @@ pretty.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-toml.workspace = true
 tracing = { workspace = true }
 
 [dev-dependencies]

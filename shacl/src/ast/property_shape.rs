@@ -29,10 +29,10 @@ pub struct ASTPropertyShape {
     group: Option<Object>,
     // source_iri: Option<IriRef>,
     // annotations: Vec<(IriRef, RDFNode)>
-
-    // TODO - For node expr
-    default_value: Option<ASTNodeExpr>, // ONLY WHEN PATH IS PREDICATE PATH
-    values: Option<ASTNodeExpr>,        // ONLY WHEN PATH IS PREDICATE PATH
+    /// `sh:values`, which needs a predicate path.
+    values: Option<ASTNodeExpr>,
+    /// `sh:defaultValue`, which needs a predicate path.
+    default_value: Option<ASTNodeExpr>,
 }
 
 impl ASTPropertyShape {
@@ -56,21 +56,25 @@ impl ASTPropertyShape {
         }
     }
 
+    #[must_use]
     pub fn with_name(mut self, name: Option<MessageMap>) -> Self {
         self.name = name;
         self
     }
 
+    #[must_use]
     pub fn with_description(mut self, description: Option<MessageMap>) -> Self {
         self.description = description;
         self
     }
 
+    #[must_use]
     pub fn with_order(mut self, order: Option<OrderValue>) -> Self {
         self.order = order;
         self
     }
 
+    #[must_use]
     pub fn with_group(mut self, group: Option<Object>) -> Self {
         self.group = group;
         self
@@ -80,26 +84,31 @@ impl ASTPropertyShape {
         self.reifier_info.as_ref()
     }
 
+    #[must_use]
     pub fn with_reifier_shape(mut self, reifier_info: Option<ReifierInfo>) -> Self {
         self.reifier_info = reifier_info;
         self
     }
 
+    #[must_use]
     pub fn with_severity(mut self, severity: Option<Severity>) -> Self {
         self.severity = severity;
         self
     }
 
+    #[must_use]
     pub fn with_targets(mut self, targets: Vec<ASTTarget>) -> Self {
         self.targets = targets;
         self
     }
 
+    #[must_use]
     pub fn with_property_shapes(mut self, property_shape: Vec<Object>) -> Self {
         self.property_shapes = property_shape;
         self
     }
 
+    #[must_use]
     pub fn with_components(mut self, components: Vec<ASTComponent>) -> Self {
         self.components = components;
         self
@@ -109,35 +118,37 @@ impl ASTPropertyShape {
         self.components.extend(components);
     }
 
+    #[must_use]
     pub fn with_closed(mut self, closed: bool) -> Self {
         self.closed = closed;
         self
     }
 
+    #[must_use]
     pub fn with_message(mut self, message: Option<MessageMap>) -> Self {
         self.message = message;
         self
     }
 
-    // TODO - For NodeExpr, do not delete
-    // pub fn with_values(mut self, values: Option<NodeExpr<RDF>>) -> Self {
-    //     self.values = values;
-    //     self
-    // }
-    //
-    // pub fn with_default_value(mut self, default_value: Option<NodeExpr<RDF>>) -> Self {
-    //     self.default_value = default_value;
-    //     self
-    // }
+    #[must_use]
+    pub fn with_values(mut self, values: Option<ASTNodeExpr>) -> Self {
+        self.values = values;
+        self
+    }
 
-    // TODO - For NodeExpr, do not delete
-    // pub fn values(&self) -> Option<&NodeExpr<RDF>> {
-    //     self.values.as_ref()
-    // }
-    //
-    // pub fn default_value(&self) -> Option<&NodeExpr<RDF>> {
-    //     self.default_value.as_ref()
-    // }
+    #[must_use]
+    pub fn with_default_value(mut self, default_value: Option<ASTNodeExpr>) -> Self {
+        self.default_value = default_value;
+        self
+    }
+
+    pub fn values(&self) -> Option<&ASTNodeExpr> {
+        self.values.as_ref()
+    }
+
+    pub fn default_value(&self) -> Option<&ASTNodeExpr> {
+        self.default_value.as_ref()
+    }
 
     pub fn id(&self) -> &Object {
         &self.id
@@ -250,13 +261,12 @@ impl Display for ASTPropertyShape {
         for component in self.components.iter() {
             writeln!(f, "\t{component}")?
         }
-        // TODO - For NodeExpr, do not delete
-        // if let Some(v) = &self.default_value {
-        //     writeln!(f, "\tdefault_value: {}", v)?;
-        // }
-        // if let Some(v) = &self.values {
-        //     writeln!(f, "\tvalues: {}", v)?;
-        // }
+        if let Some(v) = &self.values {
+            writeln!(f, "\tvalues: {v}")?;
+        }
+        if let Some(v) = &self.default_value {
+            writeln!(f, "\tdefault value: {v}")?;
+        }
         write!(f, "}}")
     }
 }

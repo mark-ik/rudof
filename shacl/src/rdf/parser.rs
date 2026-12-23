@@ -3,7 +3,7 @@ use crate::rdf::State;
 use crate::rdf::error::ShaclParserError;
 use crate::rdf::parsers::node_expr::node_expr_from_term;
 use crate::rdf::parsers::sparql::custom::CustomComponents;
-use crate::rdf::parsers::{list_with_budget, node_shape, property_shape};
+use crate::rdf::parsers::{list_with_budget, node_shape, parse_rules, property_shape};
 use rudof_rdf::rdf_core::parser::RDFParse;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{ParseBudget, SuccessParser};
 use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
@@ -33,7 +33,10 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
         // A path, node expression or list shared by many shapes is parsed for each of them, so they share one budget
         let budget = Arc::default();
         let mut custom = CustomComponents::parse(self.rdf_parser.rdf_mut())?;
-        let mut state: State = self.shapes_candidates(&budget, &mut custom)?.into();
+        let rules = parse_rules(self.rdf_parser.rdf_mut(), &budget)?;
+        let mut candidates = self.shapes_candidates(&budget, &mut custom)?;
+        candidates.extend(rules.shapes);
+        let mut state: State = candidates.into();
         let parser = shape(budget);
         while let Some(node) = state.pop_pending() {
             if !self.shapes.contains_key(&node) {
@@ -52,9 +55,10 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
         }
 
         Ok(ASTSchema::new()
-                .with_prefixmap(pm)
-                .with_shapes(self.shapes.clone()) // TODO - Maybe avoid the shapes clone
-                .with_custom_component_definitions(custom.into_definitions()))
+            .with_prefixmap(pm)
+            .with_shapes(self.shapes.clone()) // TODO - Maybe avoid the shapes clone
+            .with_custom_component_definitions(custom.into_definitions())
+            .with_rules(rules.rules))
     }
 
     /// Parses a node expression from `term`.
@@ -91,6 +95,12 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
             &RdfVocab::rdf_type().into(),
             &ShaclVocab::sh_property_shape().into(),
         )?;
+        // instances of `sh:ShapeClass`, a subclass of `sh:NodeShape`
+        let shape_class_instances = self.get_triples::<_, RDF::IRI, RDF::Term>(
+            &Any,
+            &RdfVocab::rdf_type().into(),
+            &ShaclVocab::sh_shape_class().into(),
+        )?;
         // instances of `sh:Shape`
         let shape_instances = self.get_triples::<_, RDF::IRI, RDF::Term>(
             &Any,
@@ -109,20 +119,23 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
         // subjects of sh:targetNode
         let subjects_target_node =
             self.get_triples::<_, RDF::IRI, _>(&Any, &ShaclVocab::sh_target_node().into(), &Any)?;
+        // subjects of sh:targetWhere
+        let subjects_target_where =
+            self.get_triples::<_, RDF::IRI, _>(&Any, &ShaclVocab::sh_target_where().into(), &Any)?;
         // Search shape expecting parameters: https://www.w3.org/TR/shacl12-core/#dfn-shape-expecting
         // elements of `sh:and` list
         let sh_and_values = self.get_triples_list(&ShaclVocab::sh_and().into(), "sh:and", budget, |v, ctx| {
             ShaclParserError::ValueNotExpected {
-                iri: ctx.to_string(),
-                expected: "subject".to_string(),
+                iri: ctx.to_owned(),
+                expected: "subject".to_owned(),
                 found: v.to_string(),
             }
         })?;
         // elements of `sh:or` list
         let sh_or_values = self.get_triples_list(&ShaclVocab::sh_or().into(), "sh:or", budget, |v, ctx| {
             ShaclParserError::ValueNotExpected {
-                iri: ctx.to_string(),
-                expected: "object".to_string(),
+                iri: ctx.to_owned(),
+                expected: "object".to_owned(),
                 found: v.to_string(),
             }
         })?;
@@ -138,13 +151,15 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
         // elements of `sh:xone` list
         let sh_xone_values = self.get_triples_list(&ShaclVocab::sh_xone().into(), "sh:xone", budget, |v, ctx| {
             ShaclParserError::ValueNotExpected {
-                iri: ctx.to_string(),
-                expected: "subject".to_string(),
+                iri: ctx.to_owned(),
+                expected: "subject".to_owned(),
                 found: v.to_string(),
             }
         })?;
         // elements of `sh:reifierShape` list
         let sh_reifier_shape_values = self.objects_with_predicate(&ShaclVocab::sh_reifier_shape().into())?;
+        // values of `sh:targetWhere`
+        let sh_target_where_values = self.objects_with_predicate(&ShaclVocab::sh_target_where().into())?;
         // SHACL 1.2 node expressions
         let shnex_nodes_matching_values =
             self.objects_with_predicate(&ShaclNodeExprVocab::shnex_nodes_matching().into())?;
@@ -155,10 +170,12 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
 
         node_shapes_instances.extend(property_shapes_instances);
         node_shapes_instances.extend(shape_instances);
+        node_shapes_instances.extend(shape_class_instances);
         node_shapes_instances.extend(subjects_target_class);
         node_shapes_instances.extend(subjects_target_subjects_of);
         node_shapes_instances.extend(subjects_target_objects_of);
         node_shapes_instances.extend(subjects_target_node);
+        node_shapes_instances.extend(subjects_target_where);
         node_shapes_instances.extend(sh_and_values);
         node_shapes_instances.extend(sh_or_values);
         node_shapes_instances.extend(sh_not_values);
@@ -167,6 +184,7 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
         node_shapes_instances.extend(sh_node_values);
         node_shapes_instances.extend(sh_xone_values);
         node_shapes_instances.extend(sh_reifier_shape_values);
+        node_shapes_instances.extend(sh_target_where_values);
         node_shapes_instances.extend(shnex_nodes_matching_values);
         node_shapes_instances.extend(shnex_filter_shape_values);
         node_shapes_instances.extend(shnex_find_first_values);
@@ -235,7 +253,7 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
 fn term_to_subject<RDF: FocusRDF>(term: &RDF::Term, context: &str) -> Result<RDF::Subject, ShaclParserError> {
     RDF::term_as_subject(term).map_err(|_| ShaclParserError::ExpectedSubject {
         term: term.to_string(),
-        context: context.to_string(),
+        context: context.to_owned(),
     })
 }
 

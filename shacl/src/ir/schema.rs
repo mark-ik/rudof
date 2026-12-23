@@ -1,10 +1,10 @@
 use crate::ast::{ASTSchema, ASTShape};
 use crate::error::ASTError;
-use crate::ir::RecursionSemantics;
 use crate::ir::dg::{DependencyGraph, PosNeg, ShapeRecursionKind};
 use crate::ir::error::IRError;
 use crate::ir::shape::IRShape;
 use crate::ir::shape_label_idx::ShapeLabelIdx;
+use crate::ir::{IRRules, RecursionSemantics};
 use crate::rdf::ShaclParser;
 use prefixmap::PrefixMap;
 use rudof_iri::IriS;
@@ -30,6 +30,7 @@ pub struct IRSchema {
     dependency_graph: DependencyGraph,
     shape_label_counter: usize,
     custom_component_definitions: Vec<(Object, IriS, Object)>,
+    rules: IRRules,
 }
 
 impl IRSchema {
@@ -43,6 +44,7 @@ impl IRSchema {
             dependency_graph: DependencyGraph::new(),
             shape_label_counter: 0,
             custom_component_definitions: Vec::new(),
+            rules: IRRules::default(),
         }
     }
 
@@ -69,6 +71,7 @@ impl IRSchema {
         Self::from_reader(&mut Cursor::new(data), "String", format, base, reader_mode)
     }
 
+    #[must_use]
     pub fn with_base(mut self, base: Option<IriS>) -> Self {
         self.base = base;
         self
@@ -108,6 +111,11 @@ impl IRSchema {
     }
 
     /// Returns the `ShapeLabelIdx` for the given shape reference `Object`, if it exists.
+    /// The SHACL inference rules of the shapes graph.
+    pub fn rules(&self) -> &IRRules {
+        &self.rules
+    }
+
     pub fn get_idx(&self, sref: &Object) -> Option<&ShapeLabelIdx> {
         self.labels_idx_map.get(sref)
     }
@@ -254,6 +262,8 @@ impl IRSchema {
         for (id, shape) in ast.iter() {
             schema_ir.register_shape(id, Some(shape), ast)?;
         }
+        // Compiling a rule can register the shapes its node expressions refer to
+        schema_ir.rules = IRRules::compile(ast, &mut schema_ir);
 
         schema_ir.build_dependency_graph();
 

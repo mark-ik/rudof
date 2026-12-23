@@ -3,15 +3,17 @@ use crate::cli::parser::{
 };
 use crate::commands::{
     CompareCommand, ConfigCommand, ConnectCommand, ConvertCommand, DataCommand, DctapCommand, DdlCommand,
-    GenerateCommand, LoadCommand, MaterializeCommand, McpCommand, NodeCommand, PgschemaCommand,
+    GenerateCommand, InferCommand, LoadCommand, MaterializeCommand, McpCommand, NodeCommand, PgschemaCommand,
     PgschemaValidateCommand, QueryCommand, RdfConfigCommand, ServiceCommand, ShaclCommand, ShaclValidateCommand,
-    ShapemapCommand, ShexCheckCommand, ShexCommand, ShexValidateCommand, SparqlCommand, ValidateCommand,
+    ShapemapCommand, ShexCheckCommand, ShexCommand, ShexPathCommand, ShexValidateCommand, SparqlCommand,
+    ValidateCommand,
 };
 use crate::output::{ColorSupport, get_writer};
 use crate::shell::ShellCommand;
 use anyhow::Result;
 use rudof_lib::{Rudof, RudofConfig};
 use std::io::Write;
+use std::path::PathBuf;
 
 // ============================================================================
 // Command Trait
@@ -75,7 +77,7 @@ impl CommandContext {
 
         // Load config
         #[allow(unused_mut)]
-        let mut config = RudofConfig::discover(common.config().map(|p| p.as_path()))?;
+        let mut config = RudofConfig::discover(common.config().map(PathBuf::as_path))?;
 
         // `--qlever-index-dir` overrides `[rdf.qlever] index_dir` from the
         // loaded config, so the index location can be pinned/shared without
@@ -140,6 +142,7 @@ impl CommandFactory {
             CliCommand::Pgschema(args) => Ok(Box::new(PgschemaCommand::new(args))),
             CliCommand::Validate(args) => Ok(Box::new(ValidateCommand::new(args))),
             CliCommand::ShexCheck(args) => Ok(Box::new(ShexCheckCommand::new(args))),
+            CliCommand::ShexPath(args) => Ok(Box::new(ShexPathCommand::new(args))),
             CliCommand::ShexValidate(args) => Ok(Box::new(ShexValidateCommand::new(args))),
             CliCommand::ShaclValidate(args) => Ok(Box::new(ShaclValidateCommand::new(args))),
             CliCommand::Data(args) => Ok(Box::new(DataCommand::new(args))),
@@ -154,6 +157,7 @@ impl CommandFactory {
             CliCommand::Sparql(args) => Ok(Box::new(SparqlCommand::new(args))),
             CliCommand::Generate(args) => Ok(Box::new(GenerateCommand::new(args))),
             CliCommand::Materialize(args) => Ok(Box::new(MaterializeCommand::new(args))),
+            CliCommand::Infer(args) => Ok(Box::new(InferCommand::new(args))),
             CliCommand::PgschemaValidate(args) => Ok(Box::new(PgschemaValidateCommand::new(args))),
             CliCommand::Config(args) => Ok(Box::new(ConfigCommand::new(args))),
             CliCommand::Shell(args) => Ok(Box::new(ShellCommand::new(args))),
@@ -171,7 +175,6 @@ impl CommandFactory {
 /// Helper function to extract [CommonArgs] from any [CliCommand] variant.
 pub(crate) fn extract_common(cmd: &CliCommand) -> CommonArgs {
     match cmd {
-        CliCommand::Mcp(_) => CommonArgs::None,
         CliCommand::Shapemap(a) => CommonArgs::OutputForceOverWrite(CommonArgsOutputForceOverWrite {
             output: a.common.output.clone(),
             force_overwrite: a.common.force_overwrite,
@@ -196,8 +199,14 @@ pub(crate) fn extract_common(cmd: &CliCommand) -> CommonArgs {
             max_concurrent_requests: a.common.max_concurrent_requests,
             max_nodes_per_query: a.common.max_nodes_per_query,
             qlever_index_dir: a.common.qlever_index_dir.clone(),
+            html_extract: a.common.html_extract,
         }),
         CliCommand::ShexCheck(a) => CommonArgs::NoBackend(CommonArgsNoBackend {
+            config: a.common.config.clone(),
+            output: a.common.output.clone(),
+            force_overwrite: a.common.force_overwrite,
+        }),
+        CliCommand::ShexPath(a) => CommonArgs::NoBackend(CommonArgsNoBackend {
             config: a.common.config.clone(),
             output: a.common.output.clone(),
             force_overwrite: a.common.force_overwrite,
@@ -212,6 +221,7 @@ pub(crate) fn extract_common(cmd: &CliCommand) -> CommonArgs {
             max_concurrent_requests: a.common.max_concurrent_requests,
             max_nodes_per_query: a.common.max_nodes_per_query,
             qlever_index_dir: a.common.qlever_index_dir.clone(),
+            html_extract: a.common.html_extract,
         }),
         CliCommand::ShaclValidate(a) => CommonArgs::All(CommonArgsAll {
             config: a.common.config.clone(),
@@ -223,6 +233,7 @@ pub(crate) fn extract_common(cmd: &CliCommand) -> CommonArgs {
             max_concurrent_requests: a.common.max_concurrent_requests,
             max_nodes_per_query: a.common.max_nodes_per_query,
             qlever_index_dir: a.common.qlever_index_dir.clone(),
+            html_extract: a.common.html_extract,
         }),
         CliCommand::Data(a) => CommonArgs::All(CommonArgsAll {
             config: a.common.config.clone(),
@@ -234,6 +245,7 @@ pub(crate) fn extract_common(cmd: &CliCommand) -> CommonArgs {
             max_concurrent_requests: a.common.max_concurrent_requests,
             max_nodes_per_query: a.common.max_nodes_per_query,
             qlever_index_dir: a.common.qlever_index_dir.clone(),
+            html_extract: a.common.html_extract,
         }),
         CliCommand::Node(a) => CommonArgs::All(CommonArgsAll {
             config: a.common.config.clone(),
@@ -245,6 +257,7 @@ pub(crate) fn extract_common(cmd: &CliCommand) -> CommonArgs {
             max_concurrent_requests: a.common.max_concurrent_requests,
             max_nodes_per_query: a.common.max_nodes_per_query,
             qlever_index_dir: a.common.qlever_index_dir.clone(),
+            html_extract: a.common.html_extract,
         }),
         CliCommand::Shacl(a) => CommonArgs::All(CommonArgsAll {
             config: a.common.config.clone(),
@@ -256,6 +269,7 @@ pub(crate) fn extract_common(cmd: &CliCommand) -> CommonArgs {
             max_concurrent_requests: a.common.max_concurrent_requests,
             max_nodes_per_query: a.common.max_nodes_per_query,
             qlever_index_dir: a.common.qlever_index_dir.clone(),
+            html_extract: a.common.html_extract,
         }),
         CliCommand::DCTap(a) => CommonArgs::NoBackend(CommonArgsNoBackend {
             config: a.common.config.clone(),
@@ -292,6 +306,7 @@ pub(crate) fn extract_common(cmd: &CliCommand) -> CommonArgs {
             max_concurrent_requests: a.common.max_concurrent_requests,
             max_nodes_per_query: a.common.max_nodes_per_query,
             qlever_index_dir: a.common.qlever_index_dir.clone(),
+            html_extract: a.common.html_extract,
         }),
         CliCommand::Sparql(a) => CommonArgs::NoBackend(CommonArgsNoBackend {
             config: a.common.config.clone(),
@@ -303,6 +318,7 @@ pub(crate) fn extract_common(cmd: &CliCommand) -> CommonArgs {
             output: a.common.output.clone(),
             force_overwrite: a.common.force_overwrite,
         }),
+        CliCommand::Infer(a) => CommonArgs::All(a.common.clone()),
         CliCommand::Materialize(a) => CommonArgs::NoBackend(CommonArgsNoBackend {
             config: a.common.config.clone(),
             output: a.common.output.clone(),
@@ -322,11 +338,10 @@ pub(crate) fn extract_common(cmd: &CliCommand) -> CommonArgs {
             output: a.common.output.clone(),
             force_overwrite: a.common.force_overwrite,
         }),
-        CliCommand::Connect(_) => CommonArgs::None,
         CliCommand::Ddl(a) => CommonArgs::OutputForceOverWrite(CommonArgsOutputForceOverWrite {
             output: a.common.output.clone(),
             force_overwrite: a.common.force_overwrite,
         }),
-        CliCommand::Load(_) => CommonArgs::None,
+        CliCommand::Mcp(_) | CliCommand::Connect(_) | CliCommand::Load(_) => CommonArgs::None,
     }
 }

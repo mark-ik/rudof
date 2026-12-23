@@ -1,14 +1,15 @@
 use crate::{
     Result,
     api::shex::implementations::{
-        add_node_shape_to_shapemap, check_shex_schema, compile_shex_schema_to_file, load_shapemap, load_shex_schema,
-        load_shex_schema_precompiled, reset_shapemap, reset_shex, reset_shex_schema, serialize_shapemap,
-        serialize_shex_schema, serialize_shex_validation_results, validate_shex,
+        add_node_shape_to_shapemap, check_shex_schema, compile_shex_schema_to_file, evaluate_shex_path, load_shapemap,
+        load_shex_schema, load_shex_schema_precompiled, reset_shapemap, reset_shex, reset_shex_schema,
+        serialize_shapemap, serialize_shex_schema, serialize_shex_validation_results, validate_shex,
     },
     formats::{
-        DataReaderMode, InputSpec, IriNormalizationMode, ResultShExValidationFormat, ShExFormat,
+        DataReaderMode, InputSpec, IriNormalizationMode, ResultShExValidationFormat, ShExDetailsLayout, ShExFormat,
         ShExValidationSortByMode, ShapeMapFormat,
     },
+    types::ShExPathMatch,
 };
 use rudof_rdf_sink::TriplesSink;
 use rudof_viz::VizEngine;
@@ -86,6 +87,21 @@ pub trait ShExOperations {
     /// Resets the ShEx schema.
     fn reset_shex_schema(&mut self);
 
+    /// Evaluates a [ShExPath](https://shexspec.github.io/spec/ShExPath) against the loaded ShEx schema.
+    ///
+    /// The path is resolved with the prefixes and base the schema declares, and evaluated from the
+    /// schema. The selected elements are returned in order, with their duplicates.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The ShExPath to evaluate
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no schema is loaded, if `path` is not a ShExPath, or if evaluating it
+    /// fails, as a failed `assert` does.
+    fn evaluate_shex_path(&self, path: &str) -> Result<Vec<ShExPathMatch>>;
+
     /// Adds a node/shape association to the current shapemap, creating it if none is loaded.
     ///
     /// # Arguments
@@ -153,11 +169,20 @@ pub trait ShExOperations {
     /// # Arguments
     ///
     /// * `read_sink` - Optional sink that receives every triple the validator reads, for this run only
+    /// * `valid_sink` - Optional sink that receives the valid subgraph: only the triples that justify
+    ///   the conformant node/shape pairs, for this run only
+    /// * `invalid_sink` - Optional sink that receives the invalid subgraph: the triples read that are
+    ///   not in the valid subgraph, for this run only
     ///
     /// # Errors
     ///
     /// Returns an error if no schema or shape map is loaded, or if the sink refuses a triple.
-    fn validate_shex(&mut self, read_sink: Option<TriplesSink>) -> Result<()>;
+    fn validate_shex(
+        &mut self,
+        read_sink: Option<TriplesSink>,
+        valid_sink: Option<TriplesSink>,
+        invalid_sink: Option<TriplesSink>,
+    ) -> Result<()>;
 
     /// Serializes the ShEx validation results to a writer.
     ///
@@ -165,6 +190,7 @@ pub trait ShExOperations {
     ///
     /// * `sort_order` - Optional sorting mode for the validation results (uses default order if None)
     /// * `result_shex_validation_format` - Optional format to serialize validation results (uses default if None)
+    /// * `details_layout` - Optional place of the details in the `details` format (uses default if None)
     /// * `writer` - The destination to write to
     ///
     /// # Errors
@@ -174,6 +200,7 @@ pub trait ShExOperations {
         &self,
         sort_order: Option<&ShExValidationSortByMode>,
         result_shex_validation_format: Option<&ResultShExValidationFormat>,
+        details_layout: Option<&ShExDetailsLayout>,
         writer: &mut W,
     ) -> Result<()>;
 
@@ -292,17 +319,23 @@ impl ShExOperations for crate::Rudof {
         reset_shapemap(self)
     }
 
-    fn validate_shex(&mut self, read_sink: Option<TriplesSink>) -> Result<()> {
-        validate_shex(self, read_sink)
+    fn validate_shex(
+        &mut self,
+        read_sink: Option<TriplesSink>,
+        valid_sink: Option<TriplesSink>,
+        invalid_sink: Option<TriplesSink>,
+    ) -> Result<()> {
+        validate_shex(self, read_sink, valid_sink, invalid_sink)
     }
 
     fn serialize_shex_validation_results<W: io::Write>(
         &self,
         sort_order: Option<&ShExValidationSortByMode>,
         result_shex_validation_format: Option<&ResultShExValidationFormat>,
+        details_layout: Option<&ShExDetailsLayout>,
         writer: &mut W,
     ) -> Result<()> {
-        serialize_shex_validation_results(self, sort_order, result_shex_validation_format, writer)
+        serialize_shex_validation_results(self, sort_order, result_shex_validation_format, details_layout, writer)
     }
 
     fn reset_shex(&mut self) {
@@ -311,6 +344,10 @@ impl ShExOperations for crate::Rudof {
 
     fn compile_shex_schema_to_file<W: io::Write>(&self, writer: &mut W) -> Result<()> {
         compile_shex_schema_to_file(self, writer)
+    }
+
+    fn evaluate_shex_path(&self, path: &str) -> Result<Vec<ShExPathMatch>> {
+        evaluate_shex_path(self, path)
     }
 
     fn load_shex_schema_precompiled(&mut self, schema: &InputSpec, reader_mode: Option<&DataReaderMode>) -> Result<()> {

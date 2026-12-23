@@ -53,15 +53,57 @@ pub fn validate(
 
 // -- Helpers used in bench setup (not measured) --
 
+/// The base IRI of the generated cases.
+pub fn base() -> IriS {
+    IriS::new_unchecked(crate::cases::BASE)
+}
+
+/// The inputs of the `validate` stage, built with the earlier stages.
+pub struct Prepared {
+    pub validator: Validator,
+    pub shapemap: QueryShapeMap,
+    pub rdf: OxigraphInMemory,
+    pub ir: SchemaIR,
+}
+
+impl Prepared {
+    pub fn new(inputs: &crate::cases::Inputs) -> Result<Prepared> {
+        let cfg = ValidatorConfig::default();
+        let base = base();
+        let ast = parse(&inputs.schema, Some(base.clone()), &base)?;
+        let ir = compile(&ast, Some(base.clone()), &cfg)?;
+        let validator = validator_init(&ir, &cfg)?;
+        let rdf = load_rdf(&inputs.data, &base)?;
+        let shapemap = parse_shapemap(&inputs.shapemap, &base)?;
+        Ok(Prepared {
+            validator,
+            shapemap,
+            rdf,
+            ir,
+        })
+    }
+
+    pub fn validate(&self) -> Result<ResultShapeMap> {
+        validate(&self.validator, &self.shapemap, &self.rdf, &self.ir)
+    }
+}
+
 pub fn load_rdf(data_src: &str, base: &IriS) -> Result<OxigraphInMemory> {
-    Ok(OxigraphInMemory::from_str(
+    let mut rdf = OxigraphInMemory::from_str(
         data_src,
         &RDFFormat::Turtle,
         Some(base.as_str()),
         &rudof_rdf::rdf_impl::ReaderMode::Strict,
-    )?)
+    )?;
+    // Shapemaps such as `{FOCUS a <T>}` select nodes with SPARQL, which finds nothing until
+    // the store is built.
+    rdf.ensure_store()?;
+    Ok(rdf)
 }
 
-pub fn parse_shapemap(src: &str) -> Result<QueryShapeMap> {
-    Ok(ShapeMapParser::parse(src, &None, &None, &None, &None)?)
+/// Relative IRIs in the shapemap, such as `@<Account>`, resolve against `base`, as they do in
+/// the schema. Without it, the shape label is not found.
+pub fn parse_shapemap(src: &str, base: &IriS) -> Result<QueryShapeMap> {
+    let base = Some(base.clone());
+    Ok(ShapeMapParser::parse(src, &None, &base, &None, &base)?)
 }

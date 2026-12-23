@@ -41,6 +41,8 @@ pub enum ShExFormat {
     Svg,
     /// PNG - Portable Network Graphics image format for visual output
     Png,
+    /// HTML - an interactive UML diagram, drawn with D3, Cytoscape.js or JointJS
+    Html,
     /// Binary - precompiled `SchemaIR` cache (as written by `--compile-to` /
     /// read by `--compiled-schema`). As an input format, loads the cache
     /// directly, skipping parsing, imports and AST-to-IR compilation. As a
@@ -70,6 +72,7 @@ impl Display for ShExFormat {
             ShExFormat::PlantUML => write!(dest, "plantuml"),
             ShExFormat::Svg => write!(dest, "svg"),
             ShExFormat::Png => write!(dest, "png"),
+            ShExFormat::Html => write!(dest, "html"),
             ShExFormat::Binary => write!(dest, "binary"),
         }
     }
@@ -88,7 +91,7 @@ impl TryFrom<ShExFormat> for RDFFormat {
             ShExFormat::NQuads => Ok(RDFFormat::NQuads),
             other => Err(ShExError::FailedSerializingShExSchema {
                 format: other.to_string(),
-                error: "not an RDF serialization format".to_string(),
+                error: "not an RDF serialization format".to_owned(),
             }),
         }
     }
@@ -136,9 +139,10 @@ impl FromStr for ShExFormat {
             "plantuml" => Ok(ShExFormat::PlantUML),
             "svg" => Ok(ShExFormat::Svg),
             "png" => Ok(ShExFormat::Png),
+            "html" => Ok(ShExFormat::Html),
             "binary" => Ok(ShExFormat::Binary),
             other => Err(ShExError::UnsupportedShExFormat {
-                format: other.to_string(),
+                format: other.to_owned(),
             }),
         }
     }
@@ -147,21 +151,19 @@ impl FromStr for ShExFormat {
 impl MimeType for ShExFormat {
     fn mime_type(&self) -> &'static str {
         match self {
-            ShExFormat::Internal => "text/turtle",
-            ShExFormat::Simple => "text/turtle",
             ShExFormat::ShExC => "text/shex",
-            ShExFormat::ShExJ => "application/json",
-            ShExFormat::Turtle => "text/turtle",
+            ShExFormat::ShExJ | ShExFormat::Json => "application/json",
+            ShExFormat::Internal | ShExFormat::Simple | ShExFormat::Turtle => "text/turtle",
             ShExFormat::NTriples => "application/n-triples",
             ShExFormat::RdfXml => "application/rdf+xml",
             ShExFormat::TriG => "application/trig",
             ShExFormat::N3 => "text/n3",
             ShExFormat::NQuads => "application/n-quads",
-            ShExFormat::Json => "application/json",
             ShExFormat::JsonLd => "application/ld+json",
             ShExFormat::PlantUML => "text/plain",
             ShExFormat::Svg => "image/svg+xml",
             ShExFormat::Png => "image/png",
+            ShExFormat::Html => "text/html",
             ShExFormat::Binary => "application/octet-stream",
         }
     }

@@ -1,7 +1,11 @@
 //! Renders a [`Diagram`] to [Graphviz](https://graphviz.org) DOT syntax, and (off `wasm`) to an
 //! image by shelling out to the `dot` command.
 
-use crate::model::{ClassSkin, Connector, ConnectorKind, Diagram, DiagramBox, Direction, LineType, Shape};
+use crate::backends::links::strip_links;
+use crate::config::{EdgeShape, VizConfig};
+use crate::model::{
+    BoxId, Connector, ConnectorKind, Diagram, DiagramBox, Direction, LineType, Nesting, Shape, TripleOutline,
+};
 use crate::render::{DiagramRenderer, RenderError};
 use crate::style::{LineStyle, StyleRule, StyleSheet};
 use std::io::Write;
@@ -18,6 +22,7 @@ use {
 pub struct GraphVizBackend {
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
     dot_path: std::path::PathBuf,
+    config: VizConfig,
 }
 
 impl GraphVizBackend {
@@ -26,6 +31,30 @@ impl GraphVizBackend {
     pub fn new(dot_path: impl Into<std::path::PathBuf>) -> Self {
         GraphVizBackend {
             dot_path: dot_path.into(),
+            config: VizConfig::default(),
+        }
+    }
+
+    /// Sets the layout, the shape of the edges, the direction and the spacing of the diagrams.
+    #[must_use]
+    pub fn with_config(mut self, config: VizConfig) -> Self {
+        self.config = config;
+        self
+    }
+
+    /// The value of the `splines` attribute, from the config or else from the diagram.
+    fn splines(&self, diagram: &Diagram) -> Option<&'static str> {
+        match self.config.edges {
+            Some(EdgeShape::Straight) => Some("line"),
+            Some(EdgeShape::Curved) => Some("curved"),
+            Some(EdgeShape::Spline) => Some("spline"),
+            Some(EdgeShape::Polyline) => Some("polyline"),
+            Some(EdgeShape::Orthogonal) => Some("ortho"),
+            None => match diagram.line_type() {
+                LineType::Orthogonal => Some("ortho"),
+                LineType::Polyline => Some("polyline"),
+                LineType::Default => None,
+            },
         }
     }
 }
@@ -39,15 +68,28 @@ impl Default for GraphVizBackend {
 impl DiagramRenderer for GraphVizBackend {
     fn render<W: Write>(&self, diagram: &Diagram, writer: &mut W) -> Result<(), RenderError> {
         writeln!(writer, "digraph diagram {{")?;
-        match diagram.direction() {
+        // `dot` runs another layout program when the graph sets `layout`.
+        if let Some(engine) = self.config.layout.graphviz_engine().filter(|e| *e != "dot") {
+            writeln!(writer, "  layout={engine};")?;
+        }
+        let direction = self.config.direction.or(diagram.direction());
+        match direction {
             Some(Direction::LeftToRight) => writeln!(writer, "  rankdir=LR;")?,
             Some(Direction::TopToBottom) => writeln!(writer, "  rankdir=TB;")?,
             None => {},
         }
-        match diagram.line_type() {
-            LineType::Orthogonal => writeln!(writer, "  splines=ortho;")?,
-            LineType::Polyline => writeln!(writer, "  splines=polyline;")?,
-            LineType::Default => {},
+        let splines = self.splines(diagram);
+        if let Some(splines) = splines {
+            writeln!(writer, "  splines={splines};")?;
+        }
+        // Orthogonal routing ignores normal edge labels, but places external labels.
+        let orthogonal = splines == Some("ortho");
+        if orthogonal {
+            writeln!(writer, "  forcelabels=true;")?;
+        }
+        if let Some(spacing) = self.config.spacing {
+            writeln!(writer, "  nodesep={};", inches(spacing as f64))?;
+            writeln!(writer, "  ranksep={};", inches(spacing as f64 * 1.5))?;
         }
         writeln!(writer, "  node [fontname=\"Helvetica\", fontsize=10];")?;
         writeln!(writer, "  edge [fontname=\"Helvetica\", fontsize=9];")?;
@@ -55,11 +97,36 @@ impl DiagramRenderer for GraphVizBackend {
             writeln!(writer, "  edge [color=\"{}\"];", skin.arrow_color.name())?;
         }
 
-        for b in diagram.boxes() {
-            write_box(writer, b, diagram.style_sheet(), diagram.class_skin())?;
+        // Edges to a triple box end at the border of its cluster.
+        if diagram.boxes().any(|b| b.triple_parts().is_some()) {
+            writeln!(writer, "  compound=true;")?;
+        }
+        let ctx = Context {
+            diagram,
+            nesting: diagram.nesting(),
+            // In a left to right layout, `dot` already puts the subject and the object side by side.
+            side_by_side: direction != Some(Direction::LeftToRight),
+        };
+        for b in diagram.top_level_boxes(&ctx.nesting) {
+            write_box(writer, &ctx, b, "  ")?;
+        }
+        // A flat triple box sits between its subject and its object.
+        for b in diagram.boxes().filter(|b| ctx.nesting.is_flat(b.id())) {
+            if let Some(parts) = b.triple_parts() {
+                let dashed = || "style=\"dashed\"".to_owned();
+                write_edge(
+                    writer,
+                    &ctx,
+                    "  ",
+                    parts.subject(),
+                    b.id(),
+                    vec![dashed(), "arrowhead=none".to_owned()],
+                )?;
+                write_edge(writer, &ctx, "  ", b.id(), parts.object(), vec![dashed()])?;
+            }
         }
         for c in diagram.connectors() {
-            write_connector(writer, c)?;
+            write_connector(writer, &ctx, c, orthogonal)?;
         }
 
         writeln!(writer, "}}")?;
@@ -67,22 +134,36 @@ impl DiagramRenderer for GraphVizBackend {
     }
 }
 
+struct Context<'a> {
+    diagram: &'a Diagram,
+    nesting: Nesting,
+    side_by_side: bool,
+}
+
 fn style_rule_for<'a>(b: &DiagramBox, sheet: &'a StyleSheet) -> Option<&'a StyleRule> {
     let stereotype = b.stereotype()?;
     sheet.rules().find(|r| r.name() == stereotype)
 }
 
-fn write_box<W: Write>(
-    writer: &mut W,
-    b: &DiagramBox,
-    style_sheet: &StyleSheet,
-    class_skin: Option<ClassSkin>,
-) -> Result<(), RenderError> {
+fn write_box<W: Write>(writer: &mut W, ctx: &Context, b: &DiagramBox, indent: &str) -> Result<(), RenderError> {
+    let diagram = ctx.diagram;
+    let style_sheet = diagram.style_sheet();
+    let class_skin = diagram.class_skin();
     let id = escape_dot(&b.id().to_string());
     match b.shape() {
         Shape::Class => {
-            let border_color = class_skin.map(|s| s.border_color.name()).unwrap_or("black");
-            let background_color = class_skin.map(|s| s.background_color.name()).unwrap_or("white");
+            // The rule of its stereotype, then the class skin of the diagram
+            let rule = style_rule_for(b, style_sheet);
+            let border_color = rule
+                .and_then(StyleRule::line_color)
+                .map(|c| c.name())
+                .or(class_skin.map(|s| s.border_color.name()))
+                .unwrap_or("black");
+            let background_color = rule
+                .and_then(StyleRule::background_color)
+                .map(|c| c.name())
+                .or(class_skin.map(|s| s.background_color.name()))
+                .unwrap_or("white");
             let href_attr = b
                 .href()
                 .map(|h| format!(" HREF=\"{}\"", escape_html(h)))
@@ -94,10 +175,17 @@ fn write_box<W: Write>(
             label.push_str(&format!("<TR><TD><B>{}</B></TD></TR>", escape_html(&title)));
             for line in b.compartments() {
                 let (text, _) = strip_links(line);
-                label.push_str(&format!("<TR><TD ALIGN=\"LEFT\">{}</TD></TR>", escape_html(&text)));
+                // A compartment of several lines is one cell, with its lines aligned to the left
+                let text = escape_html(&text);
+                if text.contains('\n') {
+                    let text = text.replace('\n', "<BR/>");
+                    label.push_str(&format!("<TR><TD ALIGN=\"LEFT\" BALIGN=\"LEFT\">{text}</TD></TR>"));
+                } else {
+                    label.push_str(&format!("<TR><TD ALIGN=\"LEFT\">{text}</TD></TR>"));
+                }
             }
             label.push_str("</TABLE>");
-            writeln!(writer, "  \"{id}\" [shape=plaintext, label=<{label}>];")?;
+            writeln!(writer, "{indent}\"{id}\" [shape=plaintext, label=<{label}>];")?;
         },
         Shape::Rectangle | Shape::Cloud => {
             let (text, text_href) = strip_links(b.title());
@@ -111,41 +199,204 @@ fn write_box<W: Write>(
             } else {
                 "box"
             };
-            let mut attrs = vec![
-                format!("shape={shape_keyword}"),
-                "style=\"filled\"".to_string(),
-                format!("label=\"{}\"", escape_dot(&text)),
-            ];
-            if let Some(href) = b.href().or(text_href.as_deref()) {
-                attrs.push(format!("URL=\"{}\"", escape_dot(href)));
+            let href = b.href().or(text_href.as_deref());
+            write_node(
+                writer,
+                indent,
+                b,
+                shape_keyword,
+                &text,
+                href,
+                style_rule_for(b, style_sheet),
+            )?;
+        },
+        Shape::Triple if ctx.nesting.is_flat(b.id()) => {
+            let Some(parts) = b.triple_parts() else {
+                return Ok(());
+            };
+            let shape_keyword = match parts.outline() {
+                TripleOutline::Cloud => "ellipse",
+                TripleOutline::Rectangle => "box",
+            };
+            let (text, text_href) = strip_links(parts.predicate());
+            let href = parts.predicate_href().or(text_href.as_deref());
+            write_node(
+                writer,
+                indent,
+                b,
+                shape_keyword,
+                &text,
+                href,
+                style_rule_for(b, style_sheet),
+            )?;
+        },
+        Shape::Triple => {
+            let Some(parts) = b.triple_parts() else {
+                return Ok(());
+            };
+            writeln!(writer, "{indent}subgraph \"{}\" {{", cluster_name(b.id()))?;
+            let inner = format!("{indent}  ");
+            writeln!(writer, "{inner}label=\"\";")?;
+            // Clusters cannot have the shape of a cloud, so a cloud gets rounded corners.
+            let rule = style_rule_for(b, style_sheet);
+            let mut styles = Vec::new();
+            let round_corner = rule.and_then(StyleRule::round_corner).is_some_and(|r| r > 0);
+            if parts.outline() == TripleOutline::Cloud || round_corner {
+                styles.push("rounded");
             }
-            if let Some(rule) = style_rule_for(b, style_sheet) {
+            if rule.and_then(StyleRule::background_color).is_some() {
+                styles.push("filled");
+            }
+            styles.extend(rule.and_then(|r| r.line_style()).and_then(line_style_to_dot));
+            if !styles.is_empty() {
+                writeln!(writer, "{inner}style=\"{}\";", styles.join(","))?;
+            }
+            if let Some(rule) = rule {
                 if let Some(bg) = rule.background_color() {
-                    attrs.push(format!("fillcolor=\"{}\"", bg.name()));
+                    writeln!(writer, "{inner}fillcolor=\"{}\";", bg.name())?;
                 }
                 if let Some(lc) = rule.line_color() {
-                    attrs.push(format!("color=\"{}\"", lc.name()));
+                    writeln!(writer, "{inner}color=\"{}\";", lc.name())?;
                 }
                 if let Some(t) = rule.line_thickness() {
-                    attrs.push(format!("penwidth={}", (t as f64).max(1.0)));
+                    writeln!(writer, "{inner}penwidth={};", (t as f64).max(1.0))?;
                 }
             }
-            writeln!(writer, "  \"{id}\" [{}];", attrs.join(", "))?;
+            for part in [parts.subject(), parts.object()] {
+                if let Some(part_box) = diagram.get_box(part) {
+                    write_box(writer, ctx, part_box, &inner)?;
+                }
+            }
+            let (text, text_href) = strip_links(parts.predicate());
+            let mut attrs = vec![format!("label=\"{}\"", escape_dot(&text))];
+            if let Some(href) = parts.predicate_href().or(text_href.as_deref()) {
+                attrs.push(format!("URL=\"{}\"", escape_dot(href)));
+            }
+            write_edge(writer, ctx, &inner, parts.subject(), parts.object(), attrs)?;
+            // Puts a plain subject and object side by side, as in `subject -> object`.
+            let is_plain = |id| diagram.get_box(id).is_some_and(|p| p.triple_parts().is_none());
+            if ctx.side_by_side && is_plain(parts.subject()) && is_plain(parts.object()) {
+                writeln!(
+                    writer,
+                    "{inner}{{ rank=same; \"{}\"; \"{}\"; }}",
+                    parts.subject(),
+                    parts.object()
+                )?;
+            }
+            writeln!(writer, "{indent}}}")?;
         },
     }
     Ok(())
 }
 
-fn write_connector<W: Write>(writer: &mut W, c: &Connector) -> Result<(), RenderError> {
+/// Writes a plain node with the colors and the line style of its style rule.
+fn write_node<W: Write>(
+    writer: &mut W,
+    indent: &str,
+    b: &DiagramBox,
+    shape_keyword: &str,
+    text: &str,
+    href: Option<&str>,
+    rule: Option<&StyleRule>,
+) -> Result<(), RenderError> {
+    let id = escape_dot(&b.id().to_string());
+    let mut styles = vec!["filled"];
+    styles.extend(rule.and_then(|r| r.line_style()).and_then(line_style_to_dot));
+    let mut attrs = vec![
+        format!("shape={shape_keyword}"),
+        format!("style=\"{}\"", styles.join(",")),
+        format!("label=\"{}\"", escape_dot(text)),
+    ];
+    if let Some(href) = href {
+        attrs.push(format!("URL=\"{}\"", escape_dot(href)));
+    }
+    if let Some(rule) = rule {
+        if let Some(bg) = rule.background_color() {
+            attrs.push(format!("fillcolor=\"{}\"", bg.name()));
+        }
+        if let Some(lc) = rule.line_color() {
+            attrs.push(format!("color=\"{}\"", lc.name()));
+        }
+        if let Some(t) = rule.line_thickness() {
+            attrs.push(format!("penwidth={}", (t as f64).max(1.0)));
+        }
+    }
+    writeln!(writer, "{indent}\"{id}\" [{}];", attrs.join(", "))?;
+    Ok(())
+}
+
+fn cluster_name(id: BoxId) -> String {
+    format!("cluster_{id}")
+}
+
+/// The node that an edge to box `id` attaches to: the box itself, or for a triple box that is a
+/// cluster, the first node inside it. The second value is the cluster of the triple box.
+fn edge_end(ctx: &Context, id: BoxId) -> (BoxId, Option<String>) {
+    let mut node = id;
+    // Nesting has no cycles, but the bound keeps a malformed diagram from looping forever.
+    for _ in 0..=ctx.diagram.boxes().count() {
+        if ctx.nesting.is_flat(node) {
+            break;
+        }
+        match ctx.diagram.get_box(node).and_then(DiagramBox::triple_parts) {
+            Some(parts) => node = parts.subject(),
+            None => break,
+        }
+    }
+    let cluster = (node != id).then(|| cluster_name(id));
+    (node, cluster)
+}
+
+/// Writes an edge from `source` to `target`, with `attrs` and the cluster attributes it needs.
+fn write_edge<W: Write>(
+    writer: &mut W,
+    ctx: &Context,
+    indent: &str,
+    source: BoxId,
+    target: BoxId,
+    mut attrs: Vec<String>,
+) -> Result<(), RenderError> {
+    let (source, tail_cluster) = edge_end(ctx, source);
+    let (target, head_cluster) = edge_end(ctx, target);
+    if let Some(cluster) = tail_cluster {
+        attrs.push(format!("ltail=\"{cluster}\""));
+    }
+    if let Some(cluster) = head_cluster {
+        attrs.push(format!("lhead=\"{cluster}\""));
+    }
+    let attr_str = if attrs.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", attrs.join(", "))
+    };
+    let source = escape_dot(&source.to_string());
+    let target = escape_dot(&target.to_string());
+    writeln!(writer, "{indent}\"{source}\" -> \"{target}\"{attr_str};")?;
+    Ok(())
+}
+
+/// `pixels` in inches, the unit of Graphviz, with at most three decimals.
+fn inches(pixels: f64) -> f64 {
+    (pixels / 72.0 * 1000.0).round() / 1000.0
+}
+
+/// Writes one edge. With `external_labels`, the label is an `xlabel`.
+fn write_connector<W: Write>(
+    writer: &mut W,
+    ctx: &Context,
+    c: &Connector,
+    external_labels: bool,
+) -> Result<(), RenderError> {
     let mut attrs = Vec::new();
     match c.kind() {
         ConnectorKind::Generalization => {
-            attrs.push("arrowhead=empty".to_string());
+            attrs.push("arrowhead=empty".to_owned());
         },
         ConnectorKind::Association => {
             let (text, text_href) = strip_links(c.label().unwrap_or(""));
             if !text.is_empty() {
-                attrs.push(format!("label=\"{}\"", escape_dot(&text)));
+                let name = if external_labels { "xlabel" } else { "label" };
+                attrs.push(format!("{name}=\"{}\"", escape_dot(&text)));
             }
             if let Some(decoration) = c.target_decoration() {
                 let (dtext, _) = strip_links(decoration);
@@ -166,15 +417,7 @@ fn write_connector<W: Write>(writer: &mut W, c: &Connector) -> Result<(), Render
             }
         },
     }
-    let attr_str = if attrs.is_empty() {
-        String::new()
-    } else {
-        format!(" [{}]", attrs.join(", "))
-    };
-    let source = escape_dot(&c.source().to_string());
-    let target = escape_dot(&c.target().to_string());
-    writeln!(writer, "  \"{source}\" -> \"{target}\"{attr_str};")?;
-    Ok(())
+    write_edge(writer, ctx, "  ", c.source(), c.target(), attrs)
 }
 
 fn line_style_to_dot(style: LineStyle) -> Option<&'static str> {
@@ -184,38 +427,6 @@ fn line_style_to_dot(style: LineStyle) -> Option<&'static str> {
         LineStyle::Dashed => Some("dashed"),
         LineStyle::Dotted => Some("dotted"),
     }
-}
-
-/// Parses out any PlantUML-style `[[url text]]` hyperlinks embedded in `s` (a convention some
-/// `rudof_viz` callers still use for plain-`String` labels — see the module-level design note in
-/// this crate's migration history), returning the plain display text with every such marker
-/// replaced by its `text` portion, plus the first `url` found (Graphviz's HTML-like labels only
-/// support links at the whole-cell granularity, so only one link per string can be honored).
-fn strip_links(s: &str) -> (String, Option<String>) {
-    let mut result = String::new();
-    let mut first_href = None;
-    let mut rest = s;
-    while let Some(start) = rest.find("[[") {
-        result.push_str(&rest[..start]);
-        let after_open = &rest[start + 2..];
-        match after_open.find("]]") {
-            Some(end) => {
-                let inner = &after_open[..end];
-                let (url, label) = inner.split_once(' ').unwrap_or(("", inner));
-                if first_href.is_none() && !url.is_empty() {
-                    first_href = Some(url.to_string());
-                }
-                result.push_str(label);
-                rest = &after_open[end + 2..];
-            },
-            None => {
-                result.push_str("[[");
-                rest = after_open;
-            },
-        }
-    }
-    result.push_str(rest);
-    (result, first_href)
 }
 
 fn escape_dot(s: &str) -> String {
@@ -256,35 +467,162 @@ impl ExternalToolRenderer for GraphVizBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backends::fixtures::{nested_triple_diagram, shared_subject_diagram};
+    use crate::config::{EdgeShape, Layout, VizConfig};
     use crate::model::{BoxId, ClassSkin, Diagram, DiagramBox, Shape};
-    use crate::style::{ArrowStyle, Color, StyleRule, StyleSheet};
+    use crate::style::{ArrowStyle, Color, LineStyle, StyleRule, StyleSheet};
+
+    fn render_with(config: VizConfig, diagram: &Diagram) -> String {
+        let mut out = Vec::new();
+        GraphVizBackend::default()
+            .with_config(config)
+            .render(diagram, &mut out)
+            .unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    fn two_boxes() -> Diagram {
+        let mut diagram = Diagram::new();
+        diagram.add_box(DiagramBox::new(BoxId::new(0), Shape::Class, ":A"));
+        diagram.add_box(DiagramBox::new(BoxId::new(1), Shape::Class, ":B"));
+        diagram.add_connector(
+            crate::model::Connector::new(BoxId::new(0), BoxId::new(1), ConnectorKind::Association).with_label(":p"),
+        );
+        diagram
+    }
+
+    #[test]
+    fn the_default_config_changes_nothing() {
+        let diagram = two_boxes().with_direction(Direction::TopToBottom);
+        assert_eq!(render_with(VizConfig::default(), &diagram), render_to_string(&diagram));
+    }
+
+    #[test]
+    fn the_config_selects_the_graphviz_layout() {
+        for (layout, expected) in [
+            (Layout::Force, None),
+            (Layout::Layered, None),
+            (Layout::Circular, Some("layout=circo;")),
+            (Layout::Radial, Some("layout=twopi;")),
+        ] {
+            let config = VizConfig {
+                layout,
+                ..VizConfig::default()
+            };
+            let text = render_with(config, &two_boxes());
+            match expected {
+                Some(line) => assert!(text.contains(line), "{layout}: {text}"),
+                None => assert!(!text.contains("layout="), "{layout}: {text}"),
+            }
+        }
+    }
+
+    #[test]
+    fn the_config_sets_the_shape_of_the_edges() {
+        for (edges, splines) in [
+            (EdgeShape::Straight, "line"),
+            (EdgeShape::Curved, "curved"),
+            (EdgeShape::Spline, "spline"),
+            (EdgeShape::Polyline, "polyline"),
+            (EdgeShape::Orthogonal, "ortho"),
+        ] {
+            let config = VizConfig {
+                edges: Some(edges),
+                ..VizConfig::default()
+            };
+            // The config wins over the line type of the diagram.
+            let text = render_with(config, &two_boxes().with_line_type(LineType::Polyline));
+            assert!(text.contains(&format!("splines={splines};")), "{edges}: {text}");
+        }
+    }
+
+    #[test]
+    fn orthogonal_edges_use_external_labels() {
+        // Graphviz ignores normal labels on orthogonal edges, and prints a warning.
+        let text = render_with(VizConfig::default(), &two_boxes().with_line_type(LineType::Orthogonal));
+        assert!(text.contains("forcelabels=true;"), "{text}");
+        assert!(text.contains("xlabel=\":p\""), "{text}");
+        assert!(!text.contains(" label=\":p\""), "{text}");
+    }
+
+    #[test]
+    fn the_config_sets_the_direction_and_the_spacing() {
+        let config = VizConfig {
+            direction: Some(Direction::LeftToRight),
+            spacing: Some(36),
+            ..VizConfig::default()
+        };
+        let text = render_with(config, &two_boxes().with_direction(Direction::TopToBottom));
+        assert!(text.contains("rankdir=LR;"), "{text}");
+        assert!(!text.contains("rankdir=TB;"), "{text}");
+        assert!(text.contains("nodesep=0.5;"), "{text}");
+        assert!(text.contains("ranksep=0.75;"), "{text}");
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn the_real_dot_binary_accepts_every_layout_and_edge_shape() {
+        if Command::new("dot").arg("-V").output().is_err() {
+            eprintln!("skipping: `dot` is not installed in this environment");
+            return;
+        }
+        for layout in [Layout::Force, Layout::Layered, Layout::Circular, Layout::Radial] {
+            // Some Graphviz packages only install the `dot` layout plugin.
+            let program = layout.graphviz_engine().unwrap_or("dot");
+            if program != "dot" && !dot_can_run(program) {
+                eprintln!("skipping {layout}: this `dot` has no `{program}` layout plugin");
+                continue;
+            }
+            for edges in [
+                EdgeShape::Straight,
+                EdgeShape::Curved,
+                EdgeShape::Spline,
+                EdgeShape::Polyline,
+                EdgeShape::Orthogonal,
+            ] {
+                let config = VizConfig {
+                    layout,
+                    edges: Some(edges),
+                    direction: Some(Direction::LeftToRight),
+                    spacing: Some(30),
+                    ..VizConfig::default()
+                };
+                let mut out = Vec::new();
+                GraphVizBackend::default()
+                    .with_config(config)
+                    .render_image(&two_boxes(), ImageFormat::Svg, &mut out)
+                    .unwrap_or_else(|e| panic!("{layout} {edges}: {e}"));
+                assert!(String::from_utf8(out).unwrap().contains("<svg"), "{layout} {edges}");
+            }
+        }
+    }
+
+    /// Whether the local `dot` can run the layout program `program`.
+    #[cfg(not(target_family = "wasm"))]
+    fn dot_can_run(program: &str) -> bool {
+        use std::io::Write as _;
+        use std::process::Stdio;
+        let Ok(mut child) = Command::new("dot")
+            .args([format!("-K{program}"), "-Tsvg".to_owned()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return false;
+        };
+        let written = child
+            .stdin
+            .take()
+            .is_some_and(|mut stdin| stdin.write_all(b"digraph { a -> b }").is_ok());
+        child.wait().is_ok_and(|status| status.success()) && written
+    }
 
     fn render_to_string(diagram: &Diagram) -> String {
         let backend = GraphVizBackend::default();
         let mut out = Vec::new();
         backend.render(diagram, &mut out).expect("render should succeed");
         String::from_utf8(out).unwrap()
-    }
-
-    #[test]
-    fn strips_a_single_link_and_captures_its_href() {
-        let (text, href) = strip_links("[[http://example.org/x label]]");
-        assert_eq!(text, "label");
-        assert_eq!(href, Some("http://example.org/x".to_string()));
-    }
-
-    #[test]
-    fn strips_multiple_links_keeping_only_the_first_href() {
-        let (text, href) = strip_links("[ [[http://example.org/a A]] [[http://example.org/b B]] ]");
-        assert_eq!(text, "[ A B ]");
-        assert_eq!(href, Some("http://example.org/a".to_string()));
-    }
-
-    #[test]
-    fn leaves_plain_text_untouched() {
-        let (text, href) = strip_links("plain text");
-        assert_eq!(text, "plain text");
-        assert_eq!(href, None);
     }
 
     #[test]
@@ -333,6 +671,109 @@ mod tests {
     }
 
     #[test]
+    fn renders_a_triple_box_as_a_cluster_with_its_subject_and_object() {
+        let text = render_to_string(&nested_triple_diagram());
+        assert!(text.contains("compound=true;"), "{text}");
+        assert!(text.contains("subgraph \"cluster_5\" {"), "{text}");
+        assert!(text.contains("subgraph \"cluster_4\" {"), "{text}");
+        // The cloud outline has rounded corners, and the style sheet makes it dashed.
+        assert!(text.contains("style=\"rounded,dashed\";"), "{text}");
+        assert!(text.contains("\"2\" -> \"3\" [label=\":age\"];"), "{text}");
+        assert!(text.contains("{ rank=same; \"2\"; \"3\"; }"), "{text}");
+        assert!(!text.contains("rank=same; \"1\""), "{text}");
+        // An edge to a nested triple ends at the border of its cluster.
+        assert!(
+            text.contains("\"1\" -> \"2\" [label=\":knows\", URL=\"http://example.org/knows\", lhead=\"cluster_4\"];"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\"0\" -> \"1\" [label=\"reifies\", lhead=\"cluster_5\"];"),
+            "{text}"
+        );
+        // Every box is declared once, inside its cluster.
+        assert_eq!(text.matches("\"2\" [shape").count(), 1, "{text}");
+        assert_eq!(text.matches("\"5\" [shape").count(), 0, "{text}");
+    }
+
+    #[test]
+    fn a_triple_box_with_round_corners_is_a_rounded_cluster() {
+        let mut sheet = StyleSheet::new();
+        sheet.add_rule(
+            StyleRule::new("t")
+                .with_round_corner(10)
+                .with_background_color(Color::LightBlue),
+        );
+        let mut diagram = Diagram::new().with_style_sheet(sheet);
+        diagram.add_box(DiagramBox::new(BoxId::new(0), Shape::Rectangle, "A"));
+        diagram.add_box(DiagramBox::new(BoxId::new(1), Shape::Rectangle, "B"));
+        diagram.add_box(
+            DiagramBox::triple(
+                BoxId::new(2),
+                crate::model::TripleParts::new(BoxId::new(0), "p", BoxId::new(1)),
+            )
+            .with_stereotype("t"),
+        );
+        let text = render_to_string(&diagram);
+        assert!(text.contains("style=\"rounded,filled\";"), "{text}");
+        assert!(text.contains("fillcolor=\"LightBlue\";"), "{text}");
+    }
+
+    #[test]
+    fn a_left_to_right_triple_box_does_not_need_rank_same() {
+        let config = VizConfig {
+            direction: Some(Direction::LeftToRight),
+            ..VizConfig::default()
+        };
+        let text = render_with(config, &nested_triple_diagram());
+        assert!(!text.contains("rank=same"), "{text}");
+    }
+
+    #[test]
+    fn a_shared_box_is_written_once_and_the_second_triple_box_is_flat() {
+        let text = render_to_string(&shared_subject_diagram());
+        assert_eq!(text.matches("\"0\" [shape").count(), 1, "{text}");
+        assert!(text.contains("subgraph \"cluster_3\""), "{text}");
+        assert!(!text.contains("cluster_4"), "{text}");
+        assert!(
+            text.contains(
+                "\"4\" [shape=ellipse, style=\"filled,dashed\", label=\":award\", URL=\"http://example.org/award\""
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("\"0\" -> \"4\" [style=\"dashed\", arrowhead=none];"),
+            "{text}"
+        );
+        assert!(text.contains("\"4\" -> \"2\" [style=\"dashed\"];"), "{text}");
+        assert!(text.contains("\"5\" -> \"4\" [label=\"reifies\"];"), "{text}");
+    }
+
+    #[test]
+    fn renders_the_line_style_of_a_box() {
+        let mut sheet = StyleSheet::new();
+        sheet.add_rule(StyleRule::new("dotted").with_line_style(LineStyle::Dotted));
+        let mut diagram = Diagram::new().with_style_sheet(sheet);
+        diagram.add_box(DiagramBox::new(BoxId::new(0), Shape::Rectangle, "A").with_stereotype("dotted"));
+        let text = render_to_string(&diagram);
+        assert!(text.contains("style=\"filled,dotted\""), "{text}");
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn the_real_dot_binary_accepts_triple_boxes() {
+        if !dot_can_run("dot") {
+            return;
+        }
+        for diagram in [nested_triple_diagram(), shared_subject_diagram()] {
+            let mut out = Vec::new();
+            GraphVizBackend::default()
+                .render_image(&diagram, ImageFormat::Svg, &mut out)
+                .expect("dot accepts triple boxes");
+            assert!(String::from_utf8(out).unwrap().contains("<svg"));
+        }
+    }
+
+    #[test]
     fn renders_a_class_box_as_an_html_table_with_compartments() {
         let mut diagram = Diagram::new().with_class_skin(ClassSkin {
             border_color: Color::Black,
@@ -341,7 +782,7 @@ mod tests {
         });
         diagram.add_box(
             DiagramBox::new(BoxId::new(0), Shape::Class, ":Person")
-                .with_compartments(vec!["[[http://schema.org/name schema:name]] : xsd:string".to_string()]),
+                .with_compartments(vec!["[[http://schema.org/name schema:name]] : xsd:string".to_owned()]),
         );
 
         let text = render_to_string(&diagram);
@@ -358,7 +799,7 @@ mod tests {
         let mut diagram = Diagram::new();
         diagram.add_box(DiagramBox::new(BoxId::new(0), Shape::Class, ":Employee"));
         diagram.add_box(DiagramBox::new(BoxId::new(1), Shape::Class, ":Person"));
-        diagram.add_connector(crate::model::Connector::new(
+        diagram.add_connector(Connector::new(
             BoxId::new(0),
             BoxId::new(1),
             ConnectorKind::Generalization,
@@ -374,12 +815,12 @@ mod tests {
         diagram.add_box(DiagramBox::new(BoxId::new(0), Shape::Class, ":Person"));
         diagram.add_box(DiagramBox::new(BoxId::new(1), Shape::Class, ":Company"));
         diagram.add_connector(
-            crate::model::Connector::new(BoxId::new(0), BoxId::new(1), ConnectorKind::Association)
+            Connector::new(BoxId::new(0), BoxId::new(1), ConnectorKind::Association)
                 .with_label(":worksFor")
                 .with_target_decoration("*"),
         );
         diagram.add_connector(
-            crate::model::Connector::new(BoxId::new(0), BoxId::new(1), ConnectorKind::Association)
+            Connector::new(BoxId::new(0), BoxId::new(1), ConnectorKind::Association)
                 .with_label("subj")
                 .with_style(ArrowStyle::new().with_line_color(Color::Blue)),
         );
@@ -406,11 +847,7 @@ mod tests {
         let mut diagram = Diagram::new();
         diagram.add_box(DiagramBox::new(BoxId::new(0), Shape::Rectangle, "A"));
         diagram.add_box(DiagramBox::new(BoxId::new(1), Shape::Rectangle, "B"));
-        diagram.add_connector(crate::model::Connector::new(
-            BoxId::new(0),
-            BoxId::new(1),
-            ConnectorKind::Association,
-        ));
+        diagram.add_connector(Connector::new(BoxId::new(0), BoxId::new(1), ConnectorKind::Association));
 
         let backend = GraphVizBackend::default();
         let mut out = Vec::new();
@@ -420,5 +857,37 @@ mod tests {
 
         let svg = String::from_utf8(out).unwrap();
         assert!(svg.contains("<svg"), "expected SVG output, got: {svg}");
+    }
+
+    fn class_rule_diagram() -> Diagram {
+        let mut sheet = StyleSheet::new();
+        sheet.add_rule(
+            StyleRule::new("pg_node")
+                .with_background_color(Color::LightBlue)
+                .with_line_color(Color::Blue),
+        );
+        Diagram::new().with_style_sheet(sheet)
+    }
+
+    #[test]
+    fn a_class_box_takes_the_colours_of_the_rule_of_its_stereotype() {
+        let mut diagram = class_rule_diagram();
+        diagram.add_box(DiagramBox::new(BoxId::new(0), Shape::Class, "n1 : Person").with_stereotype("pg_node"));
+        let text = render_to_string(&diagram);
+        assert!(text.contains("COLOR=\"Blue\" BGCOLOR=\"LightBlue\""), "{text}");
+    }
+
+    #[test]
+    fn a_line_break_in_a_compartment_is_a_new_line_of_the_same_cell() {
+        let mut diagram = Diagram::new();
+        diagram.add_box(
+            DiagramBox::new(BoxId::new(0), Shape::Class, "n1 : Person")
+                .with_compartments(vec!["name: Tim\nbirthDate: 1955".to_owned()]),
+        );
+        let text = render_to_string(&diagram);
+        assert!(
+            text.contains("<TD ALIGN=\"LEFT\" BALIGN=\"LEFT\">name: Tim<BR/>birthDate: 1955</TD>"),
+            "{text}"
+        );
     }
 }

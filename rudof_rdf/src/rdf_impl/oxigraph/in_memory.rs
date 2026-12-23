@@ -35,7 +35,9 @@ use {
         sparql::{QueryResults, SparqlEvaluator},
         store::Store,
     },
+    oxrdf::Variable,
     sparesults::QuerySolution as SparQuerySolution,
+    spargebra::{SparqlParser, algebra::GraphPattern},
 };
 
 /// An RDF graph stored entirely in memory.
@@ -66,7 +68,7 @@ pub struct OxigraphInMemory {
 }
 
 impl Debug for OxigraphInMemory {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OxigraphInMemory")
             .field("triples_count", &self.graph.len())
             .field("prefixmap", &self.pm)
@@ -210,7 +212,7 @@ impl OxigraphInMemory {
                 self.parse_nquads(reader, reader_mode)?;
             },
             RDFFormat::JsonLd => {
-                self.parse_jsonld(reader, reader_mode)?;
+                self.parse_jsonld(reader, base, reader_mode)?;
             },
         }
         if let Some(base) = base {
@@ -256,7 +258,7 @@ impl OxigraphInMemory {
         for triple_result in turtle_reader.by_ref() {
             let triple = match handle_parse_error(triple_result, reader_mode, |e| {
                 OxigraphInMemoryError::TurtleParseError {
-                    source_name: source_name.to_string(),
+                    source_name: source_name.to_owned(),
                     error: e,
                 }
             })? {
@@ -267,11 +269,11 @@ impl OxigraphInMemory {
             if let Err(e) = validate_triple_iris(triple_ref) {
                 match handle_parse_error(Err::<(), _>(e), reader_mode, |e| {
                     OxigraphInMemoryError::TurtleParseError {
-                        source_name: source_name.to_string(),
+                        source_name: source_name.to_owned(),
                         error: format!("Invalid IRI in triple: {e}"),
                     }
                 })? {
-                    Some(_) => unreachable!(),
+                    Some(()) => unreachable!(),
                     None => continue,
                 }
             }
@@ -322,7 +324,7 @@ impl OxigraphInMemory {
             Some(iri) => parser.with_base_iri(iri)?,
         };
         let error = |e: String| OxigraphInMemoryError::TriGParseError {
-            source_name: source_name.to_string(),
+            source_name: source_name.to_owned(),
             error: e,
         };
 
@@ -337,7 +339,7 @@ impl OxigraphInMemory {
             let triple_ref = TripleRef::from(quad.as_ref());
             if let Err(e) = validate_triple_iris(triple_ref) {
                 match handle_parse_error(Err::<(), _>(format!("Invalid IRI in triple: {e}")), reader_mode, error)? {
-                    Some(_) => unreachable!(),
+                    Some(()) => unreachable!(),
                     None => continue,
                 }
             }
@@ -382,7 +384,7 @@ impl OxigraphInMemory {
             Some(iri) => parser.with_base_iri(iri)?,
         };
         let error = |e: String| OxigraphInMemoryError::N3ParseError {
-            source_name: source_name.to_string(),
+            source_name: source_name.to_owned(),
             error: e,
         };
 
@@ -400,7 +402,7 @@ impl OxigraphInMemory {
             };
             if let Err(e) = validate_triple_iris(triple.as_ref()) {
                 match handle_parse_error(Err::<(), _>(format!("Invalid IRI in triple: {e}")), reader_mode, error)? {
-                    Some(_) => unreachable!(),
+                    Some(()) => unreachable!(),
                     None => continue,
                 }
             }
@@ -447,7 +449,7 @@ impl OxigraphInMemory {
         for triple_result in nt_reader.by_ref() {
             let triple =
                 match handle_parse_error(triple_result, reader_mode, |e| OxigraphInMemoryError::NTriplesError {
-                    data: "Reading N-Triples".to_string(),
+                    data: "Reading N-Triples".to_owned(),
                     error: e,
                 })? {
                     Some(t) => t,
@@ -480,7 +482,7 @@ impl OxigraphInMemory {
 
         for triple_result in xml_reader.by_ref() {
             let triple = match handle_parse_error(triple_result, reader_mode, |e| OxigraphInMemoryError::RDFXMLError {
-                data: "Reading RDF/XML".to_string(),
+                data: "Reading RDF/XML".to_owned(),
                 error: e,
             })? {
                 Some(t) => t,
@@ -514,7 +516,7 @@ impl OxigraphInMemory {
 
         for triple_result in nq_reader.by_ref() {
             let triple = match handle_parse_error(triple_result, reader_mode, |e| OxigraphInMemoryError::NQuadsError {
-                data: "Reading NQuads".to_string(),
+                data: "Reading NQuads".to_owned(),
                 error: e,
             })? {
                 Some(t) => t,
@@ -539,15 +541,20 @@ impl OxigraphInMemory {
     fn parse_jsonld<R: io::Read>(
         &mut self,
         reader: &mut R,
+        base: Option<&str>,
         reader_mode: &ReaderMode,
     ) -> Result<(), OxigraphInMemoryError> {
-        let parser = JsonLdParser::new();
+        // Relative IRIs, such as `"@id": ""`, resolve against the base.
+        let parser = match base {
+            Some(base) => JsonLdParser::new().with_base_iri(base)?,
+            None => JsonLdParser::new(),
+        };
         let mut jsonld_reader = parser.for_reader(reader);
         let graph = self.graph_mut();
 
         for triple_result in jsonld_reader.by_ref() {
             let triple = match handle_parse_error(triple_result, reader_mode, |e| OxigraphInMemoryError::JsonLDError {
-                data: "Reading JSON-LD".to_string(),
+                data: "Reading JSON-LD".to_owned(),
                 error: e,
             })? {
                 Some(t) => t,
@@ -1329,7 +1336,7 @@ fn rdf_type() -> OxNamedNode {
 /// # Returns
 ///
 /// A quad representing the triple in the specified graph.
-fn triple_to_quad(t: TripleRef, graph_name: GraphName) -> Quad {
+fn triple_to_quad(t: TripleRef<'_>, graph_name: GraphName) -> Quad {
     let subj: oxrdf::NamedOrBlankNode = t.subject.into();
     let pred: oxrdf::NamedNode = t.predicate.into();
     let obj: oxrdf::Term = t.object.into();
@@ -1352,7 +1359,7 @@ fn triple_to_quad(t: TripleRef, graph_name: GraphName) -> Quad {
 /// * `Ok(Some(value))` - Parsing succeeded
 /// * `Ok(None)` - Parsing failed in lax mode (skip this item)
 /// * `Err(error)` - Parsing failed in strict mode
-fn validate_triple_iris(triple: TripleRef) -> Result<(), String> {
+fn validate_triple_iris(triple: TripleRef<'_>) -> Result<(), String> {
     if let oxrdf::NamedOrBlankNodeRef::NamedNode(n) = triple.subject {
         OxNamedNode::new(n.as_str()).map_err(|e| e.to_string())?;
     }
@@ -1392,7 +1399,7 @@ fn n3_quad_to_triple(quad: N3Quad) -> Result<OxTriple, String> {
     Ok(OxTriple::new(subject, predicate, object))
 }
 
-fn handle_parse_error<T, E: std::fmt::Display>(
+fn handle_parse_error<T, E: Display>(
     result: Result<T, E>,
     reader_mode: &ReaderMode,
     error_constructor: impl FnOnce(String) -> OxigraphInMemoryError,
@@ -1499,7 +1506,7 @@ impl QueryRDF for OxigraphInMemory {
             .on_store(store)
             .execute()
             .map_err(|e| OxigraphInMemoryError::RunningQueryError {
-                query: query_str.to_string(),
+                query: query_str.to_owned(),
                 msg: format!("Error executing query: {e}"),
             })?;
 
@@ -1513,18 +1520,18 @@ impl QueryRDF for OxigraphInMemory {
                 let mut writer = RdfSerializer::from_format(RdfFormat::Turtle).for_writer(&mut buffer);
                 for triple in triples {
                     let triple = triple.map_err(|e| OxigraphInMemoryError::RunningQueryError {
-                        query: query_str.to_string(),
+                        query: query_str.to_owned(),
                         msg: format!("Error iterating CONSTRUCT results: {e}"),
                     })?;
                     writer
                         .serialize_triple(triple.as_ref())
                         .map_err(|e| OxigraphInMemoryError::RunningQueryError {
-                            query: query_str.to_string(),
+                            query: query_str.to_owned(),
                             msg: format!("Error serializing CONSTRUCT triple: {e}"),
                         })?;
                 }
                 writer.finish().map_err(|e| OxigraphInMemoryError::RunningQueryError {
-                    query: query_str.to_string(),
+                    query: query_str.to_owned(),
                     msg: format!("Error finalizing CONSTRUCT output: {e}"),
                 })?;
                 Ok(String::from_utf8(buffer).unwrap_or_default())
@@ -1546,7 +1553,7 @@ impl QueryRDF for OxigraphInMemory {
         if let Some(store) = &self.store {
             let parsed_query = SparqlEvaluator::new().parse_query(query_str).map_err(|e| {
                 OxigraphInMemoryError::ParsingQueryError {
-                    msg: format!("Error parsing query: {}", e),
+                    msg: format!("Error parsing query: {e}"),
                 }
             })?;
 
@@ -1555,8 +1562,8 @@ impl QueryRDF for OxigraphInMemory {
                     .on_store(store)
                     .execute()
                     .map_err(|e| OxigraphInMemoryError::RunningQueryError {
-                        query: query_str.to_string(),
-                        msg: format!("Error executing query: {}", e),
+                        query: query_str.to_owned(),
+                        msg: format!("Error executing query: {e}"),
                     })?;
 
             let solutions = cnv_query_results(query_results)?;
@@ -1580,7 +1587,7 @@ impl QueryRDF for OxigraphInMemory {
             .on_store(store)
             .execute()
             .map_err(|e| OxigraphInMemoryError::RunningQueryError {
-                query: query_str.to_string(),
+                query: query_str.to_owned(),
                 msg: format!("Error executing query: {e}"),
             })?;
         if let QueryResults::Boolean(b) = result {
@@ -1588,6 +1595,160 @@ impl QueryRDF for OxigraphInMemory {
         } else {
             Ok(false)
         }
+    }
+
+    fn query_select_prebound(
+        &self,
+        query_str: &str,
+        bindings: &[(&str, &OxTerm)],
+    ) -> Option<Result<QuerySolutions<OxigraphInMemory>, OxigraphInMemoryError>> {
+        Some(self.select_prebound(query_str, bindings))
+    }
+
+    fn query_term_function(&self) -> Option<OxNamedNode> {
+        Some(OxNamedNode::new_unchecked(TERM_FUNCTION))
+    }
+
+    fn query_select_algebra(
+        &self,
+        query: &spargebra::Query,
+    ) -> Result<QuerySolutions<OxigraphInMemory>, OxigraphInMemoryError> {
+        let mut sols = QuerySolutions::empty();
+        if let Some(results) = self.evaluate_algebra(query)? {
+            sols.extend(cnv_query_results(results)?, self.prefixmap().clone());
+        }
+        Ok(sols)
+    }
+
+    fn query_ask_algebra(&self, query: &spargebra::Query) -> Result<bool, OxigraphInMemoryError> {
+        Ok(matches!(
+            self.evaluate_algebra(query)?,
+            Some(QueryResults::Boolean(true))
+        ))
+    }
+}
+
+/// The SPARQL function that reads the N-Triples spelling of a term: see
+/// [`QueryRDF::query_term_function`].
+#[cfg(feature = "sparql")]
+const TERM_FUNCTION: &str = "urn:rudof:term";
+
+#[cfg(feature = "sparql")]
+impl OxigraphInMemory {
+    /// Runs a parsed query that can call [`TERM_FUNCTION`], or nothing without a store.
+    fn evaluate_algebra(&self, query: &spargebra::Query) -> Result<Option<QueryResults<'_>>, OxigraphInMemoryError> {
+        let Some(store) = &self.store else {
+            return Ok(None);
+        };
+        SparqlEvaluator::new()
+            .with_custom_function(OxNamedNode::new_unchecked(TERM_FUNCTION), |args| match args {
+                [OxTerm::Literal(spelling)] => OxTerm::from_str(spelling.value()).ok(),
+                _ => None,
+            })
+            .for_query(query.clone())
+            .on_store(store)
+            .execute()
+            .map(Some)
+            .map_err(|e| OxigraphInMemoryError::RunningQueryError {
+                query: query.to_string(),
+                msg: format!("Error executing query: {e}"),
+            })
+    }
+
+    /// Runs a SELECT query with oxigraph's variable substitution, which binds store terms,
+    /// blank nodes included.
+    fn select_prebound(
+        &self,
+        query_str: &str,
+        bindings: &[(&str, &OxTerm)],
+    ) -> Result<QuerySolutions<OxigraphInMemory>, OxigraphInMemoryError> {
+        let mut sols = QuerySolutions::empty();
+        let Some(store) = &self.store else {
+            return Ok(sols);
+        };
+
+        let mut query =
+            SparqlParser::new()
+                .parse_query(query_str)
+                .map_err(|e| OxigraphInMemoryError::ParsingQueryError {
+                    msg: format!("Error parsing query: {e}"),
+                })?;
+        let variables = bindings
+            .iter()
+            .map(|(name, _)| {
+                Variable::new(*name).map_err(|e| OxigraphInMemoryError::ParsingQueryError {
+                    msg: format!("Invalid pre-bound variable {name}: {e}"),
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        // oxigraph only substitutes projected variables
+        let mut added = Vec::new();
+        if let spargebra::Query::Select { pattern, .. } = &mut query {
+            project_variables(pattern, &variables, &mut added);
+        }
+
+        // The optimizer does not know the substituted variables. It takes them as unbound and
+        // drops, for example, `BIND ($this AS ?that)` when no triple pattern binds `$this`.
+        let mut prepared = SparqlEvaluator::new().without_optimizations().for_query(query);
+        for (variable, (_, term)) in variables.into_iter().zip(bindings) {
+            prepared = prepared.substitute_variable(variable, (*term).clone());
+        }
+        let query_results =
+            prepared
+                .on_store(store)
+                .execute()
+                .map_err(|e| OxigraphInMemoryError::RunningQueryError {
+                    query: query_str.to_owned(),
+                    msg: format!("Error executing query: {e}"),
+                })?;
+
+        // The solutions keep the projection of the query
+        let solutions = cnv_query_results(query_results)?
+            .into_iter()
+            .map(|solution| without_variables(solution, &added))
+            .collect();
+        sols.extend(solutions, self.prefixmap().clone());
+        Ok(sols)
+    }
+}
+
+/// `solution` without the bindings of `variables`.
+#[cfg(feature = "sparql")]
+fn without_variables(
+    solution: QuerySolution<OxigraphInMemory>,
+    variables: &[Variable],
+) -> QuerySolution<OxigraphInMemory> {
+    if variables.is_empty() {
+        return solution;
+    }
+    let (names, values) = solution
+        .variables()
+        .iter()
+        .filter(|name| !variables.iter().any(|v| v.as_str() == name.as_str()))
+        .map(|name| (name.clone(), solution.find_solution(name).cloned()))
+        .unzip();
+    QuerySolution::new(names, values)
+}
+
+/// Adds `variables` to the projection of the outermost `SELECT` of `pattern`, and pushes the
+/// ones that it adds into `added`.
+#[cfg(feature = "sparql")]
+fn project_variables(pattern: &mut GraphPattern, variables: &[Variable], added: &mut Vec<Variable>) {
+    match pattern {
+        GraphPattern::Project {
+            variables: projected, ..
+        } => {
+            for variable in variables {
+                if !projected.contains(variable) {
+                    projected.push(variable.clone());
+                    added.push(variable.clone());
+                }
+            }
+        },
+        GraphPattern::Distinct { inner } | GraphPattern::Reduced { inner } | GraphPattern::Slice { inner, .. } => {
+            project_variables(inner, variables, added)
+        },
+        _ => {},
     }
 }
 
@@ -1606,20 +1767,20 @@ impl QueryRDF for OxigraphInMemory {
 /// A vector of query solutions.
 #[cfg(feature = "sparql")]
 fn cnv_query_results(
-    query_results: QueryResults,
+    query_results: QueryResults<'_>,
 ) -> Result<Vec<QuerySolution<OxigraphInMemory>>, OxigraphInMemoryError> {
     let QueryResults::Solutions(solutions) = query_results else {
         return Ok(Vec::new());
     };
 
-    #[allow(clippy::unused_enumerate_index)]
+    #[expect(clippy::unused_enumerate_index)]
     solutions
         .enumerate()
         .map(|(_, solution_result)| {
             solution_result
                 .map(cnv_query_solution)
                 .map_err(|e| OxigraphInMemoryError::QueryResultError {
-                    msg: format!("Error getting query solution: {}", e),
+                    msg: format!("Error getting query solution: {e}"),
                 })
         })
         .collect()

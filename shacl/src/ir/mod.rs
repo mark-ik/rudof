@@ -12,12 +12,16 @@ pub mod components;
 pub mod dg;
 pub(crate) mod error;
 mod node_expr;
+mod node_expr_register;
 pub mod node_exprs;
 mod node_shape;
 mod order_value;
+#[cfg(feature = "sparql-constraints")]
+mod prebinding;
 mod property_shape;
 mod recursion;
 mod reifier_info;
+mod rule;
 mod schema;
 mod shape;
 mod shape_label_idx;
@@ -33,12 +37,33 @@ pub use recursion::RecursionSemantics;
 pub use reifier_info::ReifierInfo;
 use rudof_rdf::rdf_core::NeighsRDF;
 use rudof_rdf::rdf_core::term::literal::Literal;
+pub use rule::{IRRule, IRRuleKind, IRRules};
 pub use schema::IRSchema;
 pub use shape::IRShape;
 pub use shape_label_idx::ShapeLabelIdx;
 
 /// A target declaration in the IR. Related [`Target`](Target)
 pub type IRTarget = Target<IRNodeExpr>;
+
+/// Records that the shape at `from` refers to the one at `to`, and walks the latter's own
+/// references the first time it is reached.
+pub(crate) fn add_shape_edge(
+    from: ShapeLabelIdx,
+    to: ShapeLabelIdx,
+    dg: &mut dg::DependencyGraph,
+    posneg: dg::PosNeg,
+    ir: &IRSchema,
+    cache: &mut std::collections::HashSet<ShapeLabelIdx>,
+) {
+    let Some(shape) = ir.get_shape_from_idx(&to) else {
+        return;
+    };
+
+    dg.add_edge(from, to, posneg);
+    if cache.insert(to) {
+        shape.add_edges(to, dg, posneg, ir, cache);
+    }
+}
 
 fn convert_iri_ref(iri_ref: IriRef) -> Result<IriS, IRError> {
     let iri = iri_ref.get_iri()?;

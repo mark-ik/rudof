@@ -1,9 +1,10 @@
+use crate::api::recording::RecordingSinks;
 use crate::{
     api::PyRudof,
     error::Result,
     formats::{
         PyReaderMode, PyResultShexValidationFormat, PyShExFormat, PyShExValidationReport, PyShexValidationSortMode,
-        ReadTriples,
+        PyVizEngine,
     },
     guard,
     input::InputArg,
@@ -11,13 +12,11 @@ use crate::{
 };
 use pyo3::prelude::*;
 use rudof_lib::errors::RudofError as CoreError;
-use rudof_lib::formats::{DataReaderMode, ResultShExValidationFormat, ShExFormat, ShExValidationSortByMode};
-use rudof_lib::types::{GraphSink, RdfSink, TriplesSink};
-use rudof_rdf::rdf_impl::OxigraphInMemory;
-use std::sync::{Arc, Mutex};
+use rudof_lib::formats::{DataReaderMode, ResultShExValidationFormat, ShExFormat, ShExValidationSortByMode, VizEngine};
 use std::{io::BufWriter, path::PathBuf};
 
 #[cfg_attr(feature = "stub-gen", pyo3_stub_gen_derive::gen_stub_pymethods)]
+#[cfg_attr(not(feature = "stub-gen"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyRudof {
     /// Checks whether a ShEx schema is well-formed, without loading it into the session.
@@ -119,6 +118,9 @@ impl PyRudof {
     ///     show_schema (bool, optional): Include the schema itself.
     ///     show_time (bool, optional): Include elapsed time.
     ///     format (ShExFormat, optional): Output format. Defaults to ``ShExFormat.ShExC``.
+    ///     viz_engine (VizEngine, optional): The engine that draws the UML diagram of the ``Svg``,
+    ///         ``Png`` and ``Html`` formats. Defaults to ``VizEngine.PlantUml`` for images and
+    ///         ``VizEngine.D3`` for ``Html``.
     ///
     /// Returns:
     ///     str: Serialized ShEx schema.
@@ -126,7 +128,7 @@ impl PyRudof {
     /// Raises:
     ///     ShExError: If no schema is loaded or serialization fails.
     #[pyo3(signature = (shape_label = None, show_dependencies = None, show_statistics = None,
-                        show_schema = None, show_time = None, format = None))]
+                        show_schema = None, show_time = None, format = None, viz_engine = None))]
     fn serialize_current_shex(
         &self,
         py: Python<'_>,
@@ -136,14 +138,19 @@ impl PyRudof {
         show_schema: Option<bool>,
         show_time: Option<bool>,
         format: Option<&PyShExFormat>,
+        viz_engine: Option<&PyVizEngine>,
     ) -> Result<String> {
         let format: Option<ShExFormat> = format.map(Into::into);
+        let viz_engine: Option<VizEngine> = viz_engine.map(Into::into);
         let shape_label = shape_label.map(str::to_owned);
 
         output::capture_string_detached(py, move |w| {
             let mut s = self.inner.serialize_shex_schema(w);
             if let Some(f) = &format {
                 s = s.with_result_shex_format(f);
+            }
+            if let Some(e) = &viz_engine {
+                s = s.with_viz_engine(e);
             }
             if let Some(l) = &shape_label {
                 s = s.with_shape(l);
@@ -162,6 +169,34 @@ impl PyRudof {
             }
             s.execute()
         })
+    }
+
+    /// Evaluates a ShExPath against the loaded ShEx schema.
+    ///
+    /// `ShExPath <https://shexspec.github.io/spec/ShExPath>`_ addresses the elements of a
+    /// schema. The path is written with the prefixes and base of the schema, and evaluated
+    /// from the schema.
+    ///
+    /// Args:
+    ///     path (str): The ShExPath, for example ``"@<#IssueShape>~:category"``.
+    ///
+    /// Returns:
+    ///     list[dict]: The selected elements, in order and with their duplicates, each as
+    ///     ``{"location": str, "value": ...}``: where the element is in the ShExJ form of the
+    ///     schema, as a JSON Pointer, and the element itself as ShExJ.
+    ///
+    /// Raises:
+    ///     ShExError: If no schema is loaded, if ``path`` is not a ShExPath, or if evaluating
+    ///         it fails, as a failed ``assert`` does.
+    #[gen_stub(override_return_type(
+        type_repr = "builtins.list[builtins.dict[builtins.str, typing.Any]]",
+        imports = ("builtins", "typing")
+    ))]
+    fn evaluate_shex_path(&self, py: Python<'_>, path: &str) -> Result<Py<PyAny>> {
+        let path = path.to_owned();
+        let matches = guard::detached(py, move || self.inner.evaluate_shex_path(&path).execute())?;
+        let obj = pythonize::pythonize(py, &matches).map_err(|e| CoreError::Generic { error: e.to_string() })?;
+        Ok(obj.unbind())
     }
 
     /// Writes the currently loaded ShEx schema's compiled IR to a cache file.
@@ -218,6 +253,11 @@ impl PyRudof {
     ///     read_triples (bool, optional): Also record the triples the validation reads, for
     ///         ``.triples_read``, ``.distinct_triples_read`` and ``.serialize_read_triples()``.
     ///         Defaults to ``False``.
+    ///     subgraphs (bool, optional): Also record the valid subgraph (the triples matched by
+    ///         the conformant node/shape pairs) and the invalid one (the triples read that are
+    ///         not valid), for ``.valid_triples``, ``.invalid_triples``,
+    ///         ``.serialize_valid_triples()`` and ``.serialize_invalid_triples()``.
+    ///         Defaults to ``False``.
     ///
     /// Returns:
     ///     ShExValidationReport: A snapshot of the result — ``.conforms``,
@@ -226,31 +266,22 @@ impl PyRudof {
     ///
     /// Raises:
     ///     ValidationError: If no schema, data, or ShapeMap is loaded.
-    #[pyo3(signature = (read_triples = false))]
-    fn validate_shex(&mut self, py: Python<'_>, read_triples: bool) -> Result<PyShExValidationReport> {
-        let read = guard::detached(py, || -> std::result::Result<_, CoreError> {
-            if !read_triples {
-                self.inner.validate_shex().execute()?;
-                return Ok(None);
+    #[pyo3(signature = (read_triples = false, subgraphs = false))]
+    fn validate_shex(&mut self, py: Python<'_>, read_triples: bool, subgraphs: bool) -> Result<PyShExValidationReport> {
+        let recorded = guard::detached(py, || -> std::result::Result<_, CoreError> {
+            let sinks = RecordingSinks::new(&self.inner, read_triples, subgraphs)?;
+            let mut b = self.inner.validate_shex();
+            if let Some(sink) = sinks.read() {
+                b = b.with_read_sink(sink);
             }
-            let mut sink = GraphSink::new(OxigraphInMemory::new());
-            let generic = |e: &dyn std::fmt::Display| CoreError::Generic { error: e.to_string() };
-            sink.declare_prefixes(self.inner.prefixes().execute())
-                .map_err(|e| generic(&e))?;
-            let sink = Arc::new(Mutex::new(sink));
-            self.inner
-                .validate_shex()
-                .with_read_sink(TriplesSink::new(sink.clone()))
-                .execute()?;
-            let mut sink = Arc::try_unwrap(sink)
-                .map_err(|_| generic(&"the read sink is still shared"))?
-                .into_inner()
-                .map_err(|e| generic(&e))?;
-            let reads = sink.finish().map_err(|e| generic(&e))?.triples;
-            Ok(Some(ReadTriples {
-                reads,
-                graph: sink.into_graph(),
-            }))
+            if let Some(sink) = sinks.valid() {
+                b = b.with_valid_sink(sink);
+            }
+            if let Some(sink) = sinks.invalid() {
+                b = b.with_invalid_sink(sink);
+            }
+            b.execute()?;
+            sinks.finish()
         })?;
         let results = self
             .inner
@@ -261,7 +292,7 @@ impl PyRudof {
             })?;
         // Guarded for the same reason as `validate_shacl`: building the report renders every
         // node and shape label to a string.
-        guard::catch_value(|| PyShExValidationReport::new(results, read))
+        guard::catch_value(|| PyShExValidationReport::new(results, recorded))
     }
 
     /// Serializes the results of the most recent :meth:`validate_shex` call.
@@ -335,9 +366,9 @@ impl PyRudof {
             .into_iter()
             .map(|info| {
                 (
-                    info.name.to_string(),
-                    info.description.to_string(),
-                    info.spec_syntax.to_string(),
+                    info.name.to_owned(),
+                    info.description.to_owned(),
+                    info.spec_syntax.to_owned(),
                 )
             })
             .collect()

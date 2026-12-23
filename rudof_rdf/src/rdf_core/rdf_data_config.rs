@@ -1,6 +1,6 @@
 use crate::rdf_core::RDFError;
 use crate::rdf_core::visualizer::RDFVisualizationConfig;
-use crate::rdf_core::{EndpointDescription, EndpointLimits};
+use crate::rdf_core::{EndpointDescription, EndpointLimits, HtmlExtraction};
 use include_dir::{Dir, include_dir};
 use std::{collections::HashMap, path::Path};
 
@@ -53,6 +53,10 @@ pub struct RdfDataConfig {
     #[serde(rename = "colorize_json")]
     pub(crate) colorize_json: bool,
 
+    /// The kinds of RDF that rudof extracts from HTML data: microdata, RDFa, JSON-LD, or any.
+    #[serde(rename = "html_extraction")]
+    pub(crate) html_extraction: HtmlExtraction,
+
     /// Optional QLever backend configuration. Reading this section from TOML only records the user's preferences, the QLever container is not started
     /// until the caller explicitly invokes [`QleverGraphContainer::from_path`](crate::rdf_impl::QleverGraphContainer::from_path) or `from_reader`.
     #[cfg(all(not(target_family = "wasm"), feature = "qlever"))]
@@ -74,6 +78,7 @@ impl RdfDataConfig {
             rdf_visualization: Self::default_rdf_visualization(),
             pretty_json: Self::default_pretty_json(),
             colorize_json: Self::default_colorize_json(),
+            html_extraction: HtmlExtraction::default(),
             #[cfg(all(not(target_family = "wasm"), feature = "qlever"))]
             qlever: Self::default_qlever(),
         }
@@ -112,51 +117,65 @@ impl RdfDataConfig {
     /// message (a file path, or a bundled endpoint's own file name).
     fn register_endpoint_description(&mut self, source: &str, toml_str: &str) -> Result<String, RDFError> {
         let mut endpoint: EndpointDescription = toml::from_str(toml_str).map_err(|error| RDFError::TomlError {
-            path_name: source.to_string(),
+            path_name: source.to_owned(),
             error,
         })?;
         endpoint.prefixmap = endpoint.prefixmap.with_default_colors().with_hyperlink(true);
-        let name = endpoint.name().to_string();
+        let name = endpoint.name().to_owned();
         self.endpoints.insert(name.clone(), endpoint);
         Ok(name)
     }
 
+    #[must_use]
     pub fn with_base(mut self, iri: Option<IriS>) -> Self {
         self.base = iri;
         self
     }
 
+    #[must_use]
     pub fn with_endpoints(mut self, endpoints: HashMap<String, EndpointDescription>) -> Self {
         self.endpoints = endpoints;
         self
     }
 
+    #[must_use]
     pub fn with_endpoint_limits(mut self, limits: EndpointLimits) -> Self {
         self.endpoint_limits = limits;
         self
     }
 
+    #[must_use]
     pub fn with_automatic_base(mut self, flag: bool) -> Self {
         self.automatic_base = flag;
         self
     }
 
+    #[must_use]
     pub fn with_rdf_visualization(mut self, cfg: RDFVisualizationConfig) -> Self {
         self.rdf_visualization = cfg;
         self
     }
 
+    #[must_use]
+    pub fn with_html_extraction(mut self, html_extraction: HtmlExtraction) -> Self {
+        self.html_extraction = html_extraction;
+        self
+    }
+
+    #[must_use]
     pub fn with_pretty_json(mut self, flag: bool) -> Self {
         self.pretty_json = flag;
         self
     }
 
+    #[must_use]
     pub fn with_colorize_json(mut self, flag: bool) -> Self {
         self.colorize_json = flag;
         self
     }
 
     #[cfg(all(not(target_family = "wasm"), feature = "qlever"))]
+    #[must_use]
     pub fn with_qlever(mut self, cfg: Option<crate::rdf_impl::QleverConfig>) -> Self {
         self.qlever = cfg;
         self
@@ -205,6 +224,11 @@ impl RdfDataConfig {
         &self.rdf_visualization
     }
 
+    /// The kinds of RDF that rudof extracts from HTML data.
+    pub fn html_extraction(&self) -> HtmlExtraction {
+        self.html_extraction
+    }
+
     /// Whether JSON/JSON-LD data output should be indented ("pretty-printed") instead of compact single-line JSON.
     pub fn pretty_json(&self) -> bool {
         self.pretty_json
@@ -223,7 +247,6 @@ impl RdfDataConfig {
 }
 
 /// Serde stuff
-#[allow(dead_code)]
 #[rustfmt::skip]
 impl RdfDataConfig {
     #[inline]
@@ -272,6 +295,7 @@ impl TomlConfig for RdfDataConfig {}
 #[cfg(test)]
 mod tests {
     use super::{EndpointLimits, RdfDataConfig};
+    use rudof_iri::IriS;
     #[cfg(not(target_family = "wasm"))]
     use std::io::Write as _;
 
@@ -308,8 +332,8 @@ mod tests {
         assert_eq!(endpoint.name(), "Example");
         assert_eq!(endpoint.query_url().as_str(), "https://example.org/sparql");
         assert_eq!(
-            endpoint.prefixmap().map.get("ex").map(|iri| iri.as_str().to_string()),
-            Some("http://example.org/".to_string())
+            endpoint.prefixmap().map.get("ex").map(|iri| iri.as_str().to_owned()),
+            Some("http://example.org/".to_owned())
         );
     }
 
@@ -340,7 +364,7 @@ mod tests {
         "#,
         )
         .unwrap();
-        assert_eq!(c.base().map(|i| i.as_str()), Some("http://ex/"));
+        assert_eq!(c.base().map(IriS::as_str), Some("http://ex/"));
         assert!(!c.automatic_base());
         assert_eq!(c.endpoints(), RdfDataConfig::default().endpoints());
     }

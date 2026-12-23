@@ -1,96 +1,81 @@
+# pgschema
+
+[![crates.io](https://img.shields.io/crates/v/pgschema.svg)](https://crates.io/crates/pgschema)
+[![docs.rs](https://img.shields.io/docsrs/pgschema)](https://docs.rs/pgschema)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.16744091.svg)](https://doi.org/10.5281/zenodo.16744091)
-[![CI](https://github.com/weso/pgschemapc/actions/workflows/ci.yml/badge.svg)](https://github.com/weso/pgschemapc/actions/workflows/ci.yml)
 
-# PG-Schema_PC
+A prototype of [PG-Schema](https://dl.acm.org/doi/10.1145/3589778) with property constraints (PG-Schema-PC). PG-Schema describes the node and edge types of a property graph. The property constraints extension adds structural, cardinality and range constraints on property sets. The crate parses property graphs and PG-Schemas, and validates a property graph against a schema.
 
-This repository contains a prototype implementation for the PG-Schema with Property Constraints extension.
+This implementation is a reference interpreter for the abstract grammar and semantics of the PG-Schema-PC paper. It is part of [rudof](https://github.com/rudof-project/rudof).
 
-
-## Overview
-
-PG-Schema_PC is a formal extension of the PG-Schema language, designed to support constraints over property sets in property graphs.
-It introduces structural, cardinality, and range constraints that enhance the precision and expressiveness of schema definitions.
-This implementation serves as a reference interpreter for the abstract grammar and semantics presented in the associated publication.
-
-
-## Installation and building
-
-Binary releases in Windows, Mac and Linux are published in [relases](https://github.com/weso/pgschemapc/releases).
-
-If you prefer to build the code, you should install [cargo](https://doc.rust-lang.org/cargo/) and the following command compiles and generates an executable called `pgschemapc` in the `target/release` folder:
+## Installation
 
 ```sh
-cargo build --release
+cargo add pgschema
 ```
 
-which will create a binary in `target/release/pgschemapc`.
+## Usage
 
-Once you have the `pgschemapc` binary, you can add it to your executable path.
+The `rudof pgschema-validate` command validates property graph data. It needs three inputs:
 
-The command `pgschemapc --help` gives information about the available commands.
+- A property graph (`.pg`).
+- A PG-Schema (`.pgs`).
+- A type map (`.map`) that assigns types to nodes.
+
+Data, `basic.pg`:
+
+```text
+(n1 {Person} [ name: "Alice" ])
+(n2_wrong {Person} [ name: 25 ])
+```
+
+Schema, `basic.pgs`:
+
+```text
+CREATE NODE TYPE (PersonType :Person {
+  name: STRING
+})
+```
+
+Type map, `basic.map`:
+
+```text
+n1: PersonType,
+n2_wrong: PersonType
+```
+
+Validate the data:
 
 ```sh
-pgschemapc --help
-A simple prototype tool to process and validate PG-Schemas with property constraints
-
-Usage: pgschemapc [COMMAND]
-
-Commands:
-  pgs       Process and validate property graph schemas
-  pg        Process and validate property graphs
-  map       Process and validate type map associations
-  validate  Validate a property graph with a property graph schema and some associated type map
-  help      Print this message or the help of the given subcommand(s)
-
-Options:
-  -h, --help
-          Print help (see a summary with '-h')
-
-  -V, --version
-          Print version
+rudof pgschema-validate basic.pg --schema basic.pgs --typemap basic.map
 ```
 
-## Running a simple validation
+The [`tests`](https://github.com/rudof-project/rudof/tree/master/pgschema/tests) folder has more examples. Each example has a graph, a schema, a type map and the expected result (`.result_map`). The [pgschema-validate page](https://rudof-project.github.io/rudof/cli_usage/pgschema_validate.html) of the user manual describes the command options.
 
-The following command shows how the tool can be used to validate a simple property graph with a PG-Schema_PC schema according to some type maps:
+## Visualization
+
+The `visualizer` module draws a property graph with the backends of [`rudof_viz`](https://crates.io/crates/rudof_viz). `VisualPGGraph::to_diagram` makes one class box for each node and each edge. The title has the identifier and the labels. The only compartment has a `key: value1, value2` line for each key. An edge box has an arrow from its source and an arrow to its target. `PgVisualizationConfig` sets the styles of the boxes and hides the identifiers.
+
+`VisualPGSchema::to_diagram` draws a PG-Schema in the same way. Each node type is a class box with its type name and labels, and a line for each property in the PG-Schema syntax. A reference `@T` in the labels is a generalization arrow to the box of `T`. Each edge type is a box between the boxes of its endpoints.
 
 ```sh
-pgschemapc validate --graph examples/simple.pg --schema examples/simple.pgs --map examples/simple.map
+rudof data timbl.pg --data-format pg -r svg -o timbl.svg
+rudof pgschema -s demo.pgs -r svg -o demo.svg
 ```
 
-## Running examples from paper
+## Documentation
 
-The different examples from the submitted paper can be run using the following commands:
+See the [API reference](https://docs.rs/pgschema) for all public types and functions.
 
-```sh
-pgschemapc validate --graph examples/[EXAMPLE_NAME].pg --schema examples/[EXAMPLE_NAME].pgs --map examples/[EXAMPLE_NAME].map
-```
+Related resources:
 
-where `[EXAMPLE_NAME]` can be any of `simple`, `course`, `person`, `product`, `user`, etc.
-
-Of course, you can play with the tool by creating your own property graph, property graph schema and association maps.
-
-## Running the tests
-
-To run a test suite use the command:
-
-```sh
-cargo test
-```
-
-At this stage, the tool is a prototype for PGSchema with property constraints validation.
-Further integration with graph databases or external datasets will require extending the parsing and validation layers.
-
-## Related Resources
-
-- Railroad diagrams: [https://domel.github.io/pg-schema-pc/rr-diagrams.html](https://domel.github.io/pg-schema-pc/rr-diagrams.html)
-- Citation metadata: see `CITATION.cff`
-- GitHub repository for grammar: [https://github.com/domel/pg-schema-pc](https://github.com/domel/pg-schema-pc)
+- [Railroad diagrams](https://domel.github.io/pg-schema-pc/rr-diagrams.html) of the grammar.
+- The [grammar repository](https://github.com/domel/pg-schema-pc).
 
 ## Citing
 
-If you use this software or refer to its underlying formalism in academic work, please cite it using the metadata in the `CITATION.cff` file.
+To cite this software or its formalism in academic work, use the metadata in [`CITATION.cff`](https://github.com/rudof-project/rudof/blob/master/pgschema/CITATION.cff).
 
----
+## License
 
-Licensed under the MIT License.
+Licensed under the [MIT license](https://github.com/rudof-project/rudof/blob/master/pgschema/LICENSE).

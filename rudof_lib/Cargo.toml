@@ -2,7 +2,7 @@
 name = "rudof_lib"
 version.workspace = true
 authors.workspace = true
-description.workspace = true
+description = "Main rudof library: RDF data, ShEx, SHACL, PG-Schema, SPARQL, schema conversion and data generation"
 documentation = "https://docs.rs/rudof_lib"
 edition.workspace = true
 license.workspace = true
@@ -16,6 +16,9 @@ include = [
     "LICENSE-MIT",
     "LICENSE-APACHE",
 ]
+
+[lints]
+workspace = true
 
 [features]
 default = [ "sparql", "comparison", "conversion", "dctap", "pg-db", "pgschema", "rdf-config" ]
@@ -41,6 +44,10 @@ sparql = [ "shacl/sparql", "sparql_service/sparql", "rudof_rdf/sparql" ]
 # the `jspi` feature of rudof_rdf). No effect on native builds, which always
 # support endpoints.
 jspi = [ "sparql", "sparql_service/jspi", "rudof_rdf/jspi" ]
+# `SERVICE` in queries and SHACL-SPARQL constraints evaluated on in-memory
+# data reaches remote endpoints, through oxigraph's HTTP client (see the
+# `http-client` feature of rudof_rdf). Native only; off by default.
+http-client = [ "sparql", "shacl/http-client", "sparql_service/http-client", "rudof_rdf/http-client" ]
 
 [dependencies]
 tokio = { workspace = true, optional = true }
@@ -50,6 +57,12 @@ dctap = { workspace = true, optional = true }
 either.workspace = true
 oxrdf = { workspace = true, features = ["oxsdatatypes"] }
 rudof_iri.workspace = true
+# Extracts the RDF of the microdata in HTML data.
+rudof_microdata.workspace = true
+# Extracts the RDF of the RDFa in HTML data.
+rudof_rdfa.workspace = true
+# Extracts the RDF of the JSON-LD script elements in HTML data.
+rudof_jsonld.workspace = true
 prefixmap.workspace = true
 pgschema = { workspace = true, optional = true }
 rdf_config = { workspace = true, optional = true }
@@ -58,6 +71,8 @@ reqwest.workspace = true
 regex.workspace = true
 rudof_rdf.workspace = true
 rudof_rdf_sink.workspace = true
+# Loads SPARQL 1.2 RL rule sets and infers triples.
+rudof_rl.workspace = true
 rudof_viz.workspace = true
 semver.workspace = true
 schemars.workspace = true
@@ -90,3 +105,9 @@ sparesults.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
+
+# docs.rs builds without network access, so it cannot fetch the prebuilt LadybugDB
+# library that the `pg-db` feature (lbug) needs. Document every other default feature.
+[package.metadata.docs.rs]
+no-default-features = true
+features = ["sparql", "comparison", "conversion", "dctap", "pgschema", "rdf-config"]

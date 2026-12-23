@@ -34,22 +34,20 @@ impl ShEx2Uml {
         }
     }
 
-    pub fn as_plantuml<W: Write>(&self, writer: &mut W, mode: &DiagramScope) -> Result<(), ShEx2UmlError> {
-        match mode {
-            DiagramScope::All => self.current_uml.as_plantuml_all(&self.config, writer)?,
-            DiagramScope::Neighs(str) => {
-                let label = UmlLabel::Class(str.clone());
-                if let Some(node_id) = self.current_uml.get_node(&label) {
-                    self.current_uml.as_plantuml_neighs(&self.config, writer, &node_id)?
-                } else {
-                    return Err(RenderError::BoxNotFound { title: str.clone() }.into());
-                }
-            },
-        }
+    /// Renders this UML diagram as PlantUML text, with the settings of `viz_config`.
+    pub fn as_plantuml<W: Write>(
+        &self,
+        writer: &mut W,
+        mode: &DiagramScope,
+        viz_config: &rudof_viz::VizConfig,
+    ) -> Result<(), ShEx2UmlError> {
+        let diagram = self.scoped_diagram(mode)?;
+        rudof_viz::render_with_config(&diagram, VizEngine::PlantUml, viz_config, writer)?;
         Ok(())
     }
 
-    /// Renders this UML diagram to an image using the given [`VizEngine`].
+    /// Renders this UML diagram to an image using the given [`VizEngine`], with the settings of
+    /// `viz_config`.
     ///
     /// `plantuml_path` is only consulted when `engine` is `VizEngine::PlantUml`.
     /// Always fails on `wasm`, where the external renderers can't be run.
@@ -59,21 +57,48 @@ impl ShEx2Uml {
         image_format: rudof_viz::ImageFormat,
         mode: &DiagramScope,
         engine: VizEngine,
+        viz_config: &rudof_viz::VizConfig,
         plantuml_path: P,
     ) -> Result<(), ShEx2UmlError> {
+        let diagram = self.scoped_diagram(mode)?;
+        rudof_viz::render_image_with_config(
+            &diagram,
+            image_format,
+            engine,
+            viz_config,
+            plantuml_path.as_ref(),
+            writer,
+        )?;
+        Ok(())
+    }
+
+    /// Renders this UML diagram as a standalone, interactive HTML page using `engine`, which
+    /// must be an interactive engine (see [`VizEngine::is_interactive`]), with the settings of
+    /// `viz_config`. Works on `wasm` too.
+    pub fn as_html<W: Write>(
+        &self,
+        writer: &mut W,
+        mode: &DiagramScope,
+        engine: VizEngine,
+        viz_config: &rudof_viz::VizConfig,
+    ) -> Result<(), ShEx2UmlError> {
+        let diagram = self.scoped_diagram(mode)?;
+        rudof_viz::render_html_with_config(&diagram, engine, viz_config, writer)?;
+        Ok(())
+    }
+
+    fn scoped_diagram(&self, mode: &DiagramScope) -> Result<rudof_viz::Diagram, ShEx2UmlError> {
         let diagram = self.current_uml.to_diagram(&self.config);
-        let diagram = match mode {
-            DiagramScope::All => diagram,
+        match mode {
+            DiagramScope::All => Ok(diagram),
             DiagramScope::Neighs(str) => {
                 let label = UmlLabel::Class(str.clone());
                 match self.current_uml.get_node(&label) {
-                    Some(node_id) => diagram.scoped_by_id(BoxId::new(node_id.as_usize())),
-                    None => return Err(RenderError::BoxNotFound { title: str.clone() }.into()),
+                    Some(node_id) => Ok(diagram.scoped_by_id(BoxId::new(node_id.as_usize()))),
+                    None => Err(RenderError::BoxNotFound { title: str.clone() }.into()),
                 }
             },
-        };
-        rudof_viz::render_image_with_engine(&diagram, image_format, engine, plantuml_path.as_ref(), writer)?;
-        Ok(())
+        }
     }
 
     pub fn convert(&mut self, shex: &Schema) -> Result<(), ShEx2UmlError> {
@@ -147,26 +172,16 @@ impl ShEx2Uml {
         }
         if let Some(te) = &shape.expression {
             match &te.te {
-                TripleExpr::EachOf {
-                    id: _,
-                    expressions,
-                    min: _,
-                    max: _,
-                    sem_acts: _,
-                    annotations: _,
-                } => {
+                TripleExpr::EachOf { expressions, .. } => {
                     for e in expressions {
                         match &e.te {
                             TripleExpr::TripleConstraint {
-                                id: _,
-                                negated: _,
-                                inverse: _,
                                 predicate,
                                 value_expr,
                                 min,
                                 max,
-                                sem_acts: _,
                                 annotations,
+                                ..
                             } => {
                                 let pred_name = mk_name(predicate, annotations, &self.config, &self.current_prefixmap)?;
                                 let card = mk_card(min, max)?;
@@ -175,12 +190,9 @@ impl ShEx2Uml {
                                 } else {
                                     ValueConstraint::default()
                                 };
-                                match value_constraint {
-                                    ValueConstraint::None => {},
-                                    _ => {
-                                        let entry = UmlEntry::new(pred_name, value_constraint, card);
-                                        uml_class.add_entry(entry)
-                                    },
+                                if value_constraint != ValueConstraint::None {
+                                    let entry = UmlEntry::new(pred_name, value_constraint, card);
+                                    uml_class.add_entry(entry)
                                 }
                             },
                             TripleExpr::EachOf { .. } => {
@@ -195,26 +207,16 @@ impl ShEx2Uml {
                         }
                     }
                 },
-                TripleExpr::OneOf {
-                    id: _,
-                    expressions: _,
-                    min: _,
-                    max: _,
-                    sem_acts: _,
-                    annotations: _,
-                } => {
+                TripleExpr::OneOf { .. } => {
                     todo!()
                 },
                 TripleExpr::TripleConstraint {
-                    id: _,
-                    negated: _,
-                    inverse: _,
                     predicate,
                     value_expr,
                     min,
                     max,
-                    sem_acts: _,
                     annotations,
+                    ..
                 } => {
                     let pred_name = mk_name(predicate, annotations, &self.config, &self.current_prefixmap)?;
                     let card = mk_card(min, max)?;
@@ -223,12 +225,9 @@ impl ShEx2Uml {
                     } else {
                         ValueConstraint::default()
                     };
-                    match value_constraint {
-                        ValueConstraint::None => {},
-                        _ => {
-                            let entry = UmlEntry::new(pred_name, value_constraint, card);
-                            uml_class.add_entry(entry)
-                        },
+                    if value_constraint != ValueConstraint::None {
+                        let entry = UmlEntry::new(pred_name, value_constraint, card);
+                        uml_class.add_entry(entry)
                     }
                 },
                 TripleExpr::Ref(_) => todo!(),
@@ -643,22 +642,22 @@ fn string_facet2name(facet: &shex_ast::ast::xs_facet::StringFacet) -> Result<Nam
 fn numeric_facet2name(facet: &shex_ast::ast::xs_facet::NumericFacet) -> Result<Name, ShEx2UmlError> {
     match facet {
         shex_ast::ast::xs_facet::NumericFacet::MinInclusive(n) => {
-            Ok(Name::new(format!("minInclusive={}", n).as_str(), None))
+            Ok(Name::new(format!("minInclusive={n}").as_str(), None))
         },
         shex_ast::ast::xs_facet::NumericFacet::MinExclusive(n) => {
-            Ok(Name::new(format!("minExclusive={}", n).as_str(), None))
+            Ok(Name::new(format!("minExclusive={n}").as_str(), None))
         },
         shex_ast::ast::xs_facet::NumericFacet::MaxInclusive(n) => {
-            Ok(Name::new(format!("maxInclusive={}", n).as_str(), None))
+            Ok(Name::new(format!("maxInclusive={n}").as_str(), None))
         },
         shex_ast::ast::xs_facet::NumericFacet::MaxExclusive(n) => {
-            Ok(Name::new(format!("maxExclusive={}", n).as_str(), None))
+            Ok(Name::new(format!("maxExclusive={n}").as_str(), None))
         },
         shex_ast::ast::xs_facet::NumericFacet::TotalDigits(n) => {
-            Ok(Name::new(format!("totalDigits={}", n).as_str(), None))
+            Ok(Name::new(format!("totalDigits={n}").as_str(), None))
         },
         shex_ast::ast::xs_facet::NumericFacet::FractionDigits(n) => {
-            Ok(Name::new(format!("fractionDigits={}", n).as_str(), None))
+            Ok(Name::new(format!("fractionDigits={n}").as_str(), None))
         },
     }
 }
@@ -686,6 +685,66 @@ mod tests {
     use shex_ast::ShExParser;
     use tracing_test::traced_test;
 
+    fn converted(shex_str: &str) -> ShEx2Uml {
+        let shex = ShExParser::parse(shex_str, None, &iri!("http://example.org/")).unwrap();
+        let mut converter = ShEx2Uml::new(&ShEx2UmlConfig::default());
+        converter.convert(&shex).unwrap();
+        converter
+    }
+
+    const PERSON_AND_COMPANY: &str = "\
+    prefix : <http://example.org/>
+    prefix xsd: <http://www.w3.org/2001/XMLSchema#>
+
+    :Person { :name xsd:string ; :worksFor @:Company * }
+    :Company { :name xsd:string }
+    :Other { :code xsd:string }";
+
+    fn html_of(converter: &ShEx2Uml, scope: &DiagramScope, engine: VizEngine) -> String {
+        let mut out = Vec::new();
+        converter
+            .as_html(&mut out, scope, engine, &rudof_viz::VizConfig::default())
+            .unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn as_html_writes_the_schema_as_an_interactive_page() {
+        let converter = converted(PERSON_AND_COMPANY);
+        for engine in [VizEngine::D3, VizEngine::Cytoscape, VizEngine::JointJs] {
+            let html = html_of(&converter, &DiagramScope::all(), engine);
+            assert!(html.starts_with("<!DOCTYPE html>"), "{engine}");
+            for label in [":Person", ":Company", ":Other", ":worksFor"] {
+                assert!(html.contains(&format!("\"{label}\"")), "{engine} misses {label}");
+            }
+            assert!(html.contains("\"shape\":\"class\""), "{engine}");
+        }
+    }
+
+    #[test]
+    fn as_html_keeps_only_the_neighbours_of_a_shape() {
+        let converter = converted(PERSON_AND_COMPANY);
+        let html = html_of(&converter, &DiagramScope::neighs(":Company"), VizEngine::D3);
+        assert!(html.contains("\":Person\""));
+        assert!(html.contains("\":Company\""));
+        assert!(!html.contains("\":Other\""));
+    }
+
+    #[test]
+    fn as_html_reports_an_unknown_shape() {
+        let converter = converted(PERSON_AND_COMPANY);
+        let mut out = Vec::new();
+        let err = converter
+            .as_html(
+                &mut out,
+                &DiagramScope::neighs(":Unknown"),
+                VizEngine::D3,
+                &rudof_viz::VizConfig::default(),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains(":Unknown"), "{err}");
+    }
+
     #[test]
     fn test_simple() {
         let shex_str = "\
@@ -704,7 +763,7 @@ mod tests {
             ValueConstraint::datatype(Name::new("xsd:string", Some("http://www.w3.org/2001/XMLSchema#string"))),
             UmlCardinality::OneOne,
         ));
-        let (person_node, _found) = expected_uml.get_node_adding_label(&UmlLabel::Class(":Person".to_string()));
+        let (person_node, _found) = expected_uml.get_node_adding_label(&UmlLabel::Class(":Person".to_owned()));
         expected_uml
             .add_component(person_node, UmlComponent::class(person))
             .unwrap();
@@ -734,7 +793,7 @@ mod tests {
             ValueConstraint::datatype(Name::new("xsd:string", Some("http://www.w3.org/2001/XMLSchema#string"))),
             UmlCardinality::OneOne,
         ));
-        let (person_node, _found) = expected_uml.get_node_adding_label(&UmlLabel::Class(":Person".to_string()));
+        let (person_node, _found) = expected_uml.get_node_adding_label(&UmlLabel::Class(":Person".to_owned()));
         expected_uml
             .add_component(person_node, UmlComponent::class(person))
             .unwrap();
@@ -780,8 +839,8 @@ mod tests {
             ValueConstraint::datatype(Name::new("xsd:string", Some("http://www.w3.org/2001/XMLSchema#string"))),
             UmlCardinality::OneOne,
         ));
-        let (person_node, _found) = expected_uml.get_node_adding_label(&UmlLabel::Class(":Person".to_string()));
-        let (company_node, _found) = expected_uml.get_node_adding_label(&UmlLabel::Class(":Company".to_string()));
+        let (person_node, _found) = expected_uml.get_node_adding_label(&UmlLabel::Class(":Person".to_owned()));
+        let (company_node, _found) = expected_uml.get_node_adding_label(&UmlLabel::Class(":Company".to_owned()));
 
         expected_uml
             .add_component(person_node, UmlComponent::class(person))
@@ -829,7 +888,7 @@ mod tests {
             },
             UmlCardinality::OneOne,
         ));
-        let (a_node, _found) = expected_uml.get_node_adding_label(&UmlLabel::Class(":A".to_string()));
+        let (a_node, _found) = expected_uml.get_node_adding_label(&UmlLabel::Class(":A".to_owned()));
 
         expected_uml.add_component(a_node, UmlComponent::class(a)).unwrap();
 
@@ -855,11 +914,11 @@ mod tests {
         let mut expected_uml = Uml::new();
 
         let a = UmlClass::new(Name::new(":A", Some("http://example.org/A")));
-        let (a_node, _found) = expected_uml.get_node_adding_label(&UmlLabel::Class(":A".to_string()));
+        let (a_node, _found) = expected_uml.get_node_adding_label(&UmlLabel::Class(":A".to_owned()));
         let b = UmlClass::new(Name::new(":B", Some("http://example.org/B")));
-        let (b_node, _found) = expected_uml.get_node_adding_label(&UmlLabel::Class(":B".to_string()));
+        let (b_node, _found) = expected_uml.get_node_adding_label(&UmlLabel::Class(":B".to_owned()));
         let c = UmlClass::new(Name::new(":C", Some("http://example.org/C")));
-        let (c_node, _found) = expected_uml.get_node_adding_label(&UmlLabel::Class(":C".to_string()));
+        let (c_node, _found) = expected_uml.get_node_adding_label(&UmlLabel::Class(":C".to_owned()));
         let ors = BTreeSet::from([b_node, c_node]);
         let or = UmlComponent::or(ors.clone());
         let or_idx = expected_uml.get_logical_component_idx(&ors, &UmlLabelType::Or);

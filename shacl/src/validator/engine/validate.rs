@@ -7,6 +7,7 @@ use crate::validator::engine::value_nodes_ops::ValueNodesOps;
 use crate::validator::nodes::FocusNodes;
 use crate::validator::recursion::cut_outcome;
 use crate::validator::report::{Evidence, ValidationOutcome, ValidationResult};
+use crate::validator::subgraph::SubgraphTracker;
 use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::vocabs::ShaclVocab;
 use rudof_rdf::rdf_core::{NeighsRDF, Rdf, SHACLPath};
@@ -34,6 +35,22 @@ impl<RDF: NeighsRDF + Debug> Validate<RDF> for IRShape {
         source_shape: Option<&IRShape>,
         shapes_graph: &IRSchema,
     ) -> Result<ValidationOutcome, ValidationError> {
+        match runner.subgraph_tracker().cloned() {
+            Some(tracker) => self.validate_tracked(store, runner, targets, source_shape, shapes_graph, &tracker),
+            None => self.validate_untracked(store, runner, targets, source_shape, shapes_graph),
+        }
+    }
+}
+
+impl IRShape {
+    fn validate_untracked<RDF: NeighsRDF + Debug>(
+        &self,
+        store: &RDF,
+        runner: &mut dyn Engine<RDF>,
+        targets: Option<&FocusNodes<RDF>>,
+        source_shape: Option<&IRShape>,
+        shapes_graph: &IRSchema,
+    ) -> Result<ValidationOutcome, ValidationError> {
         crate::with_stack(|| {
             let mut entered_chain = Vec::new();
             let outcome = self.validate_shape(store, runner, targets, source_shape, shapes_graph, &mut entered_chain);
@@ -46,9 +63,73 @@ impl<RDF: NeighsRDF + Debug> Validate<RDF> for IRShape {
             outcome
         })
     }
-}
 
-impl IRShape {
+    /// Validates the focus nodes one by one, telling `tracker` which
+    /// `(focus node, shape)` pair each read belongs to and whether it
+    /// conforms (see [`crate::validator::subgraph`]). Validating them in one
+    /// batch would mix the reads of all of them.
+    fn validate_tracked<RDF: NeighsRDF + Debug>(
+        &self,
+        store: &RDF,
+        runner: &mut dyn Engine<RDF>,
+        targets: Option<&FocusNodes<RDF>>,
+        source_shape: Option<&IRShape>,
+        shapes_graph: &IRSchema,
+        tracker: &SubgraphTracker,
+    ) -> Result<ValidationOutcome, ValidationError> {
+        // A shape with no index is not cached: its reads belong to the pair that uses it
+        let Some(idx) = shapes_graph.get_idx(self.id()).copied() else {
+            return self.validate_untracked(store, runner, targets, source_shape, shapes_graph);
+        };
+        let selected;
+        let focus_nodes = if let Some(targets) = targets {
+            targets
+        } else {
+            let at_top_level = tracker.at_top_level();
+            if at_top_level {
+                tracker.begin_targets(idx);
+            }
+            let nodes = self.focus_nodes(store, runner, shapes_graph);
+            if at_top_level {
+                tracker.end_targets();
+            }
+            selected = nodes?;
+            &selected
+        };
+        let mut outcome = ValidationOutcome::new();
+        for node in focus_nodes.iter() {
+            let Ok(object) = RDF::term_as_object(node) else {
+                outcome.extend(self.validate_untracked(
+                    store,
+                    runner,
+                    Some(&FocusNodes::single(node.clone())),
+                    source_shape,
+                    shapes_graph,
+                )?);
+                continue;
+            };
+            tracker.enter((object, idx));
+            let node_outcome = self.validate_untracked(
+                store,
+                runner,
+                Some(&FocusNodes::single(node.clone())),
+                source_shape,
+                shapes_graph,
+            );
+            match node_outcome {
+                Ok(node_outcome) => {
+                    tracker.exit(node_outcome.conforms());
+                    outcome.extend(node_outcome);
+                },
+                Err(e) => {
+                    tracker.reset_stack();
+                    return Err(e);
+                },
+            }
+        }
+        Ok(outcome)
+    }
+
     fn validate_shape<RDF: NeighsRDF + Debug>(
         &self,
         store: &RDF,
@@ -60,7 +141,7 @@ impl IRShape {
     ) -> Result<ValidationOutcome, ValidationError> {
         // Get focus nodes
         let focus_nodes = match targets {
-            None => &self.focus_nodes(store, runner),
+            None => &self.focus_nodes(store, runner, shapes_graph)?,
             Some(targets) => targets,
         };
 
@@ -128,7 +209,7 @@ impl IRShape {
 
         // ValueNodes = set of nodes that are going to be used during validation
         // This set of nodes is obtained from the set of (uncached) focus nodes
-        let value_nodes = self.value_nodes(store, &uncached_focus_nodes, runner)?;
+        let value_nodes = self.value_nodes(store, &uncached_focus_nodes, runner, shapes_graph)?;
 
         let components = self.components();
 
@@ -331,18 +412,17 @@ fn get_active_focus_nodes<RDF: NeighsRDF + Debug>(
     let active: Result<Vec<_>, _> = focus_nodes
         .iter()
         .filter_map(|node| {
-            let off = match shared.and_then(|idx| runner.node_expr_state().deactivated.get(idx).copied()) {
-                Some(off) => Ok(off),
-                None => {
-                    runner.node_expr_state().steps = 0;
-                    let off = deactivated
-                        .evaluate(store, node, &scope, runner, shapes_graph)
-                        .map(|values| node_expr_is_true::<RDF>(&values));
-                    if let (Some(idx), Ok(off)) = (shared, &off) {
-                        runner.node_expr_state().deactivated.insert(*idx, *off);
-                    }
-                    off
-                },
+            let off = if let Some(off) = shared.and_then(|idx| runner.node_expr_state().deactivated.get(idx).copied()) {
+                Ok(off)
+            } else {
+                runner.node_expr_state().steps = 0;
+                let off = deactivated
+                    .evaluate(store, node, &scope, runner, shapes_graph)
+                    .map(|values| node_expr_is_true::<RDF>(&values));
+                if let (Some(idx), Ok(off)) = (shared, &off) {
+                    runner.node_expr_state().deactivated.insert(*idx, *off);
+                }
+                off
             };
             match off {
                 Ok(true) => None,
@@ -404,7 +484,7 @@ fn validate_reifiers<RDF: NeighsRDF + Debug>(
                         "Reification required but no reifier found for triple {triple} with predicate {pred}",
                     ))
                     .with_path(Some(SHACLPath::iri(pred.clone())))
-                    .with_source(source_shape.map(|s| s.id()).cloned());
+                    .with_source(source_shape.map(IRShape::id).cloned());
                     outcome.push_violation(vr_single);
                     continue;
                 }

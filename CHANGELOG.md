@@ -4,10 +4,121 @@ This ChangeLog follows the [Keep a ChangeLog guidelines](https://keepachangelog.
 <!-- Skeleton of the next release. Uncomment the sections used.
 ## [Unreleased]
 ### Added
+- `rudof_viz`: three new backends write a diagram as a standalone, interactive HTML page: `D3Backend` ([D3](https://d3js.org)), `CytoscapeBackend` ([Cytoscape.js](https://js.cytoscape.org)) and `JointJsBackend` ([JointJS](https://www.jointjs.com)). The user can drag the boxes, zoom and pan. `VizEngine` has the new `D3`, `Cytoscape` and `JointJs` values, and `render_html_with_engine` writes the page ([#990](https://github.com/rudof-project/rudof/issues/990)).
+- `rudof_lib`, `rudof_cli`, `pyrudof`, `rudof_wasm`: the new `html` result format of `data` and `shex`, and the `html` result format of `convert` with the `uml` mode, write an interactive diagram. `--viz-engine d3`, `cytoscape` or `jointjs` selects the library. The default is `d3` for `html` and `plantuml` for `svg` and `png`. This also works in `rudof shell`. Python has the new `VizEngine` enum and a `viz_engine` argument in `serialize_data`, `serialize_current_shex` and `convert_schemas`. WebAssembly has a `vizEngine` argument in `serializeData`, `serializeCurrentShex` and `convertSchemas` ([#990](https://github.com/rudof-project/rudof/issues/990)).
 ### Fixed
 ### Changed
 ### Removed
 -->
+
+## [Unreleased]
+### Added
+- `shacl`: the new `rules` module runs the [SHACL 1.2 inference rules](https://www.w3.org/TR/shacl12-rules/) of a shapes graph. It supports triple rules, SPARQL rules, rule templates, rule sets with `sh:hasRule` and `sh:includesRuleSet`, `sh:layer`, `sh:order`, `sh:runOnce`, `sh:condition`, `sh:deactivated`, `sh:ruleProcessor`, `sh:expectedPredicate` and temporary triples. `rules::infer` and `rules::infer_with` return the inferred triples, and `rules::entail` adds them to the data graph. If the shapes graph has `sh:entailment`, the test suite runner and `rudof_lib` run the rules before the validation. The test suite runner also supports tests that expect `sht:Failure`. The shapes graph keeps its rules in the `rules` field of `ASTSchema` and `IRSchema`. 33 of the 36 inference rules tests of the W3C SHACL 1.2 test suite pass. The other 3 need the `sparql:multiply` function.
+- `rudof_lib`, `rudof_cli`, `pyrudof`, `rudof_wasm`: rudof runs SHACL 1.2 inference rules. `Rudof::infer_shacl` writes the inferred triples into any `RdfSink`, and `Rudof::serialize_shacl_inference` writes them in an RDF format. `with_rule_sets` runs only the rules of some rule sets. `rudof infer` has the new `--shapes`, `--shapes-format`, `--rule-set` and `--shacl` options. In `rudof shell`, `infer --shacl` uses the shapes loaded in the session. Python has `infer_shacl`, and JavaScript has `inferShacl`. The SHACL validation runs the rules of `sh:entailment sh:RulesEntailment` before it validates the data.
+- `shacl`, `rudof_lib`, `rudof_cli`, `pyrudof`, `rudof_wasm`: `rudof shacl` draws SHACL shapes graphs with the new `plantuml`, `svg`, `png` and `html` result formats, in the same way as `rudof shex` draws ShEx schemas. Each shape is a class box with its targets and node constraints, and a line for each property shape, such as `:name : xsd:string ?`. A `sh:node` reference is an arrow labelled with the path, a `sh:qualifiedValueShape` is an arrow with the qualified cardinality, and `sh:or`, `sh:and`, `sh:xone` and `sh:not` are small boxes. The new `[shacl.visualization]` table sets the colors, and the new `--viz-engine` option selects the engine. In `shacl`, the new `visualizer` module has `VisualShaclSchema` and `ShaclVisualizationConfig`, and `ShaclConfig` has a `visualization` field. In `rudof_lib`, `ShaclFormat` has the `PlantUML`, `Svg`, `Png` and `Html` variants, which cannot be read, and `serialize_shacl_shapes` has a `with_viz_engine` method. The `serialize_shacl_schema` method of `ShaclOperations` takes a `viz_engine` argument. The `serialize_shacl` method in Python and `serializeShacl` in JavaScript take a visualization engine too.
+- `pgschema`, `rudof_lib`, `rudof_cli`, `pyrudof`, `rudof_wasm`: `rudof pgschema` draws PG-Schemas with the new `plantuml`, `svg`, `png` and `html` result formats, in the same way as `rudof shex` draws ShEx schemas. Each node type is a class box with its type name and labels, and a line for each property in the PG-Schema syntax. A reference such as `@PersonType` in the labels is a generalization arrow. Each edge type is a box between the boxes of its endpoints. The `[pg.visualization]` table also applies to schemas, and the new `--viz-engine` option selects the engine. In `pgschema`, the `visualizer` module has `VisualPGSchema`. In `rudof_lib`, `PgSchemaFormat` has the `PlantUML`, `Svg`, `Png` and `Html` variants, which cannot be read, and `serialize_pg_schema` has a `with_viz_engine` method. The `serialize_pgschema` method of `PgSchemaOperations` takes a `viz_engine` argument. The `serialize_pgschema` method in Python and `serializePgschema` in JavaScript take a visualization engine too.
+- `pgschema`, `rudof_lib`, `rudof_cli`, `rudof_mcp`, `pyrudof`, `rudof_wasm`: rudof draws property graphs with the `plantuml`, `svg`, `png` and `html` result formats of `data`. Each node and each edge is a box like a UML class. The box has the identifier and the labels at the top, and a line for each key with its values below. An edge box is between the source and the target of the edge. The new `[pg.visualization]` table of the configuration sets `node_style`, `edge_style` and `show_ids`. In `pgschema`, the new `visualizer` module has `VisualPGGraph` and `PgVisualizationConfig`. In `rudof_viz`, the Graphviz and web backends take the colors of a class box from the style rule of its stereotype, a line break in a compartment starts a new line, and PlantUML gets no colon after a connector without a label.
+- `rudof_rl`: a new crate for [SPARQL 1.2 RL](https://www.w3.org/TR/sparql12-rl/), the SPARQL rule language. It parses rule sets, checks that they are well formed, stratifies them and infers the new triples. It reads the base graph from any `NeighsRDF` graph of `rudof_rdf`. It writes the inferred triples into any `BuildRDF` graph or into an `RdfSink` of `rudof_rdf_sink`. It passes the SPARQL 1.2 RL test suite, which is a git submodule in `rudof_rl/tests/data-shapes`. `IMPORTS` is not supported yet ([#1014](https://github.com/rudof-project/rudof/issues/1014)).
+- `rudof_cli`: the new `infer` command infers RDF triples from data with SPARQL 1.2 RL rules. `-R` gives the rules, `--rules-format` their format and `--inference-strategy` the strategy. The only strategy now is `naive`. The data options are the same as in `query`. `-r` and `-o` select the RDF format and the file of the inferred triples. `--result-endpoint` sends them to a SPARQL Update endpoint instead. In `rudof shell`, the rules stay loaded, and `reset rules` clears them ([#1014](https://github.com/rudof-project/rudof/issues/1014)).
+- `rudof_lib`: `Rudof` loads SPARQL 1.2 RL rules with `load_rules`, and infers triples from the loaded data with `infer` into any `RdfSink`. `serialize_inference` writes them in an RDF format. The new `RulesFormat`, `InferenceStrategy` and `RulesError` types support these methods ([#1014](https://github.com/rudof-project/rudof/issues/1014)).
+- `rudof_rl`: `RuleSetIR::infer_with` takes an `InferenceStrategy`, and `RuleSetIR::prefixmap` returns the prefixes of the rule set ([#1014](https://github.com/rudof-project/rudof/issues/1014)).
+- `pyrudof`, `rudof_wasm`: `read_rules`, `infer` and `reset_rules` in Python, and `readRules`, `infer` and `resetRules` in WebAssembly. `infer` returns the inferred triples in an RDF format. Python has the new `RulesFormat` and `InferenceStrategy` enums and the `RulesError` exception ([#1014](https://github.com/rudof-project/rudof/issues/1014)).
+- `rudof_mcp`: the new `infer_rdf` tool infers triples from the loaded data with SPARQL 1.2 RL rules. It returns the inferred triples and their count. `reset_session_state` has the new `rules` target ([#1014](https://github.com/rudof-project/rudof/issues/1014)).
+- `rudof_rdf`, `rudof_cli`: the new `merge_reifiers` key of `[rdf.visualization]` draws a reifier as the triple term that it reifies. The triples of the reifier start or end at the triple term, and rudof does not draw the reifier node. This works with and without `embed_triple_terms`. The new `examples/rdf12/merge_reifiers.toml` file turns it on. `RDFVisualizationConfig` has the `with_merge_reifiers` and `merge_reifiers` methods ([#1009](https://github.com/rudof-project/rudof/issues/1009)).
+- `shacl`: the `sh:ShapeClass` type of SHACL 1.2 declares a node shape that is also a class. Its instances, and the instances of its subclasses, are its focus nodes ([#762](https://github.com/rudof-project/rudof/issues/762)).
+- `rudof_viz`, `rudof_rdf`, `rudof_cli`: the new `embed_triple_terms` key of `[rdf.visualization]` draws each RDF 1.2 triple term as one box. The box contains the subject, an arrow with the predicate, and the object. The subject and the object are the same nodes as in the rest of the graph, and an asserted triple term is drawn once, as the arrow in its box. Nested triple terms are nested boxes. Every node is drawn once. In the D3, Cytoscape.js and JointJS pages, the boxes of triple terms that share a node overlap, and you can drag a box with its subject and object. PlantUML and Graphviz draw such a second triple term as a small box with dashed lines to its parts. By default, an asserted triple term has a solid blue outline, and a non-asserted one has a dashed gray outline. The new `asserted_triple_term_style`, `non_asserted_triple_term_style`, `asserted_triple_term_outline` and `non_asserted_triple_term_outline` keys change this. If the predicate of a triple term is the subject of other triples, rudof keeps the old drawing for that triple term. In `rudof_viz`, the new `Shape::Triple` and `TripleParts` describe this box, `Diagram::nesting` tells backends that can only nest boxes where to draw each box, `StyleRule` and `BoxStyle` have a `line_style` for dashed or dotted outlines, and `Color` has `LightGray` ([#1003](https://github.com/rudof-project/rudof/issues/1003)).
+- `shacl`: property shapes support `sh:values` and `sh:defaultValue` of SHACL 1.2. The output nodes of the `sh:values` node expression are value nodes too. If a focus node has no value nodes, the output of `sh:defaultValue` gives them. Both need a predicate path ([#1004](https://github.com/rudof-project/rudof/issues/1004)).
+- `shacl`: the SHACL-SPARQL node expressions `sh:select` and `sh:sparqlExpr`, with `sh:prefixes`. `$this` holds the focus node. They need a data graph that answers SPARQL queries, and they cannot bind `$this` to a blank node ([#1004](https://github.com/rudof-project/rudof/issues/1004)).
+- `rudof_viz`, `rudof_lib`, `rudof_cli`: the new `[viz]` table of the configuration file sets how diagrams look. `layout` places the boxes with a force layout, or with the Graphviz `layered`, `circular` or `radial` layouts. `edges` sets the shape of the connectors: `straight`, `curved`, `spline`, `polyline` or `orthogonal`. `direction` and `spacing` are also available. `[viz.d3]` holds the settings of D3 only, such as `physics`. For now, only the `d3` engine reads `[viz]`. Its page runs Graphviz in the browser, so it needs no `dot` command. In `rudof_viz`, `VizConfig` holds these settings, and `render_html_with_config` uses them ([#994](https://github.com/rudof-project/rudof/issues/994)).
+- `rudof_viz`, `rudof_lib`, `rudof_cli`: the `graphviz` and `plantuml` engines read the `[viz]` table. Graphviz uses `layout`, `edges`, `direction` and `spacing`. PlantUML uses `direction`, `spacing`, and the `orthogonal` and `polyline` values of `edges`. `spacing` is now unset by default, so each engine keeps its own default. In `rudof_viz`, `GraphVizBackend` and `PlantUmlBackend` have a `with_config` method, and the new `render_with_config` and `render_image_with_config` functions use a `VizConfig` ([#995](https://github.com/rudof-project/rudof/issues/995)).
+- `rudof_viz`, `rudof_lib`, `rudof_cli`: the `cytoscape` and `jointjs` engines read the `[viz]` table. Their pages run Graphviz in the browser for the `layered`, `circular` and `radial` layouts, like the `d3` page, so the three pages place the boxes in the same way. With `force`, Cytoscape.js uses its `cose` layout. In `rudof_viz`, `CytoscapeBackend` and `JointJsBackend` have the `with_config` and `with_graphviz_url` methods ([#996](https://github.com/rudof-project/rudof/issues/996)).
+- `rudof_lib`, `rudof_cli`, `rudof_mcp`, `pyrudof`, `rudof_wasm`: `html` data also gives the RDF of the JSON-LD `<script>` elements of the page. `html_extraction` and `--html-extract` take `microdata`, `rdfa`, `jsonld` or `any`. The default is `any`, which merges the three in one graph ([#986](https://github.com/rudof-project/rudof/issues/986)).
+- `rudof_jsonld`: a new crate and command line tool that extract RDF from the JSON-LD `<script>` elements of HTML documents. It follows the HTML content algorithms of JSON-LD 1.1, and passes the HTML tests of the JSON-LD test suite. It writes into any `BuildRDF` graph of `rudof_rdf` ([#986](https://github.com/rudof-project/rudof/issues/986)).
+- `rudof_microdata`: a new crate and command line tool that extract RDF from the microdata in HTML documents. It follows the W3C [Microdata to RDF](https://w3c.github.io/microdata-rdf/) specification and passes its test suite. It writes into any `BuildRDF` graph of `rudof_rdf` ([#983](https://github.com/rudof-project/rudof/issues/983)).
+- `rudof_rdfa`: a new crate and command line tool that extract RDF from the RDFa in HTML documents. It follows RDFa Core 1.1 and HTML+RDFa 1.1, and passes the tests of the RDFa test suite for HTML5. It writes into any `BuildRDF` graph of `rudof_rdf` ([#984](https://github.com/rudof-project/rudof/issues/984)).
+- `rudof_lib`, `rudof_cli`, `rudof_mcp`, `pyrudof`, `rudof_wasm`: `html` data also gives the RDF of the RDFa in the page. By default, rudof merges the microdata and the RDFa in one graph. The `[rdf] html_extraction` key of the configuration selects the RDF to read. The `--html-extract` option, `LoadDataBuilder::with_html_extraction`, the `html_extraction` argument of `read_data` in Python and the `html_extraction` parameter of the MCP tool override it for one load ([#984](https://github.com/rudof-project/rudof/issues/984)).
+- `rudof_rdf`: `XsdVocab` has the `xsd:time`, `xsd:gYearMonth`, `xsd:gYear` and `xsd:duration` datatypes ([#983](https://github.com/rudof-project/rudof/issues/983)).
+- `rudof_lib`, `rudof_cli`, `rudof_mcp`, `pyrudof`, `rudof_wasm`, `emacs-rudof`: the `html` data format reads the RDF of the microdata in HTML pages. Validation, queries and the other data commands use this data in the same way as other RDF data. This also works in `rudof shell`. When rudof dereferences a URI that returns `text/html`, it reads the microdata of the page ([#983](https://github.com/rudof-project/rudof/issues/983)).
+
+
+- `rudof_rdf`, `sparql_service`: the new `query_select_prebound` method of `QueryRDF` runs a SELECT query with variables pre-bound to terms, blank nodes included. In-memory graphs support it. It returns `None` for SPARQL endpoints and for `RdfData` with endpoints ([#891](https://github.com/rudof-project/rudof/issues/891)).
+### Fixed
+- `shacl`: a SPARQL-based constraint (`sh:sparql` with `sh:select`) now validates blank focus nodes. Before, the validation failed with the parse error `expected UNDEF`, because rudof wrote the focus node into a `VALUES` clause, which cannot hold a blank node. rudof now pre-binds `$this` to a blank focus node. The 21 blank focus node tests of the W3C SHACL 1.2 `scope-interactions` tests pass now. The new rudof test suite in `shacl/tests/rudof-test-suite` has the examples of the issue ([#891](https://github.com/rudof-project/rudof/issues/891)).
+- `shacl`, `rudof_rdf`: more SHACL-SPARQL cases work with blank focus nodes. `BIND ($this AS ?x)` now binds `?x` to a blank focus node. The node expressions `sh:select` and `sh:sparqlExpr` now accept blank nodes in `$this` and in the scope variables. A `sh:sparql` query with `MINUS`, with `VALUES` for `$this`, or with `AS $this` is now a failure, as the SHACL-SPARQL specification requires. `query_select_prebound` now returns only the variables that the query projects. 4 more W3C SHACL tests pass ([#1023](https://github.com/rudof-project/rudof/issues/1023)).
+- `rudof_rdf`: the `asserted_triple_shape` and `unasserted_triple_shape` keys of `[rdf.visualization]` now set the shape of triple terms. Before, rudof ignored them. The manual now gives their real values, `"cloud"` and `"rectangle"`, in lowercase ([#1003](https://github.com/rudof-project/rudof/issues/1003)).
+- `rudof_rdf`: JSON-LD data now resolves relative IRIs, such as `"@id": ""`, against the base IRI. Before, rudof ignored the base and dropped the triples with relative IRIs ([#986](https://github.com/rudof-project/rudof/issues/986)).
+
+### Changed
+- `shacl`: the message of an `sh:hasValue` result lists the value nodes of the focus node, or says that there are none. These include the values that `sh:values` computes. The result still has no `sh:value`, as the SHACL specification defines.
+- `rudof_rdf`: non-asserted triple terms have a dashed outline by default, so they differ from asserted ones in every engine. The new `line_style` key of `non_asserted_style` changes it ([#1003](https://github.com/rudof-project/rudof/issues/1003)).
+- `shapes_converter`, `rudof_rdf`: `ShEx2Uml::as_html` and `VisualRDFGraph::as_html` take a `&VizConfig` argument ([#994](https://github.com/rudof-project/rudof/issues/994)).
+- `shapes_converter`, `rudof_rdf`: `ShEx2Uml::as_plantuml`, `ShEx2Uml::as_image`, `VisualRDFGraph::as_plantuml` and `VisualRDFGraph::as_image` take a `&VizConfig` argument. `VizConfig::spacing` is an `Option<u32>` ([#995](https://github.com/rudof-project/rudof/issues/995)).
+- README: new badges for npm and Docker, and links for the planned features ([#975](https://github.com/rudof-project/rudof/issues/975)).
+
+### Removed
+- `shapemap_oxgraph`: an old crate that was not in the workspace ([#975](https://github.com/rudof-project/rudof/issues/975)).
+
+## 0.3.42
+### Fixed
+- `rudof_rdf`: `is_isomorphic` gave random results for RDF 1.2 graphs with blank nodes only in triple terms; it now uses the `is_subgraph` search when the canonical forms are different.
+
+### Changed
+- CI: the GitHub Pages workflow uses `configure-pages` v6, `upload-pages-artifact` v5 and `deploy-pages` v5, because the deploy job did not find the artifact.
+
+## 0.3.41
+### Added
+- `shacl`, `rudof_lib`, `rudof_cli`: SHACL validation writes the valid subgraph and the invalid subgraph with `--valid` and `--invalid`, as ShEx validation does (native engine only) ([#972](https://github.com/rudof-project/rudof/issues/972)).
+- `rudof_wasm`: `validateShex` and `validateShacl` take a `subgraphs` argument, and the report then has `validTriples`, `invalidTriples`, `validSubgraph` and `invalidSubgraph` ([#972](https://github.com/rudof-project/rudof/issues/972)).
+- `pyrudof`: `validate_shex` and `validate_shacl` take `subgraphs=True`, and the report then has `valid_triples`, `invalid_triples`, `serialize_valid_triples()` and `serialize_invalid_triples()` ([#972](https://github.com/rudof-project/rudof/issues/972)).
+
+### Fixed
+- `pyrudof`: the docstrings of the subgraph properties do not stop the Sphinx docs build.
+- `pgschema`: the build script generates the parsers into `OUT_DIR` instead of `src/`, so the crate builds from a read-only source tree. This fixes the docs.rs builds of `pgschema` and of the crates that depend on it.
+- `rudof_lib`: docs.rs builds the documentation without the `pg-db` feature, which needs a prebuilt library that docs.rs cannot download.
+- `rudof_cli`: "Ouput" typo in the help of `--result-format`.
+- 
+### Changed
+- `rudof_mcp`: no longer enables the `pg-db` feature of `rudof_lib`, which the server does not use.
+- Documentation: the user manual has a new structure, for users only. Contributor and design documentation moved to `dev-docs/`, and the internals of each crate to its README. Every crate has a README with the same structure.
+- `shape_path`, `shex_ast`, `shex_validation`, `rudof_lib`: ShExPath moved from `shex_ast` to the new `shape_path` crate, with no change in behaviour ([#969](https://github.com/rudof-project/rudof/issues/969)). `shape_path` does not depend on `shex_ast`, and `shex_ast::shexpath` re-exports it, so `shex_ast::shexpath::*` keeps working. `ShExJDocument::new(&Schema)` is now `shex_ast::shexpath::shexj_document(&Schema)`, and `ShExJDocument::from_value` makes a document from any ShExJ value.
+- `shex_ast`: `ShExJDocument::new(&Schema)` is now `shex_ast::shexpath::shexj_document(&Schema)`, and `ShExJDocument::from_value` makes a document from any ShExJ value ([#969](https://github.com/rudof-project/rudof/issues/969)).
+
+## 0.3.40
+### Added
+- `rudof_earl`: a new crate that builds [EARL 1.0](https://www.w3.org/TR/EARL10-Schema/) reports and serializes them as RDF, with the EARL, DOAP, FOAF and Dublin Core vocabularies ([#955](https://github.com/rudof-project/rudof/issues/955)).
+- `shacl_testsuite`: a test-suite crate that walks the SHACL W3C manifests, extracted from `shacl`'s integration tests ([#960](https://github.com/rudof-project/rudof/issues/960)).
+- `shacl_testsuite`: an `earl_report` binary that builds `rudof-shacl-earl.ttl` and `rudof-shacl12-earl.ttl`, the EARL reports submitted to `w3c/data-shapes` for the validator compliance page ([#960](https://github.com/rudof-project/rudof/issues/960)).
+- `shacl`: `cargo test -p shacl --test shacl_testsuite` now discovers every approved W3C SHACL test-suite entry itself, instead of the hand-maintained test ([#966](https://github.com/rudof-project/rudof/issues/966)).
+- `rudof_rdf`: added new vocab terms ([#961](https://github.com/rudof-project/rudof/issues/961)).
+- `rudof_rdf`: `XsdVocab::xsd_date`, the `xsd:date` datatype IRI ([#956](https://github.com/rudof-project/rudof/issues/956)).
+- `shacl`: the shape-taking node expressions (`shnex:filterShape`, `shnex:findFirst`, `shnex:matchAll`, `shnex:nodesMatching`), triple terms and `shnex:conformsToShape`, which completes SHACL 1.2 node expressions ([#868](https://github.com/rudof-project/rudof/issues/868)).
+- `shacl`: the `sh:expression` and `sh:nodeByExpression` constraint components ([#868](https://github.com/rudof-project/rudof/issues/868)).
+- `shacl`: a validation result reports the node its constraint comes from as `sh:sourceConstraint` ([#868](https://github.com/rudof-project/rudof/issues/868)).
+- `shacl`: a `sh:targetNode` node expression other than a constant targets the nodes it outputs ([#868](https://github.com/rudof-project/rudof/issues/868)).
+- `shacl`: the `sh:targetWhere` target, which targets the nodes conforming to its shape ([#868](https://github.com/rudof-project/rudof/issues/868)).
+- `shacl`: The whole SHACL 1.2 core test suite is wired, with an `#[ignore]` naming the missing feature for each test that does not pass ([#868](https://github.com/rudof-project/rudof/issues/868)).
+- `rudof_rdf`, `sparql_service`, `shacl`, `rudof_lib`: the `http-client` feature, which compiles oxigraph's HTTP client so that `SERVICE` in queries and SHACL-SPARQL constraints evaluated in memory reaches the endpoint it names. Native only; the `rudof` CLI, `pyrudof`, `rudof_mcp` and the Emacs bindings turn it on ([#918](https://github.com/rudof-project/rudof/issues/918)).
+- `shex_ast`, `rudof_lib`, `rudof_cli`, `pyrudof`, `rudof_wasm`: [ShExPath](https://shexspec.github.io/spec/ShExPath), a path language that addresses the elements of a ShEx schema. `shex_ast` parses and evaluates paths over the ShExJ form of a schema; `Rudof::evaluate_shex_path`, the `shex-path` command, `Rudof.evaluate_shex_path` in Python and `evaluateShexPath` in JavaScript return what a path selects in the loaded schema, each element with its location as a JSON Pointer ([#958](https://github.com/rudof-project/rudof/issues/958)).
+- `shex_validation`, `rudof_lib`, `rudof_cli`: ShEx validation can write the valid subgraph and the invalid subgraph ([#957](https://github.com/rudof-project/rudof/issues/957)). The valid subgraph contains the triples that the conformant node/shape pairs match, and the valid triples of the pairs that they refer to. The invalid subgraph contains the triples that the validation reads and that are not valid. Use `--valid FILE` and `--invalid FILE` in `shex-validate` and `validate`, with `--valid-format` and `--invalid-format`. In the library, use `ValidatorConfig::with_valid_sink`, `with_invalid_sink`, and the same methods of `ValidateShexBuilder`. `--statistics` also shows the number of valid and invalid triples. It does not keep these triples. A test suite in `shex_validation/tests/subgraph` checks the three subgraphs.
+
+- `shex_validation`, `shex_ast`: ShEx validation results name the parts of the schema that fail with [ShExPaths](https://shexspec.github.io/spec/ShExPath) ([#965](https://github.com/rudof-project/rudof/issues/965)). Each line that names a triple constraint ends with `(at PATH)`, for example `(at @:Person~:age)`. If a shape has more than one triple constraint on the same predicate, the line says which one fails. A labelled triple constraint is named by its label, `$label`, and an anonymous shape by its path. In the JSON result, each error has `path`, the place where the error is, and `paths`, all the shapes and triple constraints that it names. In the library, use `ValidatorError::path`, `ValidatorError::paths`, `SchemaIR::path_of` and `SchemaIR::component_path`. `shex_ast::shexpath::SchemaPath` is the path of a shape expression or of a triple constraint.
+
+### Fixed
+- `shex_validation`: the nested lines of a ShEx validation error use the prefixes of the schema, for example `xsd:string` instead of `<http://www.w3.org/2001/XMLSchema#string>` ([#965](https://github.com/rudof-project/rudof/issues/965)).
+- `rudof_lib`, `rudof_cli`: the outputs of `--visited`, `--valid` and `--invalid`, and the sinks of the library, declare the prefixes of the data ([#957](https://github.com/rudof-project/rudof/issues/957)). Thus, the Turtle output uses prefixed names. Before, it used full IRIs.
+- `shex_ast`: dropped csv color format on shex validation ([#949](https://github.com/rudof-project/rudof/issues/949))
+- `shacl`: serializing a shapes graph writes its node expressions back, instead of dropping them and panicking on a composite `sh:targetNode` ([#868](https://github.com/rudof-project/rudof/issues/868)).
+- `shacl`: a target that cannot be resolved fails validation instead of being skipped ([#868](https://github.com/rudof-project/rudof/issues/868)).
+- `shacl`, `shex`, `prefixmap`: count characters, not bytes, for string length checks ([#963](https://github.com/rudof-project/rudof/issues/963))
+
+### Changed
+- `shex_validation`: ShEx validation errors are worded for users ([#965](https://github.com/rudof-project/rudof/issues/965)). For example, `:bea does not conform to :Person: property :name: expected exactly 1 value, found 0 (at @:Person~:name)` replaces `Candidate [...] rejected: predicate :name required cardinality {1, 1} but got 0`. An error explained by one line is shown in one line. A chain of lines that repeat that a node does not conform to a shape is shown as one line. A node with no values for a shape gets the triple constraints that it misses, instead of `No candidates to match`.
+- `rbe`, `shex_validation`: to name the triple constraint that fails, the match failures keep its component ([#965](https://github.com/rudof-project/rudof/issues/965)). Each entry of `MatchTableIter::failed_candidates` has the component, `RbeTable::cardinality_violations` returns the component of each violation, and `RbeTable` records the shape it belongs to (`owner`, `set_owner`). `NoMatchReason::ConditionFailed` and `NoMatchReason::CardinalityFailed` have a `constraint` field, and `ValidatorError::ClosedShapeWithRemainderPreds` has the `idx` of its shape.
+- `shex_ast`, `rudof_lib`, `rudof_cli`: the `details` result of ShEx validation is a table with a one-line `Summary` column, which replaces the `Details` column ([#965](https://github.com/rudof-project/rudof/issues/965)). A result that does not fit in its row is written in full below the table, and its lines are not wrapped. To write all the details in the table, as before, use `--details-layout table` in `shex-validate` and `validate`. In the library, use `SerializeShexValidationResultsBuilder::with_shex_details_layout` with `ShExDetailsLayout::Table`. `ResultShapeMap::as_table` and `ShExOperations::serialize_shex_validation_results` take the layout as a new argument.
+- `rudof_cli`: in `shex-validate`, `shacl-validate` and `validate`, `--validated-graph` is now `--visited`, and `--validated-graph-format` is now `--visited-format` ([#957](https://github.com/rudof-project/rudof/issues/957)). You can continue to use the old names.
+- `shacl`: a shape cycle that closes through a node expression is rejected when the schema compiles, not during validation ([#868](https://github.com/rudof-project/rudof/issues/868)).
+- `shacl`: `ShaclProcessor::before_validation` takes `&mut dyn Engine`, and `Engine::focus_nodes` is gone: a target is resolved by the shape, which an engine no longer has to implement ([#868](https://github.com/rudof-project/rudof/issues/868)).
+- `rudof_rdf` no longer compiles oxigraph's HTTP client unless its `http-client` feature is on, so a crate linking `rudof_rdf`, `sparql_service`, `shacl` or `rudof_lib` makes no `SERVICE` requests and keeps the client out of every oxigraph in its build. Without the feature, `SERVICE` in a query against in-memory data is refused ([#918](https://github.com/rudof-project/rudof/issues/918)).
 
 ## 0.3.39
 ### Added
@@ -313,7 +424,7 @@ This ChangeLog follows the [Keep a ChangeLog guidelines](https://keepachangelog.
 ### Changed
 ### Removed
 
-## 0.3.18 
+## 0.3.18
 ### Fixed
 
 Fix release/artifact builds broken by the lbug dependency
@@ -402,7 +513,7 @@ The comments below gather changes between 0.3.14 and 0.3.17.
 ## 0.3.10
 ### Added
 - `prefixes` functionality added to shell so one can interatively manage default prefix declarations adding new ones, removing new ones or changing existing ones.
-- Handling multiline input in the shell so it is possible to use the shell to define data, queries or shapes that require multiple lines. 
+- Handling multiline input in the shell so it is possible to use the shell to define data, queries or shapes that require multiple lines.
 
 ### Fixed
 - Fixes issue #730: exponential ShEx validation time on nested/chained shapes. `Engine::prove` now memoizes `(node, shape)` proof results across recursive calls, so each pair is proved at most once instead of once per path. Proofs that assumed a pair still being proved higher up the recursion stack are excluded from the cache, so validation results are unchanged.
@@ -413,7 +524,7 @@ The comments below gather changes between 0.3.14 and 0.3.17.
 
 ### Removed
 
-## 0.3.9 
+## 0.3.9
 
 ### Added
 - Added `rudof shell`, an interactive REPL that keeps loaded data/schema/etc. across commands, with `endpoint` and `reset` built-in commands.
@@ -452,7 +563,7 @@ The comments below gather changes between 0.3.14 and 0.3.17.
 - Fixed ShEx validation output (#733, #734)
 - Fixes non-deterministic behavior of SHACL negative cycles detection (#735)
 ### Changed
-- Solves issue #721. Change the behaviour with recursive shapes in SHACL to give an error. 
+- Solves issue #721. Change the behaviour with recursive shapes in SHACL to give an error.
   In the future we should attempt recursive shapes with non-negative cycles and use least-fixpoint semantics as suggested in the paper.
 
 ### Removed
@@ -518,7 +629,7 @@ Tests for stats on rudof_generate and upgrade stats.json with the information of
 
 ## v0.2.19
 ### Added
-- #624: Allow prefixes when converting to turtle issue 
+- #624: Allow prefixes when converting to turtle issue
 - #645: Implement ^ inverse in ShEx validator
 - #635: Add IriNormalizationMode with lax/strict parsing
 - #585: Implement the inverval algorithm for optimal RBE checking
@@ -557,7 +668,7 @@ Tests for stats on rudof_generate and upgrade stats.json with the information of
 ### Fixed
 - Solves issue #584 by changing `InputSpec` and allowing three different behaviours:
     - Function `InputSpec::str(...)` can be used to create a plain string
-    - Function `parse_from_str` can be used to get an `InputSpec` from a string. It has a new parameter `allow_plain_str` which if `false` will complain if the file doesn't exist, and if `true` allows a plain string. 
+    - Function `parse_from_str` can be used to get an `InputSpec` from a string. It has a new parameter `allow_plain_str` which if `false` will complain if the file doesn't exist, and if `true` allows a plain string.
     - Implements `FromStr` assuming but not allowing plain strings to avoid confusing errors.
 
 ## v0.2.15
@@ -577,7 +688,7 @@ Tests for stats on rudof_generate and upgrade stats.json with the information of
 - Problem with MCP panicking, issue #604
 
 ### Changed
-- Unified `shacl_ast`, `shacl_ir`, `shacl_rdf` and `shacl_validation` crates into a single `shacl` crate 
+- Unified `shacl_ast`, `shacl_ir`, `shacl_rdf` and `shacl_validation` crates into a single `shacl` crate
 
 ## v0.2.12
 
@@ -638,10 +749,10 @@ Tests for stats on rudof_generate and upgrade stats.json with the information of
 - Added support to visualizing more comples Shapes wihch can have references in ShEx and DCTAP
 
 ### Fixed
-- Small error in DCTAP with prefix maps in value shapes 
+- Small error in DCTAP with prefix maps in value shapes
 - Removed 2 unwraps in convert that panicked when the formats to convert to ShEx were wrong
 
-## v0.2.7 
+## v0.2.7
 
 ### Fixed
 - Removed unneeded dependency on `rust_decimal_macros` from `rudof_rdf`
@@ -667,7 +778,7 @@ Also fixed an issue related #516 to remove an openssl dependency.
 
 ## v0.2.5
 
-### Fixed 
+### Fixed
 
 Repaires Jobs for macos publishing
 
@@ -691,7 +802,7 @@ Change in docker publishing artifact so it works. Issue: https://github.com/rudo
 ### Changed
 - Shapemaps allow an optional trailing comma instead, [issue 501](https://github.com/rudof-project/rudof/issues/501)
 
-## v0.2.0 
+## v0.2.0
 
 We created a new minor release 0.2.0 to reset the number (0.1.149) and to reflect that this is the first release contains several contributions from 2 new core developers: @samuel-bustamante and @algarfer
 

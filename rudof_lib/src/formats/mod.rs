@@ -10,6 +10,7 @@ mod pg_db;
 mod pgschema;
 mod query;
 mod rdf_config;
+mod rules;
 mod service;
 mod shacl;
 mod shapemap;
@@ -29,9 +30,14 @@ pub use pg_db::*;
 pub use pgschema::*;
 pub use query::*;
 pub use rdf_config::*;
+pub use rules::*;
 pub use service::*;
 pub use shacl::*;
 pub use shapemap::*;
 pub use shex::*;
 pub use url_spec::*;
 pub use validation::*;
+
+/// The engine that draws diagrams: images (PlantUML, GraphViz) or interactive HTML pages (D3,
+/// Cytoscape.js, JointJS).
+pub use rudof_viz::VizEngine;

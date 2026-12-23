@@ -40,15 +40,17 @@ use crate::{
             LoadSparqlQueryBuilder, ResetQueryResultsBuilder, ResetSparqlQueryBuilder, RunQueryBuilder,
             SerializeQueryResultsBuilder, SerializeSparqlQueryBuilder,
         },
+        rules::builders::{InferBuilder, LoadRulesBuilder, ResetRulesBuilder, SerializeInferenceBuilder},
         shacl::builders::{
-            LoadShaclShapesBuilder, ResetShaclBuilder, ResetShaclShapesBuilder, SerializeShaclShapesBuilder,
-            SerializeShaclValidationResultsBuilder, ValidateShaclBuilder,
+            InferShaclBuilder, LoadShaclShapesBuilder, ResetShaclBuilder, ResetShaclShapesBuilder,
+            SerializeShaclInferenceBuilder, SerializeShaclShapesBuilder, SerializeShaclValidationResultsBuilder,
+            ValidateShaclBuilder,
         },
         shex::builders::{
-            AddNodeShapeToShapemapBuilder, CheckShexSchemaBuilder, CompileShexSchemaToFileBuilder, LoadShapemapBuilder,
-            LoadShexSchemaBuilder, LoadShexSchemaPrecompiledBuilder, ResetShapemapBuilder, ResetShexBuilder,
-            ResetShexSchemaBuilder, SerializeShapemapBuilder, SerializeShexSchemaBuilder,
-            SerializeShexValidationResultsBuilder, ValidateShexBuilder,
+            AddNodeShapeToShapemapBuilder, CheckShexSchemaBuilder, CompileShexSchemaToFileBuilder,
+            EvaluateShExPathBuilder, LoadShapemapBuilder, LoadShexSchemaBuilder, LoadShexSchemaPrecompiledBuilder,
+            ResetShapemapBuilder, ResetShexBuilder, ResetShexSchemaBuilder, SerializeShapemapBuilder,
+            SerializeShexSchemaBuilder, SerializeShexValidationResultsBuilder, ValidateShexBuilder,
         },
     },
     errors::{RudofError, ShExError},
@@ -73,6 +75,10 @@ use prefixmap::PrefixMap;
 #[cfg(feature = "rdf-config")]
 use rdf_config::RdfConfigModel;
 use rudof_rdf::rdf_core::query::SparqlQuery;
+#[cfg(any(not(target_family = "wasm"), feature = "jspi"))]
+use rudof_rdf::rdf_impl::OxigraphEndpoint;
+use rudof_rdf_sink::RdfSink;
+use rudof_rl::RuleSetIR;
 use serde::Serialize;
 use shacl::ir::IRSchema;
 use shacl::validator::report::ValidationReport;
@@ -85,7 +91,6 @@ use shex_ast::{Schema as ShExSchema, ir::map_state::MapState};
 use shex_validation::Validator as ShExValidator;
 use sparql_service::ServiceDescription;
 use std::io;
-#[cfg(all(feature = "pg-db", not(target_family = "wasm")))]
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -209,6 +214,9 @@ pub struct Rudof {
     /// Current map state for ShEx validation used by Map Semantic Actions and materialize option
     pub(crate) map_state: Option<MapState>,
 
+    /// Current SPARQL 1.2 RL rule set, compiled
+    pub(crate) rules: Option<RuleSetIR>,
+
     /// Open staging frames, innermost last. Empty when nothing is staged: every
     /// change to `data` is then applied for good, as it was before staging existed.
     pub(crate) staging: Vec<StagingFrame>,
@@ -267,7 +275,7 @@ impl Rudof {
     /// Use [`Self::list_external_resolvers`] to enumerate the built-in kinds.
     pub fn add_external_resolver(&mut self, spec: &str) -> Result<()> {
         let resolver = resolver_from_spec(spec).map_err(|e| ShExError::InvalidExternalResolverSpec {
-            spec: spec.to_string(),
+            spec: spec.to_owned(),
             error: e.to_string(),
         })?;
         let vc = self
@@ -318,7 +326,7 @@ impl Rudof {
     ///
     /// # Parameters
     /// - `path`: filesystem path to the JSON-encoded MapState file.
-    pub fn load_map_state<'a>(&'a mut self, path: &'a std::path::Path) -> LoadMapStateBuilder<'a> {
+    pub fn load_map_state<'a>(&'a mut self, path: &'a Path) -> LoadMapStateBuilder<'a> {
         LoadMapStateBuilder::new(self, path)
     }
 
@@ -333,6 +341,46 @@ impl Rudof {
     /// - `writer`: output target for the serialized RDF graph.
     pub fn materialize<'a, W: io::Write>(&'a self, writer: &'a mut W) -> MaterializeBuilder<'a, W> {
         MaterializeBuilder::new(self, writer)
+    }
+
+    // ========================================================================
+    // RulesOperations methods
+    // ========================================================================
+
+    /// Returns a `LoadRulesBuilder` to load and compile a SPARQL 1.2 RL rule set.
+    ///
+    /// # Parameters
+    /// - `rules`: input specification of the rule set.
+    pub fn load_rules<'a>(&'a mut self, rules: &'a InputSpec) -> LoadRulesBuilder<'a> {
+        LoadRulesBuilder::new(self, rules)
+    }
+
+    /// Returns an `InferBuilder` that applies the loaded rule set to the loaded data and
+    /// pushes the inferred triples into `sink`.
+    ///
+    /// # Parameters
+    /// - `sink`: destination of the inferred triples. The caller finishes it.
+    pub fn infer<'a>(&'a self, sink: &'a mut dyn RdfSink) -> InferBuilder<'a> {
+        InferBuilder::new(self, sink)
+    }
+
+    /// Returns a `SerializeInferenceBuilder` that infers the triples like [`Self::infer`] and
+    /// writes them to `writer` in an RDF format.
+    ///
+    /// # Parameters
+    /// - `writer`: output target for the inferred triples.
+    pub fn serialize_inference<'a, W: io::Write>(&'a self, writer: &'a mut W) -> SerializeInferenceBuilder<'a, W> {
+        SerializeInferenceBuilder::new(self, writer)
+    }
+
+    /// Returns a `ResetRulesBuilder` that forgets the loaded rule set.
+    pub fn reset_rules<'a>(&'a mut self) -> ResetRulesBuilder<'a> {
+        ResetRulesBuilder::new(self)
+    }
+
+    /// Whether a rule set is loaded.
+    pub fn has_rules(&self) -> bool {
+        self.rules.is_some()
     }
 
     /// Returns a `ResetDataBuilder` to clear loaded data from `Rudof`.
@@ -504,8 +552,12 @@ impl Rudof {
     /// retries included, since the endpoint was selected.
     pub fn endpoint_request_count(&self) -> u64 {
         #[cfg(any(not(target_family = "wasm"), feature = "jspi"))]
-        if let Some(crate::types::Data::RDFData(rdf_data)) = self.data.as_ref() {
-            return rdf_data.use_endpoints().values().map(|e| e.request_count()).sum();
+        if let Some(Data::RDFData(rdf_data)) = self.data.as_ref() {
+            return rdf_data
+                .use_endpoints()
+                .values()
+                .map(OxigraphEndpoint::request_count)
+                .sum();
         }
         0
     }
@@ -625,6 +677,15 @@ impl Rudof {
         ResetShexSchemaBuilder::new(self)
     }
 
+    /// Returns an `EvaluateShExPathBuilder` that evaluates a
+    /// [ShExPath](https://shexspec.github.io/spec/ShExPath) against the loaded ShEx schema.
+    ///
+    /// # Parameters
+    /// - `path`: the ShExPath to evaluate, written with the prefixes and base of the schema.
+    pub fn evaluate_shex_path<'a>(&'a self, path: &'a str) -> EvaluateShExPathBuilder<'a> {
+        EvaluateShExPathBuilder::new(self, path)
+    }
+
     /// Returns a `CompileShexSchemaToFileBuilder` that writes the currently loaded
     /// ShEx `SchemaIR` to `writer` as a precompiled cache.
     ///
@@ -734,6 +795,27 @@ impl Rudof {
     /// Returns a `ResetShaclShapesBuilder` to clear loaded SHACL shapes.
     pub fn reset_shacl_shapes<'a>(&'a mut self) -> ResetShaclShapesBuilder<'a> {
         ResetShaclShapesBuilder::new(self)
+    }
+
+    /// Returns an `InferShaclBuilder` that executes the SHACL 1.2 inference rules of the loaded
+    /// shapes on the loaded data and pushes the inferred triples into `sink`.
+    ///
+    /// # Parameters
+    /// - `sink`: destination of the inferred triples. The caller finishes it.
+    pub fn infer_shacl<'a>(&'a self, sink: &'a mut dyn RdfSink) -> InferShaclBuilder<'a> {
+        InferShaclBuilder::new(self, sink)
+    }
+
+    /// Returns a `SerializeShaclInferenceBuilder` that infers the triples like
+    /// [`Self::infer_shacl`] and writes them to `writer` in an RDF format.
+    ///
+    /// # Parameters
+    /// - `writer`: output target for the inferred triples.
+    pub fn serialize_shacl_inference<'a, W: io::Write>(
+        &'a self,
+        writer: &'a mut W,
+    ) -> SerializeShaclInferenceBuilder<'a, W> {
+        SerializeShaclInferenceBuilder::new(self, writer)
     }
 
     /// Returns a `ValidateShaclBuilder` to perform SHACL validation on the

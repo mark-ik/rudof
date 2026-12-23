@@ -1,4 +1,5 @@
 mod concat;
+mod conforms_to_shape;
 mod count;
 mod distinct;
 mod empty;
@@ -20,6 +21,7 @@ mod offset;
 mod order_by;
 mod path_values;
 mod remove;
+mod sparql;
 mod sum;
 mod var;
 

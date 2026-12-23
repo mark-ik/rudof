@@ -21,6 +21,8 @@ pub struct ValidationResult {
     path: Option<SHACLPath>,
     value: Option<Object>,
     source: Option<Object>,
+    /// The constraint the result comes from, serialized as `sh:sourceConstraint`: the node a
+    /// `sh:expression` is written on, or the shape a `sh:nodeByExpression` produced.
     source_constraint: Option<Object>,
     /// Nested results that caused this one, serialized as `sh:detail`
     /// (e.g. the violations that made a value node fail its `sh:node` shape).
@@ -44,38 +46,40 @@ impl ValidationResult {
         }
     }
 
+    #[must_use]
     pub fn with_path(mut self, path: Option<SHACLPath>) -> Self {
         self.path = path;
         self
     }
 
+    #[must_use]
     pub fn with_value(mut self, value: Option<Object>) -> Self {
         self.value = value;
         self
     }
+    #[must_use]
     pub fn with_source(mut self, source: Option<Object>) -> Self {
         self.source = source;
         self
     }
+    #[must_use]
+    pub fn with_source_constraint(mut self, source_constraint: Option<Object>) -> Self {
+        self.source_constraint = source_constraint;
+        self
+    }
+    #[must_use]
     pub fn with_details(mut self, details: Vec<ValidationResult>) -> Self {
         self.details = details;
         self
     }
 
-    pub fn with_source_constraint(mut self, constraint: Option<Object>) -> Self {
-        self.source_constraint = constraint;
-        self
-    }
-
-    pub fn source_constraint(&self) -> Option<&Object> {
-        self.source_constraint.as_ref()
-    }
-
     /// The same result without its nested `sh:detail` results, at any depth.
+    #[must_use]
     pub fn without_details(mut self) -> Self {
         self.details.clear();
         self
     }
+    #[must_use]
     pub fn with_message(mut self, message: MessageMap) -> Self {
         self.message = message;
         self
@@ -95,6 +99,10 @@ impl ValidationResult {
 
     pub fn source(&self) -> Option<&Object> {
         self.source.as_ref()
+    }
+
+    pub fn source_constraint(&self) -> Option<&Object> {
+        self.source_constraint.as_ref()
     }
 
     pub fn value(&self) -> Option<&Object> {
@@ -131,20 +139,20 @@ impl ValidationResult {
         let focus_node = store
             .object_for(validation_result, &ShaclVocab::sh_focus_node().into())?
             .ok_or(ValidationError::MissingRequiredField(
-                ShaclVocab::SH_FOCUS_NODE.to_string(),
+                ShaclVocab::SH_FOCUS_NODE.to_owned(),
             ))?;
 
         let severity = match store.object_for(validation_result, &ShaclVocab::sh_result_severity().into())? {
             Some(Object::Iri(severity)) => (&severity).into(),
             Some(other) => {
                 return Err(ValidationError::InvalidIriValue {
-                    field: ShaclVocab::SH_SEVERITY.to_string(),
+                    field: ShaclVocab::SH_SEVERITY.to_owned(),
                     value: other.to_string(),
                 });
             },
             None => {
                 return Err(ValidationError::MissingRequiredField(
-                    ShaclVocab::SH_SEVERITY.to_string(),
+                    ShaclVocab::SH_SEVERITY.to_owned(),
                 ));
             },
         };
@@ -152,7 +160,7 @@ impl ValidationResult {
         let constraint_component = store
             .object_for(validation_result, &ShaclVocab::sh_source_constraint_component().into())?
             .ok_or(ValidationError::MissingRequiredField(
-                ShaclVocab::SH_SOURCE_CONSTRAINT_COMPONENT.to_string(),
+                ShaclVocab::SH_SOURCE_CONSTRAINT_COMPONENT.to_owned(),
             ))?;
 
         // Process the optional fields
@@ -213,8 +221,9 @@ impl ValidationResult {
                 .add_triple(report_node.clone(), ShaclVocab::sh_source_shape(), term)
                 .map_err(error_mapper::<RDF>("Error adding source to validation result"))?;
         }
-        if let Some(constraint) = &self.source_constraint {
-            let term: RDF::Term = constraint.clone().into();
+
+        if let Some(source_constraint) = &self.source_constraint {
+            let term: RDF::Term = source_constraint.clone().into();
             writer
                 .add_triple(report_node.clone(), ShaclVocab::sh_source_constraint(), term)
                 .map_err(error_mapper::<RDF>(
@@ -247,7 +256,7 @@ impl ValidationResult {
                 .add_triple(report_node.clone(), ShaclVocab::sh_detail(), detail_node.clone())
                 .map_err(error_mapper::<RDF>("Error adding detail to validation result"))?;
             let detail_subject = RDF::Subject::try_from(detail_node)
-                .map_err(|_| ValidationError::CastError("term".to_string(), "subject".to_string()))?;
+                .map_err(|_| ValidationError::CastError("term".to_owned(), "subject".to_owned()))?;
             detail.to_rdf(writer, detail_subject)?;
         }
 
@@ -281,7 +290,6 @@ impl PartialEq for ValidationResult {
             && self.path == other.path
             && self.value == other.value
             && self.source == other.source
-            && self.source_constraint == other.source_constraint
             && self.details == other.details
     }
 }
@@ -294,7 +302,6 @@ impl Hash for ValidationResult {
         self.path.hash(state);
         self.value.hash(state);
         self.source.hash(state);
-        self.source_constraint.hash(state);
         self.details.hash(state);
     }
 }

@@ -6,7 +6,8 @@ use crate::{
     api::shex::implementations::serialize_shex_validation_results::serialize_shex_validation_results,
     api::shex::implementations::validate_shex::validate_shex,
     formats::{
-        DataFormat, InputSpec, ResultShExValidationFormat, ShExFormat, ShExValidationSortByMode, ShapeMapFormat,
+        DataFormat, InputSpec, ResultShExValidationFormat, ShExDetailsLayout, ShExFormat, ShExValidationSortByMode,
+        ShapeMapFormat,
     },
 };
 use regex::Regex;
@@ -21,7 +22,7 @@ fn serialize_validation_results_to_string(
 ) -> String {
     let mut buffer = Vec::new();
 
-    serialize_shex_validation_results(rudof, sort_order.as_ref(), format.as_ref(), &mut buffer).unwrap();
+    serialize_shex_validation_results(rudof, sort_order.as_ref(), format.as_ref(), None, &mut buffer).unwrap();
 
     String::from_utf8(buffer).unwrap()
 }
@@ -82,7 +83,7 @@ fn test_validate_shex_success() {
     .unwrap();
 
     // Validate
-    validate_shex(&mut rudof, None).unwrap();
+    validate_shex(&mut rudof, None, None, None).unwrap();
 
     assert!(rudof.shex_validation_results.is_some());
 
@@ -93,10 +94,7 @@ fn test_validate_shex_success() {
 
     assert!(re.is_match(&serialized));
 
-    println!(
-        "\n===== test_validate_shex_success =====\n{}============================================",
-        serialized
-    );
+    println!("\n===== test_validate_shex_success =====\n{serialized}============================================");
 }
 
 #[test]
@@ -104,7 +102,7 @@ fn test_validate_shex_no_data_error() {
     let mut rudof = Rudof::new(RudofConfig::default());
 
     // Try to validate without data
-    let result = validate_shex(&mut rudof, None);
+    let result = validate_shex(&mut rudof, None, None, None);
 
     assert!(result.is_err());
 }
@@ -133,7 +131,7 @@ fn test_validate_shex_no_schema_error() {
     .unwrap();
 
     // Try to validate without schema
-    let result = validate_shex(&mut rudof, None);
+    let result = validate_shex(&mut rudof, None, None, None);
 
     assert!(result.is_err());
 }
@@ -170,7 +168,7 @@ fn test_validate_shex_no_shapemap_error() {
     load_shex_schema(&mut rudof, &schema, Some(&ShExFormat::ShExC), None, None).unwrap();
 
     // Try to validate without shapemap
-    let result = validate_shex(&mut rudof, None);
+    let result = validate_shex(&mut rudof, None, None, None);
 
     assert!(result.is_err());
 }
@@ -217,7 +215,7 @@ fn test_validate_shex_validation_failure() {
     load_shapemap(&mut rudof, &shapemap, Some(&ShapeMapFormat::Compact), None, None).unwrap();
 
     // Validate - should succeed but with validation failure result
-    validate_shex(&mut rudof, None).unwrap();
+    validate_shex(&mut rudof, None, None, None).unwrap();
 
     assert!(rudof.shex_validation_results.is_some());
 
@@ -225,8 +223,7 @@ fn test_validate_shex_validation_failure() {
         serialize_validation_results_to_string(&mut rudof, None, Some(ResultShExValidationFormat::Compact));
 
     println!(
-        "\n===== test_validate_shex_validation_failure =====\n{}============================================",
-        serialized
+        "\n===== test_validate_shex_validation_failure =====\n{serialized}============================================"
     );
 }
 
@@ -269,7 +266,7 @@ fn test_serialize_validation_results_compact() {
 
     load_shapemap(&mut rudof, &shapemap, Some(&ShapeMapFormat::Compact), None, None).unwrap();
 
-    validate_shex(&mut rudof, None).unwrap();
+    validate_shex(&mut rudof, None, None, None).unwrap();
 
     // Test compact format
     let serialized =
@@ -280,8 +277,7 @@ fn test_serialize_validation_results_compact() {
     assert!(re.is_match(&serialized));
 
     println!(
-        "\n===== test_serialize_validation_results_compact =====\n{}============================================",
-        serialized
+        "\n===== test_serialize_validation_results_compact =====\n{serialized}============================================"
     );
 }
 
@@ -324,17 +320,16 @@ fn test_serialize_validation_results_json() {
 
     load_shapemap(&mut rudof, &shapemap, Some(&ShapeMapFormat::Compact), None, None).unwrap();
 
-    validate_shex(&mut rudof, None).unwrap();
+    validate_shex(&mut rudof, None, None, None).unwrap();
 
     // Test JSON format
     let serialized = serialize_validation_results_to_string(&mut rudof, None, Some(ResultShExValidationFormat::Json));
 
-    assert!(serialized.contains("{"));
-    assert!(serialized.contains("}"));
+    assert!(serialized.contains('{'));
+    assert!(serialized.contains('}'));
 
     println!(
-        "\n===== test_serialize_validation_results_json =====\n{}============================================",
-        serialized
+        "\n===== test_serialize_validation_results_json =====\n{serialized}============================================"
     );
 }
 
@@ -377,17 +372,16 @@ fn test_serialize_validation_results_csv() {
 
     load_shapemap(&mut rudof, &shapemap, Some(&ShapeMapFormat::Compact), None, None).unwrap();
 
-    validate_shex(&mut rudof, None).unwrap();
+    validate_shex(&mut rudof, None, None, None).unwrap();
 
     // Test CSV format
     let serialized = serialize_validation_results_to_string(&mut rudof, None, Some(ResultShExValidationFormat::Csv));
 
     // CSV should have comma-separated values
-    assert!(serialized.contains(","));
+    assert!(serialized.contains(','));
 
     println!(
-        "\n===== test_serialize_validation_results_csv =====\n{}============================================",
-        serialized
+        "\n===== test_serialize_validation_results_csv =====\n{serialized}============================================"
     );
 }
 
@@ -430,19 +424,18 @@ fn test_serialize_validation_results_details() {
 
     load_shapemap(&mut rudof, &shapemap, Some(&ShapeMapFormat::Compact), None, None).unwrap();
 
-    validate_shex(&mut rudof, None).unwrap();
+    validate_shex(&mut rudof, None, None, None).unwrap();
 
     // Test details format
     let serialized =
         serialize_validation_results_to_string(&mut rudof, None, Some(ResultShExValidationFormat::Details));
 
-    let re = Regex::new(r"(?m)^│\s+Node\s+│\s+Shape\s+│\s+Status\s+│\s+Details\s+│$").unwrap();
+    let re = Regex::new(r"(?m)^│\s+Node\s+│\s+Shape\s+│\s+Status\s+│\s+Summary\s+│$").unwrap();
 
     assert!(re.is_match(&serialized));
 
     println!(
-        "\n===== test_serialize_validation_results_details =====\n{}============================================",
-        serialized
+        "\n===== test_serialize_validation_results_details =====\n{serialized}============================================"
     );
 }
 
@@ -452,10 +445,82 @@ fn test_serialize_validation_results_no_results_error() {
 
     let mut buffer = Vec::new();
 
-    let result =
-        serialize_shex_validation_results(&rudof, None, Some(&ResultShExValidationFormat::Compact), &mut buffer);
+    let result = serialize_shex_validation_results(
+        &rudof,
+        None,
+        Some(&ResultShExValidationFormat::Compact),
+        None,
+        &mut buffer,
+    );
 
     assert!(result.is_err());
+}
+
+/// A rudof that has validated `ex:alice`, who has no `ex:age`, against `ex:PersonShape`, and the
+/// results in the `details` format with `layout`.
+fn details_of_alice_without_age(layout: ShExDetailsLayout) -> String {
+    let mut rudof = Rudof::new(RudofConfig::default());
+    let data = InputSpec::str(
+        r#"PREFIX ex: <http://example.org/>
+           ex:alice ex:name "Alice" ."#,
+    );
+    load_data(
+        &mut rudof,
+        Some(&[data]),
+        Some(&DataFormat::Turtle),
+        None,
+        None,
+        None,
+        None,
+        None,
+        EndpointStrategy::default(),
+    )
+    .unwrap();
+    let schema = InputSpec::str(
+        r#"PREFIX ex: <http://example.org/>
+           PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+           ex:PersonShape {
+             ex:name xsd:string ;
+             ex:age xsd:integer
+           }"#,
+    );
+    load_shex_schema(&mut rudof, &schema, Some(&ShExFormat::ShExC), None, None).unwrap();
+    let shapemap = InputSpec::str(r#"ex:alice@ex:PersonShape"#);
+    load_shapemap(&mut rudof, &shapemap, Some(&ShapeMapFormat::Compact), None, None).unwrap();
+    validate_shex(&mut rudof, None, None, None).unwrap();
+
+    let mut buffer = Vec::new();
+    serialize_shex_validation_results(
+        &rudof,
+        None,
+        Some(&ResultShExValidationFormat::Details),
+        Some(&layout),
+        &mut buffer,
+    )
+    .unwrap();
+    String::from_utf8(buffer).unwrap()
+}
+
+#[test]
+fn test_serialize_validation_results_details_below_the_table() {
+    let serialized = details_of_alice_without_age(ShExDetailsLayout::Below);
+    let header = Regex::new(r"(?m)^│\s+Node\s+│\s+Shape\s+│\s+Status\s+│\s+Summary\s+│$").unwrap();
+    assert!(header.is_match(&serialized), "{serialized}");
+    // The details are written below the table, each in one line, with the ShExPath whole.
+    assert!(
+        serialized.contains("\n  ex:alice does not conform to ex:PersonShape"),
+        "{serialized}"
+    );
+    assert!(serialized.contains("@ex:PersonShape~ex:age"), "{serialized}");
+}
+
+#[test]
+fn test_serialize_validation_results_details_in_the_table() {
+    let serialized = details_of_alice_without_age(ShExDetailsLayout::Table);
+    let header = Regex::new(r"(?m)^│\s+Node\s+│\s+Shape\s+│\s+Status\s+│\s+Details\s+│$").unwrap();
+    assert!(header.is_match(&serialized), "{serialized}");
+    // Nothing is written below the table: it ends the output.
+    assert!(serialized.trim_end().ends_with('╯'), "{serialized}");
 }
 
 #[test]
@@ -505,7 +570,7 @@ fn test_validate_shex_multiple_nodes() {
     load_shapemap(&mut rudof, &shapemap, Some(&ShapeMapFormat::Compact), None, None).unwrap();
 
     // Validate
-    validate_shex(&mut rudof, None).unwrap();
+    validate_shex(&mut rudof, None, None, None).unwrap();
 
     assert!(rudof.shex_validation_results.is_some());
 
@@ -517,8 +582,7 @@ fn test_validate_shex_multiple_nodes() {
     assert!(re.is_match(&serialized));
 
     println!(
-        "\n===== test_validate_shex_multiple_nodes =====\n{}============================================",
-        serialized
+        "\n===== test_validate_shex_multiple_nodes =====\n{serialized}============================================"
     );
 }
 
@@ -568,7 +632,7 @@ fn test_validate_shex_iri_pattern_with_base_schema() {
     )
     .unwrap();
 
-    validate_shex(&mut rudof, None).unwrap();
+    validate_shex(&mut rudof, None, None, None).unwrap();
     let serialized =
         serialize_validation_results_to_string(&mut rudof, None, Some(ResultShExValidationFormat::Compact));
     assert!(
@@ -607,7 +671,7 @@ fn test_validate_shex_bnode_focus_in_shapemap() {
     let shapemap = InputSpec::str(r#"_:abcd@<http://a.example/S1>"#);
     load_shapemap(&mut rudof, &shapemap, Some(&ShapeMapFormat::Compact), None, None).unwrap();
 
-    validate_shex(&mut rudof, None).unwrap();
+    validate_shex(&mut rudof, None, None, None).unwrap();
     let serialized =
         serialize_validation_results_to_string(&mut rudof, None, Some(ResultShExValidationFormat::Compact));
     assert!(
@@ -698,7 +762,7 @@ fn validate_shapemap_against_mock_endpoint(limits: rudof_rdf::rdf_core::Endpoint
     )
     .unwrap();
 
-    validate_shex(&mut rudof, None).unwrap();
+    validate_shex(&mut rudof, None, None, None).unwrap();
 
     let results = rudof.shex_validation_results.as_ref().unwrap();
     let mut seen = 0;
@@ -828,7 +892,7 @@ fn validate_instance_of_class_with_superclasses(shape: &str) -> (bool, u64) {
     )
     .unwrap();
 
-    validate_shex(&mut rudof, None).unwrap();
+    validate_shex(&mut rudof, None, None, None).unwrap();
 
     let results = rudof.shex_validation_results.as_ref().unwrap();
     let (_, _, status) = results.iter().next().unwrap();
@@ -884,9 +948,184 @@ fn test_validate_shex_read_sink_is_removed_after_the_run() {
     .unwrap();
 
     let sink = Arc::new(Mutex::new(GraphSink::new(OxigraphInMemory::new())));
-    validate_shex(&mut rudof, Some(TriplesSink::new(sink.clone()))).unwrap();
+    validate_shex(&mut rudof, Some(TriplesSink::new(sink.clone())), None, None).unwrap();
     assert_eq!(sink.lock().unwrap().report().triples, 2);
 
-    validate_shex(&mut rudof, None).unwrap();
+    validate_shex(&mut rudof, None, None, None).unwrap();
     assert_eq!(sink.lock().unwrap().report().triples, 2);
+}
+
+/// Issue #957: the valid sink gets only the triples of the conformant pairs,
+/// the read sink every triple the validation read.
+#[test]
+fn test_validate_shex_valid_sink_keeps_only_the_valid_triples() {
+    use rudof_rdf::rdf_impl::OxigraphInMemory;
+    use rudof_rdf_sink::TriplesSink;
+    use rudof_rdf_sink::{GraphSink, RdfSink};
+    use std::sync::{Arc, Mutex};
+
+    let mut rudof = Rudof::new(RudofConfig::default());
+    let data = InputSpec::str(
+        r#"<alice> <name> "Alice" ; <email> "alice@example.org" .
+           <bob> <name> "Robert", "Bob" ; <email> "bob@example.org" ."#,
+    );
+    load_data(
+        &mut rudof,
+        Some(&[data]),
+        Some(&DataFormat::Turtle),
+        Some("http://example.org/"),
+        None,
+        None,
+        None,
+        None,
+        EndpointStrategy::default(),
+    )
+    .unwrap();
+    let schema = InputSpec::str(
+        r#"prefix xsd: <http://www.w3.org/2001/XMLSchema#>
+           <Person> { <name> xsd:string }"#,
+    );
+    load_shex_schema(
+        &mut rudof,
+        &schema,
+        Some(&ShExFormat::ShExC),
+        Some("http://example.org/"),
+        None,
+    )
+    .unwrap();
+    let shapemap = InputSpec::str(r#"<alice>@<Person>, <bob>@<Person>"#);
+    load_shapemap(
+        &mut rudof,
+        &shapemap,
+        Some(&ShapeMapFormat::Compact),
+        Some("http://example.org/"),
+        Some("http://example.org/"),
+    )
+    .unwrap();
+
+    let read = Arc::new(Mutex::new(GraphSink::new(OxigraphInMemory::new())));
+    let valid = Arc::new(Mutex::new(GraphSink::new(OxigraphInMemory::new())));
+    let invalid = Arc::new(Mutex::new(GraphSink::new(OxigraphInMemory::new())));
+    validate_shex(
+        &mut rudof,
+        Some(TriplesSink::new(read.clone())),
+        Some(TriplesSink::new(valid.clone())),
+        Some(TriplesSink::new(invalid.clone())),
+    )
+    .unwrap();
+    let triples = |sink: &Arc<Mutex<GraphSink>>| {
+        let mut ts: Vec<String> = sink.lock().unwrap().graph().quads().map(|q| q.to_string()).collect();
+        ts.sort();
+        ts
+    };
+    assert_eq!(
+        triples(&valid),
+        vec![r#"<http://example.org/alice> <http://example.org/name> "Alice""#]
+    );
+    assert_eq!(
+        triples(&invalid),
+        vec![
+            r#"<http://example.org/bob> <http://example.org/name> "Bob""#,
+            r#"<http://example.org/bob> <http://example.org/name> "Robert""#,
+        ]
+    );
+    assert_eq!(triples(&read).len(), 3);
+
+    // Removed after the run, as the read sink is.
+    validate_shex(&mut rudof, None, None, None).unwrap();
+    assert_eq!(valid.lock().unwrap().report().triples, 1);
+}
+
+/// The read, valid and invalid sinks against a SPARQL endpoint, Wikidata style:
+/// a named endpoint with its own prefix map, `wdt:P31` values and an `EXTRA`
+/// predicate. `wd:Q42` conforms through `wd:Q5`; `wd:Q7` does not.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn test_validate_shex_sinks_against_an_endpoint() {
+    use rudof_rdf::rdf_core::BuildRDF;
+    use rudof_rdf::rdf_impl::OxigraphInMemory;
+    use rudof_rdf_sink::{GraphSink, TriplesSink};
+    use std::str::FromStr;
+    use std::sync::{Arc, Mutex};
+
+    let wd = |local: &str| format!("http://www.wikidata.org/entity/{local}");
+    let p31 = "http://www.wikidata.org/prop/direct/P31".to_owned();
+    let url = serve_triples_endpoint(vec![
+        (wd("Q42"), p31.clone(), wd("Q5")),
+        (wd("Q42"), p31.clone(), wd("Q999")),
+        (wd("Q7"), p31.clone(), wd("Q999")),
+    ]);
+    let config = RudofConfig::from_str(&format!(
+        r#"
+[rdf.endpoints.mockdata]
+name = "MockData"
+query_url = "{url}"
+
+[rdf.endpoints.mockdata.prefixmap]
+wd = "http://www.wikidata.org/entity/"
+wdt = "http://www.wikidata.org/prop/direct/"
+"#
+    ))
+    .unwrap();
+    let mut rudof = Rudof::new(config);
+    rudof
+        .load_data()
+        .with_endpoint("mockdata")
+        .with_endpoint_limits(rudof_rdf::rdf_core::EndpointLimits::default().with_min_request_interval_ms(Some(0)))
+        .execute()
+        .unwrap();
+    let schema = InputSpec::str(
+        r#"prefix wd: <http://www.wikidata.org/entity/>
+           prefix wdt: <http://www.wikidata.org/prop/direct/>
+           <Human> EXTRA wdt:P31 { wdt:P31 [ wd:Q5 ] }"#,
+    );
+    load_shex_schema(
+        &mut rudof,
+        &schema,
+        Some(&ShExFormat::ShExC),
+        Some("http://example.org/"),
+        None,
+    )
+    .unwrap();
+    let shapemap =
+        InputSpec::str("<http://www.wikidata.org/entity/Q42>@<Human>, <http://www.wikidata.org/entity/Q7>@<Human>");
+    load_shapemap(
+        &mut rudof,
+        &shapemap,
+        Some(&ShapeMapFormat::Compact),
+        Some("http://example.org/"),
+        Some("http://example.org/"),
+    )
+    .unwrap();
+
+    let new_sink = || Arc::new(Mutex::new(GraphSink::new(OxigraphInMemory::new())));
+    let (read, valid, invalid) = (new_sink(), new_sink(), new_sink());
+    validate_shex(
+        &mut rudof,
+        Some(TriplesSink::new(read.clone())),
+        Some(TriplesSink::new(valid.clone())),
+        Some(TriplesSink::new(invalid.clone())),
+    )
+    .unwrap();
+
+    let triples = |sink: &Arc<Mutex<GraphSink>>| {
+        let mut ts: Vec<String> = sink.lock().unwrap().graph().quads().map(|q| q.to_string()).collect();
+        ts.sort();
+        ts
+    };
+    let triple = |s: &str, o: &str| format!("<{}> <{p31}> <{}>", wd(s), wd(o));
+    assert_eq!(triples(&valid), vec![triple("Q42", "Q5")]);
+    assert_eq!(triples(&invalid), vec![triple("Q42", "Q999"), triple("Q7", "Q999")]);
+    assert_eq!(triples(&read).len(), 3);
+
+    // The endpoint's prefixes reach the sinks, so their Turtle uses them.
+    let mut turtle = Vec::new();
+    valid
+        .lock()
+        .unwrap()
+        .graph()
+        .serialize(&rudof_rdf::rdf_core::RDFFormat::Turtle, &mut turtle)
+        .unwrap();
+    let turtle = String::from_utf8(turtle).unwrap();
+    assert!(turtle.contains("wd:Q42 wdt:P31 wd:Q5"), "{turtle}");
 }

@@ -38,6 +38,10 @@ description = """Examples for deriving DDL from RDF data, and connecting to, loa
 title = "Materialize"
 description = """Examples for materializing RDF graphs from ShEx schemas with Map semantic actions."""
 
+[categories.rules]
+title = "Rules and Inference"
+description = """Examples for inferring RDF triples with SPARQL 1.2 RL rules and SHACL 1.2 inference rules."""
+
 [categories.prefixes]
 title = "Prefix Management"
 description = """Examples for managing the default prefix map (add, rename, copy, remove)."""
@@ -59,7 +63,7 @@ title = "Utility & Introspection"
 description = """Examples for config loading, resets, versioning, error handling, and module introspection."""
 
 [category_order]
-order = ["rdf", "prefixes", "sparql", "shex", "materialize", "shacl", "pgschema", "pg_db", "dctap", "rdf_config", "endpoint", "generate", "utility"]
+order = ["rdf", "prefixes", "sparql", "shex", "materialize", "rules", "shacl", "pgschema", "pg_db", "dctap", "rdf_config", "endpoint", "generate", "utility"]
 
 [[example]]
 key = "shex_validate_inline"
@@ -153,6 +157,20 @@ expected_output = [
 ]
 
 [[example]]
+key = "shex_path"
+source_file = "shex/shex_path.py"
+title = "Select ShEx Schema Elements with ShExPath"
+description = "Evaluate ShExPaths against a ShEx schema and print what they select"
+category = "shex"
+files = {}
+expected_output = [
+    "/shapes/0/shapeExpr/expression/expressions/1",
+    "http://ex.example/ns#category",
+    "http://ex.example/schema#UserShape",
+    "3 constraints",
+]
+
+[[example]]
 key = "shex_precompiled"
 source_file = "shex/shex_precompiled.py"
 title = "Precompiled ShEx Schema Cache"
@@ -175,6 +193,29 @@ files = {}
 expected_output = [
     "<http://example.org/name>",
     "<http://example.org/Alice>",
+]
+
+[[example]]
+key = "rules_infer_inline"
+source_file = "rules/infer_inline.py"
+title = "Infer Triples with Rules"
+description = "Apply recursive SPARQL 1.2 RL rules to inline data and print the inferred triples"
+category = "rules"
+files = {}
+expected_output = [
+    "<http://example.org/alice> <http://example.org/ancestor> <http://example.org/carol> .",
+]
+
+[[example]]
+key = "rules_infer_shacl_rules"
+source_file = "rules/infer_shacl_rules.py"
+title = "Infer Triples with SHACL Rules"
+description = "Run the SHACL 1.2 inference rules of a shapes graph, or only the rules of a rule set"
+category = "rules"
+files = {}
+expected_output = [
+    "<http://example.org/r1> <http://example.org/area> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .",
+    "<http://example.org/r2> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/Square> .",
 ]
 
 [[example]]
@@ -254,6 +295,19 @@ expected_output = [
 ]
 
 [[example]]
+key = "shacl_diagram"
+source_file = "shacl/shacl_diagram.py"
+title = "Draw SHACL shapes"
+description = "Draw a SHACL shapes graph as PlantUML and as an interactive HTML page, with a box for each shape and a line for each property shape"
+category = "shacl"
+files = {}
+expected_output = [
+    "shape: True",
+    "property: True",
+    "html=True, company=True",
+]
+
+[[example]]
 key = "rdf_data"
 source_file = "rdf_data/rdf_data.py"
 title = "RDF Read and Serialize"
@@ -263,6 +317,50 @@ files = { data = "person.ttl" }
 expected_output = [
     "has alice: True",
     "has extra: True",
+]
+
+[[example]]
+key = "html_data"
+source_file = "rdf_data/html_data.py"
+title = "HTML Data"
+description = "Read the RDF of the microdata in an HTML page, then validate it with ShEx and query it with SPARQL"
+category = "rdf"
+files = { data = "person.html" }
+expected_output = [
+    "http://example.org/people#alice @ http://example.org/people#Person: conformant",
+    "http://example.org/people#bob @ http://example.org/people#Person: nonconformant",
+    "{'?name': '\"Alice\"@en'}",
+    "{'?name': '\"Bob\"@en'}",
+]
+
+[[example]]
+key = "html_extraction"
+source_file = "rdf_data/html_extraction.py"
+title = "HTML Extraction"
+description = "Read the microdata, the RDFa, the JSON-LD, or any of them from an HTML page"
+category = "rdf"
+files = { data = "person_mixed.html" }
+expected_output = [
+    "default: ['Alice', 'Bob', 'Carol']",
+    "microdata: ['Alice']",
+    "rdfa: ['Bob']",
+    "jsonld: ['Carol']",
+]
+
+[[example]]
+key = "interactive_diagrams"
+source_file = "rdf_data/interactive_diagrams.py"
+title = "Interactive Diagrams"
+description = "Draw RDF data, a ShEx schema and its UML conversion as interactive HTML pages with D3, Cytoscape or JointJs"
+category = "rdf"
+files = {}
+expected_output = [
+    "data with D3: html=True, library=True",
+    "data with Cytoscape: html=True, library=True",
+    "data with JointJs: html=True, library=True",
+    "data with the default engine: d3=True",
+    "schema with Cytoscape: library=True",
+    "UML with JointJs: library=True",
 ]
 
 [[example]]
@@ -418,6 +516,32 @@ expected_output = [
     "conforms: False",
     "violation: n2_wrong as AdultStudentType",
     "n1:AdultStudentType: true",
+]
+
+[[example]]
+key = "pg_diagram"
+source_file = "pgschema/pg_diagram.py"
+title = "Draw PG Data"
+description = "Draw property graph data as PlantUML and as an interactive HTML page, with the labels and the properties of each node and edge in a box"
+category = "pgschema"
+files = {}
+expected_output = [
+    "node box: True",
+    "node fields: True",
+    "html=True, edge=True",
+]
+
+[[example]]
+key = "pgschema_diagram"
+source_file = "pgschema/pgschema_diagram.py"
+title = "Draw a PG Schema"
+description = "Draw a property graph schema as PlantUML and as an interactive HTML page, with the labels and the properties of each node type and edge type in a box"
+category = "pgschema"
+files = {}
+expected_output = [
+    "node type: True",
+    "property: True",
+    "html=True, edge type=True",
 ]
 
 [[example]]

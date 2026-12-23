@@ -1,4 +1,5 @@
 use crate::validator::{FetchStrategy, RecursionSemantics};
+use crate::visualizer::ShaclVisualizationConfig;
 use rudof_config::TomlConfig;
 use rudof_rdf::rdf_core::RdfDataConfig;
 use rudof_rdf_sink::TriplesSink;
@@ -60,11 +61,25 @@ pub struct ShaclConfig {
     #[serde(rename = "max_results", skip_serializing_if = "Option::is_none")]
     pub(crate) max_results: Option<usize>,
 
+    /// Appearance of shapes graph diagrams (the `[shacl.visualization]` table).
+    #[serde(rename = "visualization")]
+    pub(crate) visualization: ShaclVisualizationConfig,
+
     /// Sink that receives every triple the native engine reads from the
     /// data. Cannot be loaded from TOML — install it with
     /// [`Self::with_read_sink`].
     #[serde(skip)]
     pub(crate) read_sink: Option<TriplesSink>,
+
+    /// Sink that receives the valid subgraph once the validation ends (see
+    /// [`Self::with_valid_sink`]). Cannot be loaded from TOML.
+    #[serde(skip)]
+    pub(crate) valid_sink: Option<TriplesSink>,
+
+    /// Sink that receives the invalid subgraph once the validation ends (see
+    /// [`Self::with_invalid_sink`]). Cannot be loaded from TOML.
+    #[serde(skip)]
+    pub(crate) invalid_sink: Option<TriplesSink>,
 }
 
 impl ShaclConfig {
@@ -79,58 +94,97 @@ impl ShaclConfig {
             prefetch_batch_size: Self::default_prefetch_batch_size(),
             prefetch_max_rounds: Self::default_prefetch_max_rounds(),
             max_results: Self::default_max_results(),
+            visualization: ShaclVisualizationConfig::default(),
             read_sink: None,
+            valid_sink: None,
+            invalid_sink: None,
         }
     }
 
+    #[must_use]
     pub fn with_rdf_data(mut self, data: RdfDataConfig) -> Self {
         self.data = data;
         self
     }
 
+    #[must_use]
     pub fn with_store_errors(mut self, flag: bool) -> Self {
         self.store_errors = flag;
         self
     }
 
+    #[must_use]
     pub fn with_store_evidences(mut self, flag: bool) -> Self {
         self.store_evidences = flag;
         self
     }
 
+    #[must_use]
     pub fn with_evidence_shapes_only(mut self, flag: bool) -> Self {
         self.evidence_shapes_only = flag;
         self
     }
 
+    #[must_use]
     pub fn with_recursion_semantics(mut self, semantics: RecursionSemantics) -> Self {
         self.recursion_semantics = semantics;
         self
     }
 
+    #[must_use]
     pub fn with_fetch_strategy(mut self, strategy: FetchStrategy) -> Self {
         self.fetch_strategy = strategy;
         self
     }
 
+    #[must_use]
     pub fn with_prefetch_batch_size(mut self, size: usize) -> Self {
         self.prefetch_batch_size = size.max(1);
         self
     }
 
+    #[must_use]
     pub fn with_prefetch_max_rounds(mut self, rounds: usize) -> Self {
         self.prefetch_max_rounds = rounds;
         self
     }
 
+    #[must_use]
     pub fn with_max_results(mut self, max: Option<usize>) -> Self {
         self.max_results = max;
         self
     }
 
+    #[must_use]
+    pub fn with_visualization(mut self, visualization: ShaclVisualizationConfig) -> Self {
+        self.visualization = visualization;
+        self
+    }
+
     /// Installs a sink that receives every triple the native engine reads.
+    #[must_use]
     pub fn with_read_sink(mut self, sink: TriplesSink) -> Self {
         self.read_sink = Some(sink);
+        self
+    }
+
+    /// Installs a sink that receives, once the validation ends, the valid
+    /// subgraph: the triples read while validating the conformant
+    /// `(focus node, shape)` pairs of the shapes with targets, following the
+    /// conformant pairs they rely on (see [`crate::validator::subgraph`]).
+    /// Needs the native engine, and validates the focus nodes one by one.
+    #[must_use]
+    pub fn with_valid_sink(mut self, sink: TriplesSink) -> Self {
+        self.valid_sink = Some(sink);
+        self
+    }
+
+    /// Installs a sink that receives, once the validation ends, the invalid
+    /// subgraph: the triples read that are not in the valid subgraph (see
+    /// [`Self::with_valid_sink`]).
+    #[must_use]
+    pub fn with_invalid_sink(mut self, sink: TriplesSink) -> Self {
+        self.invalid_sink = Some(sink);
         self
     }
 }
@@ -172,13 +226,29 @@ impl ShaclConfig {
         self.max_results
     }
 
+    pub fn visualization(&self) -> &ShaclVisualizationConfig {
+        &self.visualization
+    }
+
     pub fn read_sink(&self) -> Option<&TriplesSink> {
         self.read_sink.as_ref()
+    }
+
+    pub fn valid_sink(&self) -> Option<&TriplesSink> {
+        self.valid_sink.as_ref()
+    }
+
+    pub fn invalid_sink(&self) -> Option<&TriplesSink> {
+        self.invalid_sink.as_ref()
+    }
+
+    /// Whether the validation has to tell the valid and invalid subgraphs apart.
+    pub fn tracks_subgraphs(&self) -> bool {
+        self.valid_sink.is_some() || self.invalid_sink.is_some()
     }
 }
 
 /// Serde stuff
-#[allow(dead_code)]
 #[rustfmt::skip]
 impl ShaclConfig {
     #[inline] fn default_data_config() -> RdfDataConfig { RdfDataConfig::default() }
@@ -204,6 +274,7 @@ impl TomlConfig for ShaclConfig {}
 mod tests {
     use super::ShaclConfig;
     use rudof_config::TomlConfig;
+    use rudof_iri::IriS;
 
     #[test]
     fn defaults() {
@@ -215,6 +286,21 @@ mod tests {
         assert_eq!(c.recursion_semantics(), crate::validator::RecursionSemantics::Lfp);
         assert_eq!(c.max_results(), None);
         assert!(c.read_sink().is_none());
+    }
+
+    #[test]
+    fn toml_configures_the_visualization() {
+        let c: ShaclConfig = toml::from_str(
+            r#"
+            [visualization.shape_style]
+            background_color = "yellow"
+        "#,
+        )
+        .unwrap();
+        assert_eq!(
+            c.visualization().shape_style().background_color(),
+            rudof_viz::Color::Yellow
+        );
     }
 
     #[test]
@@ -298,7 +384,7 @@ mod tests {
         "#,
         )
         .unwrap();
-        assert_eq!(c.rdf_data().base().map(|i| i.as_str()), Some("http://ex/"));
+        assert_eq!(c.rdf_data().base().map(IriS::as_str), Some("http://ex/"));
     }
 
     #[test]

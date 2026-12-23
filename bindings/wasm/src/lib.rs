@@ -29,8 +29,8 @@ pub use error::{Error, Result};
 #[cfg(feature = "generate")]
 pub use reports::GeneratedData;
 pub use reports::{
-    ExternalResolver, GraphDiff, NeighborArc, NodeNeighborhood, QueryResults, ShExCheck, ShExValidationEntry,
-    ShExValidationReport, ShaclMessage, ShaclValidationEntry, ShaclValidationReport,
+    ExternalResolver, GraphDiff, NeighborArc, NodeNeighborhood, QueryResults, ShExCheck, ShExPathMatch,
+    ShExValidationEntry, ShExValidationReport, ShaclMessage, ShaclValidationEntry, ShaclValidationReport,
 };
 #[cfg(feature = "pgschema")]
 pub use reports::{PgSchemaValidationEntry, PgSchemaValidationReport};
@@ -53,8 +53,9 @@ pub fn default_config() -> RudofConfig {
 /// associations in `shapemap` (e.g. `:alice@:Person`, or with query selectors
 /// such as `{FOCUS :name _}@:Person`).
 ///
-/// * `data_format` - RDF format of `data` (`turtle`, `ntriples`, `rdfxml`,
-///   `trig`, `n3`, `nquads`, `jsonld`); defaults to Turtle.
+/// * `data_format` - format of `data` (`turtle`, `ntriples`, `rdfxml`,
+///   `trig`, `n3`, `nquads`, `jsonld`, or `html` for the microdata, RDFa and JSON-LD of an
+///   HTML page); defaults to Turtle.
 /// * `base` - base IRI used to resolve relative IRIs in the data, the schema
 ///   and the shapemap.
 pub fn validate_shex(
@@ -68,7 +69,7 @@ pub fn validate_shex(
     session.read_data(data, data_format, base, None, None)?;
     session.read_shex(schema, None, base, None)?;
     session.read_shapemap(shapemap, None, base, base)?;
-    session.validate_shex(false, None)
+    session.validate_shex(false, None, false)
 }
 
 /// Validates RDF `data` against a SHACL shapes graph `shapes`, with the
@@ -90,7 +91,7 @@ pub fn validate_shacl(
     let mut session = Session::new(None);
     session.read_data(data, data_format, base, None, None)?;
     session.read_shacl(Some(shapes), shapes_format, base, None)?;
-    session.validate_shacl(mode, None, false, None)
+    session.validate_shacl(mode, None, false, None, false)
 }
 
 /// Generates synthetic data from a `schema` given as text, in `schema_format`
@@ -122,13 +123,12 @@ pub fn generate(
             )));
         },
     };
-    let mut generator_config = match config {
-        Some(toml) => GeneratorConfig::from_toml_str(toml).map_err(generate_error)?,
-        None => {
-            let mut c = GeneratorConfig::default();
-            c.generation.entity_count = 20;
-            c
-        },
+    let mut generator_config = if let Some(toml) = config {
+        GeneratorConfig::from_toml_str(toml).map_err(generate_error)?
+    } else {
+        let mut c = GeneratorConfig::default();
+        c.generation.entity_count = 20;
+        c
     };
     if let Some(n) = entities {
         generator_config.generation.entity_count = n;

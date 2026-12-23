@@ -4,6 +4,7 @@ mod begin_staging;
 mod commit_staging;
 mod compare_data;
 mod dereference;
+mod html;
 mod list_endpoints;
 mod load_data;
 mod load_service_description;
@@ -27,6 +28,7 @@ pub use begin_staging::begin_staging;
 pub use commit_staging::commit_staging;
 pub use compare_data::{compare_data, diff_data};
 pub use dereference::dereference;
+pub(crate) use html::merge_html;
 pub use list_endpoints::list_endpoints;
 pub use load_data::load_data;
 #[cfg(feature = "qlever")]
@@ -39,6 +41,7 @@ pub use remove_triples::remove_triples;
 pub use reset_data::reset_data;
 pub use reset_service_description::reset_service_description;
 pub use rollback_staging::rollback_staging;
+pub(crate) use serialize_data::plantuml_path;
 pub use serialize_data::serialize_data;
 pub(crate) use serialize_data::write_pretty_json;
 pub use serialize_service_description::serialize_service_description;
@@ -56,4 +59,6 @@ mod tests {
     mod show_node_info_tests;
     mod staging_tests;
     mod triple_tests;
+    #[cfg(feature = "pgschema")]
+    mod visualize_pg_data_tests;
 }

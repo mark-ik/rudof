@@ -37,12 +37,15 @@ fn init_defaults(
     reader_mode: Option<&DataReaderMode>,
 ) -> Result<(ShaclFormat, IriS, DataReaderMode)> {
     let base = get_base_iri(rudof, base)?;
+    let schema_format = schema_format.copied().unwrap_or_default();
+    if schema_format.is_visualization_format() {
+        return Err(ShaclError::OutputOnlyShaclFormat {
+            format: schema_format.to_string(),
+        }
+        .into());
+    }
 
-    Ok((
-        schema_format.copied().unwrap_or_default(),
-        base,
-        reader_mode.copied().unwrap_or_default(),
-    ))
+    Ok((schema_format, base, reader_mode.copied().unwrap_or_default()))
 }
 
 fn read_shacl_schema(
@@ -138,16 +141,16 @@ fn extract_shacl_shapes_from_data(rudof: &mut Rudof) -> Result<()> {
         ShaclParser::new(rdf_data.clone())
             .parse()
             .map_err(|error| ShaclError::FailedParsingShaclSchema {
-                source_name: "loaded RDF data".to_string(),
-                format: "loaded RDF data format".to_string(),
+                source_name: "loaded RDF data".to_owned(),
+                format: "loaded RDF data format".to_owned(),
                 error: error.to_string(),
             })?;
 
     rudof.shacl_shapes = Some(
         IRSchema::compile_with_recursion(&shacl_schema, recursion_semantics).map_err(|e: IRError| {
             ShaclError::FailedParsingShaclSchema {
-                source_name: "loaded RDF data".to_string(),
-                format: "loaded RDF data format".to_string(),
+                source_name: "loaded RDF data".to_owned(),
+                format: "loaded RDF data format".to_owned(),
                 error: e.to_string(),
             }
         })?,

@@ -2,7 +2,7 @@
 name = "rudof_iri"
 version.workspace = true
 authors.workspace = true
-description.workspace = true
+description = "IRI types, macros and dereferencing for rudof"
 documentation = "https://docs.rs/rudof_iri"
 edition.workspace = true
 license.workspace = true
@@ -14,6 +14,9 @@ repository.workspace = true
 # Without it, native builds dereference as wasm builds do, through
 # `set_dereferencer`.
 http = ["dep:reqwest"]
+
+[lints]
+workspace = true
 
 [dependencies]
 indexmap.workspace = true

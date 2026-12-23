@@ -1,4 +1,4 @@
-use crate::error::ValidationError;
+use crate::error::{NodeExprEvalError, ValidationError};
 use crate::ir::{IRComponent, IRSchema, IRShape, ShapeLabelIdx};
 use crate::validator::RecursionSemantics;
 use crate::validator::cache::SharedTyping;
@@ -38,6 +38,19 @@ impl SparqlEngine {
 }
 
 impl<S: QueryRDF + NeighsRDF + Debug + 'static> Engine<S> for SparqlEngine {
+    fn select_values(&self, store: &S, query: &str) -> Result<Vec<S::Term>, NodeExprEvalError> {
+        super::select_values(store, query)
+    }
+
+    fn select_values_prebound(
+        &self,
+        store: &S,
+        query: &str,
+        bindings: &[(&str, &S::Term)],
+    ) -> Result<Vec<S::Term>, NodeExprEvalError> {
+        super::select_values_prebound(store, query, bindings)
+    }
+
     fn evaluate(
         &mut self,
         store: &S,

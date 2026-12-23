@@ -5,7 +5,7 @@ use rudof_rdf::rdf_core::RDFFormat;
 pub use shacl::validator::FetchStrategy as ShaclFetchStrategy;
 use shacl::validator::ShaclValidationMode as InnerShaclValidationMode;
 use shacl::validator::report::ValidationReportSorting;
-use shex_ast::shapemap::result_shape_map::SortMode;
+use shex_ast::shapemap::result_shape_map::{DetailsLayout, SortMode};
 use std::{
     fmt::{Display, Formatter},
     str::FromStr,
@@ -54,6 +54,16 @@ pub enum ShExValidationSortByMode {
     Status,
     /// Sort by details - groups results by validation detail level
     Details,
+}
+
+/// Where the `details` format of ShEx validation results writes the details of each result.
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
+pub enum ShExDetailsLayout {
+    /// A summary in the table, and the details that don't fit in it below the table (default)
+    #[default]
+    Below,
+    /// All the details in the table
+    Table,
 }
 
 /// Sorting modes for SHACL validation results supported by Rudof.
@@ -201,9 +211,7 @@ impl FromStr for ValidationMode {
             "shex" => Ok(ValidationMode::ShEx),
             "shacl" => Ok(ValidationMode::Shacl),
             "pgschema" => Ok(ValidationMode::PGSchema),
-            other => Err(ValidationError::UnsupportedValidationMode {
-                mode: other.to_string(),
-            }),
+            other => Err(ValidationError::UnsupportedValidationMode { mode: other.to_owned() }),
         }
     }
 }
@@ -228,9 +236,7 @@ impl FromStr for ShaclValidationMode {
         match s.to_lowercase().as_str() {
             "native" => Ok(ShaclValidationMode::Native),
             "sparql" => Ok(ShaclValidationMode::Sparql),
-            other => Err(ValidationError::UnsupportedSHACLValidationMode {
-                mode: other.to_string(),
-            }),
+            other => Err(ValidationError::UnsupportedSHACLValidationMode { mode: other.to_owned() }),
         }
     }
 }
@@ -264,9 +270,7 @@ impl FromStr for ValidationSortByMode {
         match s.to_lowercase().as_str() {
             "node" => Ok(ValidationSortByMode::Node),
             "details" => Ok(ValidationSortByMode::Details),
-            other => Err(ValidationError::UnsupportedValidationSortByMode {
-                mode: other.to_string(),
-            }),
+            other => Err(ValidationError::UnsupportedValidationSortByMode { mode: other.to_owned() }),
         }
     }
 }
@@ -303,6 +307,42 @@ impl From<&ShExValidationSortByMode> for SortMode {
     }
 }
 
+// ============================================================================
+// ShExDetailsLayout
+// ============================================================================
+
+impl Display for ShExDetailsLayout {
+    fn fmt(&self, dest: &mut Formatter<'_>) -> Result<(), std::fmt::Error> {
+        match self {
+            ShExDetailsLayout::Below => write!(dest, "below"),
+            ShExDetailsLayout::Table => write!(dest, "table"),
+        }
+    }
+}
+
+impl FromStr for ShExDetailsLayout {
+    type Err = ValidationError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_lowercase().as_str() {
+            "below" => Ok(ShExDetailsLayout::Below),
+            "table" => Ok(ShExDetailsLayout::Table),
+            other => Err(ValidationError::UnsupportedShExDetailsLayout {
+                layout: other.to_owned(),
+            }),
+        }
+    }
+}
+
+impl From<ShExDetailsLayout> for DetailsLayout {
+    fn from(layout: ShExDetailsLayout) -> Self {
+        match layout {
+            ShExDetailsLayout::Below => DetailsLayout::Below,
+            ShExDetailsLayout::Table => DetailsLayout::Table,
+        }
+    }
+}
+
 impl FromStr for ShExValidationSortByMode {
     type Err = ValidationError;
 
@@ -312,9 +352,7 @@ impl FromStr for ShExValidationSortByMode {
             "shape" => Ok(ShExValidationSortByMode::Shape),
             "status" => Ok(ShExValidationSortByMode::Status),
             "details" => Ok(ShExValidationSortByMode::Details),
-            other => Err(ValidationError::UnsupportedShExValidationSortByMode {
-                mode: other.to_string(),
-            }),
+            other => Err(ValidationError::UnsupportedShExValidationSortByMode { mode: other.to_owned() }),
         }
     }
 }
@@ -363,9 +401,7 @@ impl FromStr for ShaclValidationSortByMode {
             "path" => Ok(ShaclValidationSortByMode::Path),
             "sourceshape" => Ok(ShaclValidationSortByMode::SourceShape),
             "details" => Ok(ShaclValidationSortByMode::Details),
-            other => Err(ValidationError::UnsupportedShaclValidationSortByMode {
-                mode: other.to_string(),
-            }),
+            other => Err(ValidationError::UnsupportedShaclValidationSortByMode { mode: other.to_owned() }),
         }
     }
 }
@@ -439,7 +475,7 @@ impl FromStr for ResultValidationFormat {
             "json" => Ok(ResultValidationFormat::Json),
             "csv" => Ok(ResultValidationFormat::Csv),
             other => Err(ValidationError::UnsupportedValidationResultFormat {
-                format: other.to_string(),
+                format: other.to_owned(),
             }),
         }
     }
@@ -557,7 +593,7 @@ impl FromStr for ResultShExValidationFormat {
             "json" => Ok(ResultShExValidationFormat::Json),
             "csv" => Ok(ResultShExValidationFormat::Csv),
             other => Err(ValidationError::UnsupportedShExValidationResultFormat {
-                format: other.to_string(),
+                format: other.to_owned(),
             }),
         }
     }
@@ -620,7 +656,7 @@ impl FromStr for ResultShaclValidationFormat {
             "json" => Ok(ResultShaclValidationFormat::Json),
             "csv" => Ok(ResultShaclValidationFormat::Csv),
             other => Err(ValidationError::UnsupportedShaclValidationResultFormat {
-                format: other.to_string(),
+                format: other.to_owned(),
             }),
         }
     }
@@ -631,14 +667,14 @@ impl FromStr for ResultShaclValidationFormat {
 // ============================================================================
 
 impl Display for ResultPgSchemaValidationFormat {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         let s = match self {
             ResultPgSchemaValidationFormat::Compact => "compact",
             ResultPgSchemaValidationFormat::Details => "details",
             ResultPgSchemaValidationFormat::Json => "json",
             ResultPgSchemaValidationFormat::Csv => "csv",
         };
-        write!(f, "{}", s)
+        write!(f, "{s}")
     }
 }
 
@@ -652,7 +688,7 @@ impl FromStr for ResultPgSchemaValidationFormat {
             "json" => Ok(ResultPgSchemaValidationFormat::Json),
             "csv" => Ok(ResultPgSchemaValidationFormat::Csv),
             other => Err(ValidationError::NoSupportedPgSchemaValidationResultFormat {
-                format: other.to_string(),
+                format: other.to_owned(),
             }),
         }
     }

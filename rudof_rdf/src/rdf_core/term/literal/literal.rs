@@ -6,7 +6,6 @@ use rust_decimal::Decimal;
 use std::{
     fmt::{self, Debug, Display},
     hash::Hash,
-    result,
 };
 
 use crate::rdf_core::vocabs::{RdfVocab, XsdVocab};
@@ -160,7 +159,7 @@ pub trait Literal: Debug + Clone + Display + PartialEq + Eq + Hash {
 /// floating-point values or literals with different datatypes). Use [`PartialOrd`]
 /// when comparing arbitrary literals to avoid panics.
 #[derive(PartialEq, Eq, Hash, Debug, Serialize, Deserialize, JsonSchema, Clone)]
-#[allow(clippy::enum_variant_names)]
+#[expect(clippy::enum_variant_names)]
 pub enum ConcreteLiteral {
     /// A plain string literal, optionally with a language tag and, with one, a base
     /// direction.
@@ -417,15 +416,8 @@ impl ConcreteLiteral {
                     lexical_form: expected_lexical_form,
                     datatype: expected_datatype,
                 },
-            ) => lexical_form == expected_lexical_form && datatype == expected_datatype,
-            (Self::NumericLiteral(n1), Self::NumericLiteral(n2)) => n1 == n2,
-            // Cross-match: DatatypeLiteral (from data/grammar) vs NumericLiteral (from API).
-            // ShEx value set matching requires term equality, so these never match.
-            (Self::DatatypeLiteral { .. }, Self::NumericLiteral(_))
-            | (Self::NumericLiteral(_), Self::DatatypeLiteral { .. }) => false,
-            (Self::DatetimeLiteral(dt1), Self::DatetimeLiteral(dt2)) => dt1 == dt2,
-            (Self::BooleanLiteral(b1), Self::BooleanLiteral(b2)) => b1 == b2,
-            (
+            )
+            | (
                 Self::WrongDatatypeLiteral {
                     lexical_form, datatype, ..
                 },
@@ -435,6 +427,12 @@ impl ConcreteLiteral {
                     ..
                 },
             ) => lexical_form == expected_lexical_form && datatype == expected_datatype,
+            (Self::NumericLiteral(n1), Self::NumericLiteral(n2)) => n1 == n2,
+            (Self::DatetimeLiteral(dt1), Self::DatetimeLiteral(dt2)) => dt1 == dt2,
+            (Self::BooleanLiteral(b1), Self::BooleanLiteral(b2)) => b1 == b2,
+            // Cross-match: DatatypeLiteral (from data/grammar) vs NumericLiteral (from API).
+            // ShEx value set matching requires term equality, so these never match.
+            // All other combinations are also considered non-matching.
             _ => false,
         }
     }
@@ -925,7 +923,7 @@ impl ConcreteLiteral {
     /// Returns an error if the string cannot be parsed as a `Decimal`.
     pub fn parse_decimal(s: &str) -> Result<Decimal, String> {
         if s.contains('e') || s.contains('E') {
-            return Err("Invalid decimal: unknown character".to_string());
+            return Err("Invalid decimal: unknown character".to_owned());
         }
         s.parse::<Decimal>()
             .map_err(|e| format!("Cannot convert {s} to decimal: {e}"))
@@ -968,6 +966,15 @@ impl ConcreteLiteral {
     pub fn parse_datetime(s: &str) -> Result<XsdDateTime, String> {
         XsdDateTime::new(s).map_err(|e| e.to_string())
     }
+
+    /// Parses a signed int (-2147483648 to 2147483647) from its string representation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the string cannot be parsed as an `i32`.
+    pub fn parse_int(s: &str) -> Result<i32, String> {
+        s.parse::<i32>().map_err(|e| format!("Cannot convert {s} to int: {e}"))
+    }
 }
 
 // ============================================================================
@@ -1001,7 +1008,7 @@ impl Default for ConcreteLiteral {
 /// If two literals are not comparable under these rules, `None` is returned.
 ///
 /// See: <https://www.w3.org/TR/sparql11-query/#OperatorMapping>
-#[allow(clippy::non_canonical_partial_ord_impl)]
+#[expect(clippy::non_canonical_partial_ord_impl)]
 impl PartialOrd for ConcreteLiteral {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         match (self, other) {
@@ -1031,9 +1038,8 @@ impl PartialOrd for ConcreteLiteral {
             (Self::NumericLiteral(n1), Self::NumericLiteral(n2)) => n1.partial_cmp(n2),
             // Boolean ordering: false < true
             (Self::BooleanLiteral(b1), Self::BooleanLiteral(b2)) => Some(b1.cmp(b2)),
-            // Wrong-datatype literals have an invalid lexical form and are incomparable for ordering
-            (Self::WrongDatatypeLiteral { .. }, _) | (_, Self::WrongDatatypeLiteral { .. }) => None,
-            // All other combinations are considered incomparable
+            // Wrong-datatype literals have an invalid lexical form, and all other
+            // combinations of differing variants, are considered incomparable
             _ => None,
         }
     }
@@ -1079,8 +1085,10 @@ impl DerefIri for ConcreteLiteral {
     /// Returns `DerefError` if datatype resolution fails.
     fn deref_iri(self, base: Option<&IriS>, prefixmap: Option<&PrefixMap>) -> Result<Self, DerefError> {
         match self {
-            Self::NumericLiteral(_) | Self::BooleanLiteral(_) | Self::DatetimeLiteral(_) => Ok(self.clone()),
-            Self::StringLiteral { .. } => Ok(self.clone()),
+            Self::NumericLiteral(_)
+            | Self::BooleanLiteral(_)
+            | Self::DatetimeLiteral(_)
+            | Self::StringLiteral { .. } => Ok(self.clone()),
 
             Self::DatatypeLiteral { lexical_form, datatype }
             | Self::WrongDatatypeLiteral {
@@ -1208,7 +1216,7 @@ impl From<&ConcreteLiteral> for oxrdf::Literal {
 /// # Parameters
 /// - `value`: A reference to the boolean value to serialize.
 /// - `serializer`: The serializer to use (implements the `Serializer` trait).
-fn serialize_boolean_literal<S>(value: &bool, serializer: S) -> result::Result<S::Ok, S::Error>
+fn serialize_boolean_literal<S>(value: &bool, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
 {
@@ -1342,9 +1350,20 @@ fn check_literal_datatype(lexical_form: &str, datatype: &IriRef) -> Result<Concr
         ConcreteLiteral::datetime
     );
 
+    // xsd:int is one of the SPARQL 1.1 operand datatypes, whose lexical forms SHACL (4.1.2)
+    // and ShEx (5.4.3) require to be checked. It is checked, but kept as a DatatypeLiteral with
+    // its lexical form: there is no variant for its value, and ShEx and SHACL compare literals
+    // as RDF terms (issues #873, #980)
+    check_xsd_type!(XsdVocab::XSD_INT, ConcreteLiteral::parse_int, |_: i32| {
+        ConcreteLiteral::DatatypeLiteral {
+            lexical_form: lexical_form.to_owned(),
+            datatype: datatype.clone(),
+        }
+    });
+
     // Unknown or custom datatype: do not validate lexical form
     Ok(ConcreteLiteral::DatatypeLiteral {
-        lexical_form: lexical_form.to_string(),
+        lexical_form: lexical_form.to_owned(),
         datatype: datatype.clone(),
     })
 }
@@ -1364,7 +1383,7 @@ where
     match parser(lexical_form) {
         Ok(value) => constructor(value),
         Err(err) => ConcreteLiteral::WrongDatatypeLiteral {
-            lexical_form: lexical_form.to_string(),
+            lexical_form: lexical_form.to_owned(),
             datatype: datatype.clone(),
             error: err.to_string(),
         },
@@ -1390,13 +1409,13 @@ where
         Ok(value) => match constructor(value) {
             Ok(literal) => literal,
             Err(err) => ConcreteLiteral::WrongDatatypeLiteral {
-                lexical_form: lexical_form.to_string(),
+                lexical_form: lexical_form.to_owned(),
                 datatype: datatype.clone(),
                 error: err.to_string(),
             },
         },
         Err(err) => ConcreteLiteral::WrongDatatypeLiteral {
-            lexical_form: lexical_form.to_string(),
+            lexical_form: lexical_form.to_owned(),
             datatype: datatype.clone(),
             error: err.to_string(),
         },

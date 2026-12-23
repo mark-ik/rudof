@@ -1,3 +1,4 @@
+use crate::Matched;
 use crate::PartitionDisplay;
 use crate::PartitionsDisplay;
 use crate::Reason;
@@ -5,7 +6,7 @@ use crate::Reasons;
 use crate::ValidatorConfig;
 use crate::ValidatorErrors;
 use crate::atom;
-use crate::no_match_reason::NoMatchReason;
+use crate::no_match_reason::{ConstraintRef, NoMatchReason};
 use crate::ref_typing::RefTyping;
 use crate::typing::{ObservableTyping, Typing, ValidationResult};
 use crate::validator_error::*;
@@ -13,7 +14,7 @@ use either::Either;
 use indexmap::IndexSet;
 use itertools::Itertools;
 // use prefixmap::PrefixMap;
-use rbe::MatchCond;
+use rbe::{Component, MatchCond, RbeError};
 use rudof_iri::iri;
 use rudof_rdf::rdf_core::{
     NeighsRDF,
@@ -33,9 +34,11 @@ use shex_ast::ir::sem_act::SemAct;
 use shex_ast::ir::semantic_action_context::SemanticActionContext;
 use shex_ast::ir::shape::Shape;
 use shex_ast::ir::shape_expr::ShapeExpr;
+use shex_ast::ir::shape_expr_info::ShapeExprInfo;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::collections::hash_map::Entry;
+use std::sync::{Arc, Mutex};
 use tracing::debug;
 use tracing::trace;
 
@@ -48,7 +51,7 @@ type Neighs = (Vec<(Pred, Node)>, Vec<Pred>);
 /// The errors of a referenced pair as they are embedded in the referrer's errors
 /// (see [`ValidatorError::without_nested_references`]).
 fn without_nested_references(errors: Vec<ValidatorError>) -> Vec<ValidatorError> {
-    errors.iter().map(|e| e.without_nested_references()).collect()
+    errors.iter().map(ValidatorError::without_nested_references).collect()
 }
 
 #[derive(Debug, Clone)]
@@ -67,6 +70,9 @@ pub struct Engine {
     /// are reused while those hypotheses are still assumed, and committed to
     /// `typing` when the outermost proof ends (see `commit_provisional`).
     provisional: HashMap<PosAtom, (ValidationResult, HashSet<PosAtom>)>,
+    /// The distinct triples read, kept only when an invalid sink is installed
+    /// (see `record_read`). Behind a mutex because reads happen through `&self`.
+    read_log: Arc<Mutex<IndexSet<oxrdf::Triple>>>,
 }
 
 impl Engine {
@@ -81,6 +87,7 @@ impl Engine {
             typing: ObservableTyping::new(config.typing_observer()),
             hyp_deps: HashSet::new(),
             provisional: HashMap::new(),
+            read_log: Arc::default(),
         }
     }
 
@@ -136,7 +143,7 @@ impl Engine {
                 },
             }
         }
-        Ok(())
+        self.record_valid()
     }
 
     /// Lets `rdf` fetch ahead of time the outgoing arcs the pending atoms are
@@ -164,7 +171,7 @@ impl Engine {
             let preds: Vec<R::IRI> = schema
                 .get_preds_extends(&idx)
                 .into_iter()
-                .filter(|pred| pred.is_direct())
+                .filter(Pred::is_direct)
                 .map(|pred| pred.iri().clone().into())
                 .collect();
             if let Err(error) = rdf.prefetch_outgoing_arcs(&subjects, &preds) {
@@ -462,7 +469,7 @@ impl Engine {
                     !self.provisional[*k]
                         .1
                         .iter()
-                        .all(|d| kept.contains(d) || self.typing.get(d).is_some_and(|r| r.is_right()))
+                        .all(|d| kept.contains(d) || self.typing.get(d).is_some_and(Either::is_right))
                 })
                 .cloned()
                 .collect();
@@ -944,6 +951,7 @@ impl Engine {
             .collect::<Vec<_>>();
         if shape.is_closed() && !reminder.is_empty() {
             return fail(ValidatorError::ClosedShapeWithRemainderPreds {
+                idx: *idx,
                 remainder: Preds::new(reminder),
                 declared: Preds::new(candidate_preds),
             });
@@ -968,7 +976,7 @@ impl Engine {
         // When some extended parent resolves to several alternatives (it contains a
         // ShapeOr), validate by trying every selection of one alternative per parent.
         // Parents with a single alternative keep the historical code path below.
-        // See docs/src/internals/feasibility-model.md §3-§4.
+        // See dev-docs/shex/feasibility-model.md §3-§4.
         let parent_alternatives: Vec<Vec<ExtendAlternative>> =
             shape.extends().iter().map(|e| schema.extend_alternatives(e)).collect();
         if parent_alternatives.iter().any(|alts| alts.len() > 1) {
@@ -1002,6 +1010,7 @@ impl Engine {
                 reminder.iter().map(|p| p.to_string()).join(", ")
             );*/
             return fail(ValidatorError::ClosedShapeWithRemainderPreds {
+                idx: *idx,
                 remainder: Preds::new(reminder),
                 declared: Preds::new(candidate_preds),
             });
@@ -1297,16 +1306,15 @@ impl Engine {
                         shape: Box::new(shape.clone()),
                         reasons: Reasons::new(reasons_in_loop),
                     });
-                } else {
-                    // debug!(" Part {npart}| Partition failed",);
-                    errors_in_partitions.push(ValidatorError::PartitionFailed {
-                        node: Box::new(node.clone()),
-                        shape: Box::new(shape.clone()),
-                        idx: *idx,
-                        partition: partition_display.clone(),
-                        errors: ValidatorErrors::new(errors_in_loop),
-                    });
                 }
+                // debug!(" Part {npart}| Partition failed",);
+                errors_in_partitions.push(ValidatorError::PartitionFailed {
+                    node: Box::new(node.clone()),
+                    shape: Box::new(shape.clone()),
+                    idx: *idx,
+                    partition: partition_display.clone(),
+                    errors: ValidatorErrors::new(errors_in_loop),
+                });
             }
             // If we exhaust all partitions, the shape fails
             // debug!(" Failed shape {idx}. All partitions failed",);
@@ -1328,7 +1336,7 @@ impl Engine {
 
     /// Validates a shape with extends when some extended parent resolves to several
     /// alternatives: tries every selection of one alternative per parent until one
-    /// conforms. See docs/src/internals/feasibility-model.md §3-§4.
+    /// conforms. See dev-docs/shex/feasibility-model.md §3-§4.
     fn check_node_shape_extends_selections<R>(
         &self,
         idx: &ShapeLabelIdx,
@@ -1342,7 +1350,7 @@ impl Engine {
     where
         R: NeighsRDF + QueryRDF,
     {
-        let mut selector = vec![0usize; parent_alternatives.len()];
+        let mut selector = vec![0_usize; parent_alternatives.len()];
         let mut errors_selections = Vec::new();
         loop {
             // The current selection: one alternative per parent, merged (buckets deduplicated,
@@ -1406,7 +1414,7 @@ impl Engine {
         bucket_exprs.insert(None, vec![shape.triple_expr().clone()]);
         let mut candidate_preds = shape.preds();
         for b in sigma.bucket_shapes() {
-            if let Some(ShapeExpr::Shape(bucket_shape)) = schema.find_shape_idx(b).map(|info| info.expr()) {
+            if let Some(ShapeExpr::Shape(bucket_shape)) = schema.find_shape_idx(b).map(ShapeExprInfo::expr) {
                 bucket_exprs.insert(Some(*b), vec![bucket_shape.triple_expr().clone()]);
                 for p in bucket_shape.preds() {
                     if !candidate_preds.contains(&p) {
@@ -1425,6 +1433,7 @@ impl Engine {
         let (values, reminder) = self.neighs(node, candidate_preds.clone(), rdf)?;
         if shape.is_closed() && !reminder.is_empty() {
             return fail(ValidatorError::ClosedShapeWithRemainderPreds {
+                idx: *idx,
                 remainder: Preds::new(reminder),
                 declared: Preds::new(candidate_preds),
             });
@@ -1594,15 +1603,14 @@ impl Engine {
             if ok_partition {
                 reasons.extend(reasons_in_loop);
                 return Ok(Either::Right(reasons));
-            } else {
-                errors_in_partitions.push(ValidatorError::PartitionFailed {
-                    node: Box::new(node.clone()),
-                    shape: Box::new(shape.clone()),
-                    idx: *idx,
-                    partition: partition_display.clone(),
-                    errors: ValidatorErrors::new(errors_in_loop),
-                });
             }
+            errors_in_partitions.push(ValidatorError::PartitionFailed {
+                node: Box::new(node.clone()),
+                shape: Box::new(shape.clone()),
+                idx: *idx,
+                partition: partition_display.clone(),
+                errors: ValidatorErrors::new(errors_in_loop),
+            });
         }
         Ok(Either::Left(errors_in_partitions))
     }
@@ -1695,12 +1703,12 @@ impl Engine {
         if let Some((ncs, maybe_main_shape, rest_exprs)) = schema.get_main_shape_constraints(idx) {
             tracing::debug!(
                 "Main shape {idx} has node constraints: [{}], main shape: {}, rest exprs: [{}]",
-                ncs.iter().map(|nc| nc.to_string()).join(", "),
+                ncs.iter().map(ToString::to_string).join(", "),
                 maybe_main_shape
                     .clone()
                     .map(|ms| ms.to_string())
-                    .unwrap_or("None".to_string()),
-                rest_exprs.iter().map(|e| e.to_string()).join(", ")
+                    .unwrap_or("None".to_owned()),
+                rest_exprs.iter().map(ToString::to_string).join(", ")
             );
             let mut errors = Vec::new();
             let mut reasons = Vec::new();
@@ -1951,30 +1959,119 @@ impl Engine {
     /// Pushes the arcs `neighs` read into the read sink, if one is installed:
     /// an outgoing arc as `(node, pred, value)`, an incoming one as
     /// `(value, pred, node)`.
+    /// Also logs them, distinct and in reading order, when an invalid sink is
+    /// installed, to tell the invalid triples apart once the validation ends.
     fn record_read(&self, node: &Node, arcs: &[(Pred, Node)]) -> Result<()> {
-        let Some(sink) = self.config.read_sink() else {
+        let read_sink = self.config.read_sink();
+        let log = self.config.invalid_sink().is_some();
+        if read_sink.is_none() && !log {
             return Ok(());
-        };
-        let failed = |error: String| ValidatorError::ReadSinkFailed { error };
-        let mut triples = Vec::with_capacity(arcs.len());
-        for (pred, value) in arcs {
-            let (subject, object) = if pred.is_direct() { (node, value) } else { (value, node) };
-            let subject: oxrdf::NamedOrBlankNode = subject
-                .as_object()
-                .clone()
-                .try_into()
-                .map_err(|e| failed(format!("{e}")))?;
-            let predicate: oxrdf::NamedNode = pred.iri().clone().into();
-            let object: oxrdf::Term = object.as_object().clone().into();
-            triples.push(oxrdf::Triple::new(subject, predicate, object));
         }
-        let mut sink = sink.0.lock().map_err(|e| failed(e.to_string()))?;
-        for triple in triples {
-            sink.push(triple).map_err(|e| failed(e.to_string()))?;
+        let triples = arcs_to_triples(node, arcs)?;
+        if log {
+            self.read_log
+                .lock()
+                .map_err(|e| sink_failed(e.to_string()))?
+                .extend(triples.iter().cloned());
+        }
+        match read_sink {
+            Some(sink) => push_triples(sink, triples),
+            None => Ok(()),
+        }
+    }
+
+    /// Pushes the valid subgraph into the valid sink and the invalid one into the
+    /// invalid sink, for those installed. The valid subgraph has the arcs matched
+    /// by the conformant pairs checked so far, and by the pairs they rely on,
+    /// transitively: a pair that turned out not to conform contributes nothing.
+    /// The invalid subgraph has the triples read that are not in the valid one.
+    pub(crate) fn record_valid(&self) -> Result<()> {
+        let valid_sink = self.config.valid_sink();
+        let invalid_sink = self.config.invalid_sink();
+        if valid_sink.is_none() && invalid_sink.is_none() {
+            return Ok(());
+        }
+        let mut valid = IndexSet::new();
+        for (node, arcs) in self.valid_arcs() {
+            valid.extend(arcs_to_triples(&node, &arcs)?);
+        }
+        if let Some(sink) = invalid_sink {
+            let read = self.read_log.lock().map_err(|e| sink_failed(e.to_string()))?;
+            push_triples(sink, read.iter().filter(|t| !valid.contains(*t)).cloned())?;
+        }
+        if let Some(sink) = valid_sink {
+            push_triples(sink, valid)?;
         }
         Ok(())
     }
 
+    /// The arcs, grouped by focus node, that justify the conformant pairs checked
+    /// so far (see [`Reason::collect_matched`]), following the pairs they rely on.
+    pub fn valid_arcs(&self) -> Vec<(Node, Vec<(Pred, Node)>)> {
+        let mut queue: Vec<PosAtom> = self
+            .checked
+            .iter()
+            .filter_map(|atom| match atom {
+                Atom::Pos(pa) => Some(pa.clone()),
+                Atom::Neg(_) => None,
+            })
+            .collect();
+        queue.reverse();
+        let mut visited = HashSet::new();
+        let mut arcs = Vec::new();
+        while let Some(pa) = queue.pop() {
+            if !visited.insert(pa.clone()) {
+                continue;
+            }
+            let mut refs = Vec::new();
+            match self.typing.get(&pa) {
+                Some(Either::Right(reasons)) => reasons.iter().for_each(|r| r.collect_matched(&mut arcs, &mut refs)),
+                Some(Either::Left(_)) => continue,
+                None => self
+                    .find_reasons(&pa)
+                    .iter()
+                    .for_each(|r| r.collect_matched(&mut arcs, &mut refs)),
+            }
+            refs.reverse();
+            queue.extend(refs.into_iter().filter(|r| !visited.contains(r)));
+        }
+        arcs
+    }
+}
+
+/// Pushes `arcs` of `node` into `sink`: an outgoing arc as `(node, pred, value)`,
+/// an incoming one as `(value, pred, node)`.
+fn sink_failed(error: String) -> ValidatorError {
+    ValidatorError::ReadSinkFailed { error }
+}
+
+/// The triples of `arcs` of `node`: an outgoing arc as `(node, pred, value)`, an
+/// incoming one as `(value, pred, node)`.
+fn arcs_to_triples(node: &Node, arcs: &[(Pred, Node)]) -> Result<Vec<oxrdf::Triple>> {
+    let mut triples = Vec::with_capacity(arcs.len());
+    for (pred, value) in arcs {
+        let (subject, object) = if pred.is_direct() { (node, value) } else { (value, node) };
+        let subject: oxrdf::NamedOrBlankNode = subject
+            .as_object()
+            .clone()
+            .try_into()
+            .map_err(|e| sink_failed(format!("{e}")))?;
+        let predicate: oxrdf::NamedNode = pred.iri().clone().into();
+        let object: oxrdf::Term = object.as_object().clone().into();
+        triples.push(oxrdf::Triple::new(subject, predicate, object));
+    }
+    Ok(triples)
+}
+
+fn push_triples(sink: &rudof_rdf_sink::TriplesSink, triples: impl IntoIterator<Item = oxrdf::Triple>) -> Result<()> {
+    let mut sink = sink.0.lock().map_err(|e| sink_failed(e.to_string()))?;
+    for triple in triples {
+        sink.push(triple).map_err(|e| sink_failed(e.to_string()))?;
+    }
+    Ok(())
+}
+
+impl Engine {
     fn cnv_err<S>(&self, err: S::Err) -> ValidatorError
     where
         S: NeighsRDF,
@@ -2037,7 +2134,6 @@ fn collect_all_exprs_for_shape(
                 .flat_map(|e| collect_all_exprs_for_shape(e, schema, visited))
                 .collect(),
             ShapeExpr::Ref { idx: ref_idx } => collect_all_exprs_for_shape(ref_idx, schema, visited),
-            ShapeExpr::NodeConstraint(_) | ShapeExpr::Empty | ShapeExpr::External {} => vec![],
             _ => vec![],
         }
     } else {
@@ -2053,7 +2149,7 @@ fn collect_all_exprs_for_shape(
 /// `None` means the constraint is not split-validatable (e.g. a negation or a shape
 /// with its own extends) and must keep the whole-neighbourhood check.
 fn try_split_constraint(schema: &SchemaIR, cidx: &ShapeLabelIdx, node: &Node, out: &mut Vec<Expr>) -> Option<bool> {
-    match schema.find_shape_idx(cidx).map(|info| info.expr()) {
+    match schema.find_shape_idx(cidx).map(ShapeExprInfo::expr) {
         Some(ShapeExpr::Shape(s)) if s.extends().is_empty() => {
             out.push(s.triple_expr().clone());
             Some(true)
@@ -2190,22 +2286,38 @@ fn check_exprs_neigh(
     idx: &ShapeLabelIdx,
     typing: &RefTyping,
 ) -> Result<ValidationResult> {
+    let mut matched = Matched::default();
     for rbe in exprs.iter() {
-        let result = check_expr_neigh(rbe, neighs, node, shape, idx, typing)?;
-        if result.is_left() {
-            return fail(ValidatorError::ShapeFailed {
-                node: Box::new(node.clone()),
-                shape: Box::new(shape.clone()),
-                idx: *idx,
-                errors: result.left().unwrap().clone(),
-            });
+        match check_expr_neigh(rbe, neighs, node, shape, idx, typing)? {
+            Either::Left(errors) => {
+                return fail(ValidatorError::ShapeFailed {
+                    node: Box::new(node.clone()),
+                    shape: Box::new(shape.clone()),
+                    idx: *idx,
+                    errors,
+                });
+            },
+            Either::Right(reasons) => {
+                for reason in reasons {
+                    if let Reason::Shape { matched: m, .. } = reason {
+                        matched.extend(m);
+                    }
+                }
+            },
         }
     }
     pass(Reason::Shape {
         node: node.clone(),
         shape: Box::new(shape.clone()),
         idx: *idx,
+        matched,
     })
+}
+
+/// The arcs a successful match of a triple expression against `neighs` used: all of
+/// them, as the expression is matched against the whole bag.
+fn matched_arcs(neighs: &[(Pred, Node, SemanticActionContext)]) -> Vec<(Pred, Node)> {
+    neighs.iter().map(|(p, v, _)| (p.clone(), v.clone())).collect()
 }
 
 fn check_expr_neigh(
@@ -2231,22 +2343,26 @@ fn check_expr_neigh(
         let mut reasons: Vec<NoMatchReason> = result_iter
             .failed_candidates()
             .iter()
-            .map(|(candidate, predicate, value, error)| NoMatchReason::ConditionFailed {
-                candidate: candidate.clone(),
-                predicate: predicate.clone(),
-                value: value.clone(),
-                error: error.clone(),
-            })
+            .map(
+                |(candidate, predicate, value, component, error)| NoMatchReason::ConditionFailed {
+                    candidate: candidate.clone(),
+                    predicate: predicate.clone(),
+                    value: value.clone(),
+                    error: error.clone(),
+                    constraint: constraint_ref(expr, component.as_ref()),
+                },
+            )
             .collect();
         for (candidate, err) in result_iter.failed_cardinality() {
             match expr.cardinality_violations(err) {
                 Ok(violations) => {
-                    for (predicate, expected, current) in violations {
+                    for (component, predicate, expected, current) in violations {
                         reasons.push(NoMatchReason::CardinalityFailed {
                             candidate: candidate.clone(),
                             predicate,
                             expected,
                             current,
+                            constraint: constraint_ref(expr, Some(&component)),
                         });
                     }
                 },
@@ -2304,26 +2420,32 @@ fn check_expr_neigh(
                             node: node.clone(),
                             shape: Box::new(shape.clone()),
                             idx: *idx,
-                            // TODO: Add pending_values to reason
+                            matched: Matched {
+                                arcs: matched_arcs(neighs),
+                                refs: pending_values.iter_vr().map(|(n, idx, _)| (n.clone(), *idx)).collect(),
+                            },
                         });
-                    } else {
-                        /*tracing::trace!(
-                            "Failed pending values: {}",
-                            failed_pending
-                                .iter()
-                                .map(|(n, idx, _ks)| format!("{n}@{idx}"))
-                                .join(", ")
-                        );*/
-                        errors.push(ValidatorError::FailedPending {
-                            failed_pending: failed_pending.clone(),
-                        })
                     }
+                    /*tracing::trace!(
+                        "Failed pending values: {}",
+                        failed_pending
+                            .iter()
+                            .map(|(n, idx, _ks)| format!("{n}@{idx}"))
+                            .join(", ")
+                    );*/
+                    errors.push(ValidatorError::FailedPending {
+                        failed_pending: failed_pending.clone(),
+                    })
                 } else {
                     // No Pending values
                     return pass(Reason::Shape {
                         node: node.clone(),
                         shape: Box::new(shape.clone()),
                         idx: *idx,
+                        matched: Matched {
+                            arcs: matched_arcs(neighs),
+                            refs: Vec::new(),
+                        },
                     });
                 }
             },
@@ -2335,7 +2457,7 @@ fn check_expr_neigh(
                 // bailed out here instead of exhausting the iterator. Recover it
                 // so the reported error can name the node and property involved,
                 // not just the bare condition failure.
-                if let Some((candidate, predicate, value, error)) = result_iter.failed_candidates().last() {
+                if let Some((candidate, predicate, value, component, error)) = result_iter.failed_candidates().last() {
                     return fail(ValidatorError::NoMatchesFound {
                         node: Box::new(node.clone()),
                         shape: Box::new(shape.clone()),
@@ -2345,7 +2467,36 @@ fn check_expr_neigh(
                             predicate: predicate.clone(),
                             value: value.clone(),
                             error: error.clone(),
+                            constraint: constraint_ref(expr, component.as_ref()),
                         }],
+                    });
+                }
+                // No neighbour could be given to any triple constraint: report the triple
+                // constraints that needed one, as cardinality failures, instead of the bare
+                // "no candidates" of the matcher.
+                if matches!(
+                    err,
+                    RbeError::EmptyCandidatesNoValues { .. } | RbeError::EmptyCandidates { .. }
+                ) && let Ok(violations) = expr.violations_without_values()
+                    && !violations.is_empty()
+                {
+                    let reasons = violations
+                        .into_iter()
+                        .map(
+                            |(component, predicate, expected, current)| NoMatchReason::CardinalityFailed {
+                                candidate: Vec::new(),
+                                predicate,
+                                expected,
+                                current,
+                                constraint: constraint_ref(expr, Some(&component)),
+                            },
+                        )
+                        .collect();
+                    return fail(ValidatorError::NoMatchesFound {
+                        node: Box::new(node.clone()),
+                        shape: Box::new(shape.clone()),
+                        idx: *idx,
+                        reasons,
                     });
                 }
                 return fail(ValidatorError::RbeError(err));
@@ -2365,6 +2516,11 @@ fn check_expr_neigh(
         idx: *idx,
         errors,
     })
+}
+
+/// The triple constraint `component` of `expr` is, named by the shape `expr` belongs to.
+fn constraint_ref(expr: &Expr, component: Option<&Component>) -> Option<ConstraintRef> {
+    Some((*expr.owner()?, *component?))
 }
 
 type PartitionInfo = (
@@ -2425,7 +2581,7 @@ fn check_start_acts(start_acts: &[SemAct], _node: &Node, _idx: &ShapeLabelIdx, s
     let registry = schema.semantic_actions_registry();
     let context = SemanticActionContext::new_start_act_context().with_registry(schema.semantic_actions_registry_arc());
     for act in start_acts {
-        let parameter = act.code().map(|code| code.as_str());
+        let parameter = act.code().map(String::as_str);
         let result = registry.run_action(act.name(), parameter, &context);
         if let Err(err) = result {
             tracing::error!("Start action {act} failed with error: {err}");

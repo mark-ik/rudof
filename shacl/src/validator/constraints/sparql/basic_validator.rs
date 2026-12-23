@@ -141,7 +141,7 @@ impl<RDF: QueryRDF + NeighsRDF + Debug + 'static> BasicSparqlValidator<RDF> for 
                         .map_err(|e| ValidationError::QueryError(e.to_string()))?
                     {
                         failed.push(QuerySolution::new(
-                            vec!["this".to_string().into(), "value".to_string().into()],
+                            vec!["this".to_owned().into(), "value".to_owned().into()],
                             vec![Some(focus_node.clone()), Some(value.clone())],
                         ));
                     }
@@ -163,7 +163,7 @@ impl<RDF: QueryRDF + NeighsRDF + Debug + 'static> BasicSparqlValidator<RDF> for 
                         RDF::term_as_object(failure_term)
                 {
                     return Err(ValidationError::QueryError(
-                        "SPARQL constraint produced a failure".to_string(),
+                        "SPARQL constraint produced a failure".to_owned(),
                     ));
                 }
 

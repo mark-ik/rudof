@@ -2,12 +2,15 @@
 name = "shex_validation"
 version.workspace = true
 authors.workspace = true
-description.workspace = true
+description = "ShEx (Shape Expressions) validator for RDF data"
 documentation = "https://docs.rs/shex_validation"
 edition.workspace = true
 license.workspace = true
 homepage.workspace = true
 repository.workspace = true
+
+[lints]
+workspace = true
 
 #[features]
 #default = []
@@ -25,6 +28,7 @@ rbe.workspace = true
 rudof_typing.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+shape_path.workspace = true
 shex_ast.workspace = true
 rudof_rdf.workspace = true
 rudof_rdf_sink.workspace = true

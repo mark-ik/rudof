@@ -8,6 +8,7 @@ mod node_expr;
 mod node_shape;
 mod property_shape;
 mod reifier_info;
+mod rule;
 mod schema;
 mod shape;
 
@@ -20,6 +21,7 @@ pub use property_shape::ASTPropertyShape;
 pub use reifier_info::ReifierInfo;
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
+pub use rule::{ASTRule, ASTRuleKind, ASTRuleSet, ASTRules, SparqlRuleQuery, TripleRuleExprs};
 pub use schema::ASTSchema;
 pub use shape::ASTShape;
 use std::collections::HashSet;
@@ -42,7 +44,7 @@ pub fn defined_properties_for(properties: &[Object], ast: &ASTSchema) -> Result<
             },
             _ => {
                 return Err(ASTError::UnexpectedShapeType {
-                    expected: "PropertyShape".to_string(),
+                    expected: "PropertyShape".to_owned(),
                     shape: Box::new(prop_shape_ref.clone()),
                 });
             },

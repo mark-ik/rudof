@@ -1,24 +1,28 @@
 pub(crate) mod focus_nodes_ops;
 mod native;
+#[cfg(test)]
+mod shape_class_test;
 #[cfg(feature = "sparql-constraints")]
 mod sparql;
 mod validate;
 mod value_nodes_ops;
+#[cfg(test)]
+mod values_test;
 
-use crate::ir::{IRComponent, IRPropertyShape, IRSchema, IRShape, IRTarget, ShapeLabelIdx};
-use crate::types::Target;
+use crate::ir::{IRComponent, IRPropertyShape, IRSchema, IRShape, ShapeLabelIdx};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
 use std::collections::{HashMap, HashSet};
 
-use crate::error::ValidationError;
+use crate::error::{NodeExprEvalError, ValidationError};
 use crate::validator::RecursionSemantics;
 use crate::validator::nodes::{FocusNodes, ValueNodes};
 use crate::validator::report::ValidationOutcome;
+use crate::validator::subgraph::SubgraphTracker;
 pub use native::NativeEngine;
 #[cfg(feature = "sparql-constraints")]
-use rudof_rdf::rdf_core::query::QueryRDF;
+use rudof_rdf::rdf_core::query::{QueryRDF, QuerySolutions};
 #[cfg(feature = "sparql-constraints")]
 pub use sparql::SparqlEngine;
 pub use validate::Validate;
@@ -47,31 +51,6 @@ pub trait Engine<S: NeighsRDF>: Send {
         maybe_path: Option<&SHACLPath>,
         shapes_graph: &IRSchema,
     ) -> Result<ValidationOutcome, ValidationError>;
-
-    fn focus_nodes(&self, store: &S, targets: &[IRTarget]) -> Result<FocusNodes<S>, ValidationError> {
-        let targets_iter: Vec<_> = targets
-            .iter()
-            .flat_map(|target| match target {
-                // TODO - Try to figure how to compute all types of node expressions
-                Target::Node(e) => match e.as_constant() {
-                    Some(node) => self.target_node(store, &node),
-                    None => Err(ValidationError::TargetNodeExprNotConstant(e.to_string())),
-                },
-                Target::Class(c) => self.target_class(store, c),
-                Target::SubjectsOf(p) => self.target_subject_of(store, p),
-                Target::ObjectsOf(p) => self.target_object_of(store, p),
-                Target::ImplicitClass(n) => self.implicit_target_class(store, n),
-                Target::WrongNode(node) => self.target_node(store, node),
-                Target::WrongClass(_) | Target::WrongImplicitClass(_) => Err(ValidationError::TargetClassNotIri),
-                Target::WrongSubjectsOf(o) | Target::WrongObjectsOf(o) => {
-                    Err(ValidationError::CastError(o.to_string(), "an IRI".to_string()))
-                },
-            })
-            .flatten()
-            .collect();
-
-        Ok(FocusNodes::from_iter(targets_iter))
-    }
 
     /// If s is a shape in a shapes graph SG and s has value t for sh:targetNode
     /// in SG then { t } is a target from any data graph for s in SG.
@@ -122,6 +101,22 @@ pub trait Engine<S: NeighsRDF>: Send {
     /// This engine's own node expression state, never shared across forks.
     fn node_expr_state(&mut self) -> &mut NodeExprState;
 
+    /// The values of the only variable `query` projects, for the SPARQL node expressions.
+    fn select_values(&self, _store: &S, _query: &str) -> Result<Vec<S::Term>, NodeExprEvalError> {
+        Err(NodeExprEvalError::SparqlUnsupported)
+    }
+
+    /// The values of the only variable `query` projects, with the variables of `bindings`
+    /// pre-bound to their terms. Pre-binding can bind blank nodes, which a VALUES clause cannot.
+    fn select_values_prebound(
+        &self,
+        _store: &S,
+        _query: &str,
+        _bindings: &[(&str, &S::Term)],
+    ) -> Result<Vec<S::Term>, NodeExprEvalError> {
+        Err(NodeExprEvalError::SparqlUnsupported)
+    }
+
     /// What validating a shape keeps.
     fn retention(&self) -> Retention {
         Retention::default()
@@ -129,6 +124,15 @@ pub trait Engine<S: NeighsRDF>: Send {
 
     /// Sets [`Self::retention`], which an engine that does not keep it ignores.
     fn set_retention(&mut self, _retention: Retention) {}
+
+    /// The tracker told which `(focus node, shape)` pair is being validated, to
+    /// tell the valid and invalid subgraphs apart, if any.
+    fn subgraph_tracker(&self) -> Option<&SubgraphTracker> {
+        None
+    }
+
+    /// Sets [`Self::subgraph_tracker`], which an engine that does not keep it ignores.
+    fn set_subgraph_tracker(&mut self, _tracker: Option<SubgraphTracker>) {}
 }
 
 /// What validating a shape keeps, which the processor sets from `ShaclConfig`.
@@ -175,5 +179,44 @@ fn select<S: QueryRDF>(store: &S, query: &str, index: &str) -> Result<HashSet<S:
         }
     }
 
+    Ok(out)
+}
+
+/// The values a SELECT query binds to its only projected variable, in solution order.
+#[cfg(feature = "sparql-constraints")]
+fn select_values<S: QueryRDF>(store: &S, query: &str) -> Result<Vec<S::Term>, NodeExprEvalError> {
+    let solutions = store
+        .query_select(query)
+        .map_err(|e| NodeExprEvalError::SparqlQuery(e.to_string()))?;
+    only_values(&solutions)
+}
+
+/// [`select_values`] with the variables of `bindings` pre-bound to their terms.
+#[cfg(feature = "sparql-constraints")]
+fn select_values_prebound<S: QueryRDF>(
+    store: &S,
+    query: &str,
+    bindings: &[(&str, &S::Term)],
+) -> Result<Vec<S::Term>, NodeExprEvalError> {
+    let solutions = store
+        .query_select_prebound(query, bindings)
+        .ok_or(NodeExprEvalError::SparqlPrebindingUnsupported)?
+        .map_err(|e| NodeExprEvalError::SparqlQuery(e.to_string()))?;
+    only_values(&solutions)
+}
+
+/// The values of the only projected variable of `solutions`, in solution order.
+#[cfg(feature = "sparql-constraints")]
+fn only_values<S: QueryRDF>(solutions: &QuerySolutions<S>) -> Result<Vec<S::Term>, NodeExprEvalError> {
+    let mut out = Vec::new();
+    for solution in solutions.iter() {
+        let [var] = solution.variables().as_slice() else {
+            return Err(NodeExprEvalError::SparqlProjection(solution.variables().len()));
+        };
+        // An unbound value is no value
+        if let Some(term) = solution.find_solution(var) {
+            out.push(term.clone());
+        }
+    }
     Ok(out)
 }

@@ -54,9 +54,11 @@ pub enum ValidationError {
     #[error("TargetNode cannot be a Blank Node")]
     TargetNodeBNode,
 
-    // TODO - Drop after supporting all types of node expressions on Target Nodes
-    #[error("TargetNode node expressions that are not a constant IRI or literal are not supported yet: {0}")]
-    TargetNodeExprNotConstant(String),
+    #[error("A sh:targetNode node expression has no focus node to read, but {0} reads one")]
+    TargetNodeExprReadsFocus(String),
+
+    #[error("sh:targetWhere must be a shape, and {0} is not one")]
+    TargetWhereNotShape(String),
 
     #[error("TargetClass should be an IRI")]
     TargetClassNotIri,
@@ -64,11 +66,18 @@ pub enum ValidationError {
     #[error("Validating the shape {0} holds more than {1} results and evidences, the configured max_results")]
     TooManyResults(String, usize),
 
-    #[error("This SHACL processor cannot record the triples it reads: no read sink is supported")]
+    #[error(
+        "This SHACL processor cannot record the triples it reads: no read sink, nor valid or invalid sink, is supported"
+    )]
     ReadSinkNotSupported,
 
-    #[error("The SPARQL engine reads the data through queries, not triples: a read sink needs the native engine")]
+    #[error(
+        "The SPARQL engine reads the data through queries, not triples: a read, valid or invalid sink needs the native engine"
+    )]
     ReadSinkNeedsNativeEngine,
+
+    #[error("Failed to push the valid or invalid subgraph into its sink: {0}")]
+    SubgraphSinkFailed(String),
 }
 
 impl ValidationError {

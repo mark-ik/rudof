@@ -27,6 +27,14 @@ export interface ShExValidationReport {
   distinctTriplesRead?: number;
   /** The distinct triples the validation read, serialized (with `readTriples`). */
   readTriples?: string;
+  /** How many triples are in the valid subgraph (with `subgraphs`). */
+  validTriples?: number;
+  /** How many triples are in the invalid subgraph (with `subgraphs`). */
+  invalidTriples?: number;
+  /** The valid subgraph, serialized: the triples matched by the conformant node/shape pairs (with `subgraphs`). */
+  validSubgraph?: string;
+  /** The invalid subgraph, serialized: the triples read that are not valid (with `subgraphs`). */
+  invalidSubgraph?: string;
 }
 
 export interface ShExValidationEntry {
@@ -49,6 +57,14 @@ export interface ShaclValidationReport {
   distinctTriplesRead?: number;
   /** The distinct triples the validation read, serialized (with `readTriples`). */
   readTriples?: string;
+  /** How many triples are in the valid subgraph (with `subgraphs`). */
+  validTriples?: number;
+  /** How many triples are in the invalid subgraph (with `subgraphs`). */
+  invalidTriples?: number;
+  /** The valid subgraph, serialized: the triples read for the conformant focus node/shape pairs (with `subgraphs`). */
+  validSubgraph?: string;
+  /** The invalid subgraph, serialized: the triples read that are not valid (with `subgraphs`). */
+  invalidSubgraph?: string;
 }
 
 export interface ShaclValidationEntry {
@@ -142,6 +158,14 @@ export interface Triple {
 export interface ShExCheck {
   valid: boolean;
   message: string;
+}
+
+/** An element of a ShEx schema selected by `evaluateShexPath`. */
+export interface ShExPathMatch {
+  /** Where the element is in the ShExJ form of the schema, as a JSON Pointer. */
+  location: string;
+  /** The element, as ShExJ: an object, an array or an atomic value. */
+  value: unknown;
 }
 
 /** Data generated from a schema by `generate`. */
@@ -394,10 +418,16 @@ impl JsRudof {
         to_js(&diff)
     }
 
-    /// Serializes the current RDF data, by default in `compact` format.
+    /// Serializes the current RDF data, by default in `compact` format. With the `html`
+    /// format, `vizEngine` selects the library that draws the interactive page: `d3` (the
+    /// default), `cytoscape` or `jointjs`.
     #[wasm_bindgen(js_name = serializeData)]
-    pub fn serialize_data(&mut self, format: Option<String>) -> Result<String, JsValue> {
-        Ok(self.session.serialize_data(format.as_deref())?)
+    pub fn serialize_data(
+        &mut self,
+        format: Option<String>,
+        #[wasm_bindgen(js_name = "vizEngine")] viz_engine: Option<String>,
+    ) -> Result<String, JsValue> {
+        Ok(self.session.serialize_data(format.as_deref(), viz_engine.as_deref())?)
     }
 
     // ShEx
@@ -416,16 +446,19 @@ impl JsRudof {
             .read_shex(schema, format.as_deref(), base.as_deref(), reader_mode.as_deref())?)
     }
 
-    /// Serializes the current ShEx schema, or only the shape `shapeLabel`.
+    /// Serializes the current ShEx schema, or only the shape `shapeLabel`. With the `html`
+    /// format, `vizEngine` selects the library that draws the interactive UML page: `d3`
+    /// (the default), `cytoscape` or `jointjs`.
     #[wasm_bindgen(js_name = serializeCurrentShex)]
     pub fn serialize_current_shex(
         &self,
         format: Option<String>,
         #[wasm_bindgen(js_name = "shapeLabel")] shape_label: Option<String>,
+        #[wasm_bindgen(js_name = "vizEngine")] viz_engine: Option<String>,
     ) -> Result<String, JsValue> {
         Ok(self
             .session
-            .serialize_current_shex(format.as_deref(), shape_label.as_deref())?)
+            .serialize_current_shex(format.as_deref(), shape_label.as_deref(), viz_engine.as_deref())?)
     }
 
     /// Loads a ShapeMap from a string, e.g. `:alice@:Person` or
@@ -454,19 +487,24 @@ impl JsRudof {
 
     /// Validates the current data against the ShEx schema, for the
     /// associations in the current ShapeMap. With `readTriples`, the report
-    /// also carries `triplesRead`, `distinctTriplesRead` and `readTriples`,
-    /// serialized in `readTriplesFormat` (default `turtle`).
+    /// also carries `triplesRead`, `distinctTriplesRead` and `readTriples`.
+    /// With `subgraphs`, it also carries `validTriples` and `validSubgraph`,
+    /// the triples matched by the conformant node/shape pairs, and
+    /// `invalidTriples` and `invalidSubgraph`, the triples read that are not
+    /// valid. The triples are serialized in `readTriplesFormat` (default
+    /// `turtle`).
     #[wasm_bindgen(js_name = validateShex, unchecked_return_type = "ShExValidationReport")]
     pub fn validate_shex(
         &mut self,
         #[wasm_bindgen(js_name = "readTriples")] read_triples: Option<bool>,
         #[wasm_bindgen(js_name = "readTriplesFormat")] read_triples_format: Option<String>,
+        subgraphs: Option<bool>,
     ) -> Result<JsValue, JsValue> {
-        to_js(
-            &self
-                .session
-                .validate_shex(read_triples.unwrap_or(false), read_triples_format.as_deref())?,
-        )
+        to_js(&self.session.validate_shex(
+            read_triples.unwrap_or(false),
+            read_triples_format.as_deref(),
+            subgraphs.unwrap_or(false),
+        )?)
     }
 
     /// Serializes the results of the most recent ShEx validation.
@@ -501,10 +539,16 @@ impl JsRudof {
         )?)
     }
 
-    /// Serializes the current SHACL shapes graph.
+    /// Serializes the current SHACL shapes graph. The `plantuml`, `svg`, `png` and `html`
+    /// formats draw it. With the `html` format, `vizEngine` selects the library that draws the
+    /// page: `d3` (the default), `cytoscape` or `jointjs`.
     #[wasm_bindgen(js_name = serializeShacl)]
-    pub fn serialize_shacl(&self, format: Option<String>) -> Result<String, JsValue> {
-        Ok(self.session.serialize_shacl(format.as_deref())?)
+    pub fn serialize_shacl(
+        &self,
+        format: Option<String>,
+        #[wasm_bindgen(js_name = "vizEngine")] viz_engine: Option<String>,
+    ) -> Result<String, JsValue> {
+        Ok(self.session.serialize_shacl(format.as_deref(), viz_engine.as_deref())?)
     }
 
     /// Validates the current data against the SHACL shapes graph, with the
@@ -512,8 +556,12 @@ impl JsRudof {
     /// the default, or `by-shape`) selects how the data of a SPARQL endpoint
     /// is fetched; see `validateShaclAsync`. With `readTriples` (native
     /// engine only), the report also carries `triplesRead`,
-    /// `distinctTriplesRead` and `readTriples`, serialized in
-    /// `readTriplesFormat` (default `turtle`).
+    /// `distinctTriplesRead` and `readTriples`. With `subgraphs` (native
+    /// engine only), it also carries `validTriples` and `validSubgraph`, the
+    /// triples read while validating the conformant focus node/shape pairs,
+    /// and `invalidTriples` and `invalidSubgraph`, the triples read that are
+    /// not valid. The triples are serialized in `readTriplesFormat` (default
+    /// `turtle`).
     #[wasm_bindgen(js_name = validateShacl, unchecked_return_type = "ShaclValidationReport")]
     pub fn validate_shacl(
         &mut self,
@@ -521,12 +569,14 @@ impl JsRudof {
         #[wasm_bindgen(js_name = "fetchStrategy")] fetch_strategy: Option<String>,
         #[wasm_bindgen(js_name = "readTriples")] read_triples: Option<bool>,
         #[wasm_bindgen(js_name = "readTriplesFormat")] read_triples_format: Option<String>,
+        subgraphs: Option<bool>,
     ) -> Result<JsValue, JsValue> {
         to_js(&self.session.validate_shacl(
             mode.as_deref(),
             fetch_strategy.as_deref(),
             read_triples.unwrap_or(false),
             read_triples_format.as_deref(),
+            subgraphs.unwrap_or(false),
         )?)
     }
 
@@ -873,12 +923,51 @@ impl JsRudof {
         Ok(self.session.materialize(format.as_deref(), node.as_deref())?)
     }
 
+    // Rules and inference
+
+    /// Loads a SPARQL 1.2 RL rule set from a string (`srl` by default) and compiles it.
+    /// It replaces the rule set loaded before.
+    #[wasm_bindgen(js_name = readRules)]
+    pub fn read_rules(&mut self, rules: &str, format: Option<String>, base: Option<String>) -> Result<(), JsValue> {
+        Ok(self.session.read_rules(rules, format.as_deref(), base.as_deref())?)
+    }
+
+    /// Applies the loaded rules to the loaded RDF data and returns the inferred triples
+    /// in an RDF format (`turtle` by default). `strategy` selects the inference strategy
+    /// (`naive`, the default).
+    pub fn infer(&self, format: Option<String>, strategy: Option<String>) -> Result<String, JsValue> {
+        Ok(self.session.infer(format.as_deref(), strategy.as_deref())?)
+    }
+
+    /// Runs the SHACL 1.2 inference rules of the loaded shapes on the loaded RDF data and
+    /// returns the inferred triples in an RDF format (`turtle` by default). With
+    /// `ruleSets`, only the rules of those rule sets run. A rule set is an IRI or a
+    /// prefixed name of the shapes graph.
+    #[wasm_bindgen(js_name = inferShacl)]
+    pub fn infer_shacl(&self, format: Option<String>, rule_sets: Option<Vec<String>>) -> Result<String, JsValue> {
+        Ok(self.session.infer_shacl(format.as_deref(), rule_sets)?)
+    }
+
+    /// Forgets the loaded rule set.
+    #[wasm_bindgen(js_name = resetRules)]
+    pub fn reset_rules(&mut self) {
+        self.session.reset_rules();
+    }
+
     // More ShEx operations
 
     /// Checks whether a ShEx schema is well formed, without loading it.
     #[wasm_bindgen(js_name = checkShex, unchecked_return_type = "ShExCheck")]
     pub fn check_shex(&self, schema: &str, format: Option<String>, base: Option<String>) -> Result<JsValue, JsValue> {
         to_js(&self.session.check_shex(schema, format.as_deref(), base.as_deref())?)
+    }
+
+    /// Evaluates a [ShExPath](https://shexspec.github.io/spec/ShExPath) against the loaded ShEx
+    /// schema, written with the prefixes and base of the schema. Returns the selected elements in
+    /// order, with their duplicates.
+    #[wasm_bindgen(js_name = evaluateShexPath, unchecked_return_type = "ShExPathMatch[]")]
+    pub fn evaluate_shex_path(&self, path: &str) -> Result<JsValue, JsValue> {
+        to_js(&self.session.evaluate_shex_path(path)?)
     }
 
     /// Adds an external shape resolver, configured by `spec` (see
@@ -937,7 +1026,8 @@ impl JsRudof {
 
     /// Converts a schema between modes (e.g. `shex` to `uml`, `shacl` to
     /// `shex`, `dctap` to `shex`). Conversions that write to a folder (HTML)
-    /// or render images are not available on wasm.
+    /// or render images are not available on wasm. The `uml` mode with the
+    /// `html` format writes an interactive page, drawn with `vizEngine`.
     #[cfg(feature = "conversion")]
     #[wasm_bindgen(js_name = convertSchemas)]
     #[allow(clippy::too_many_arguments)]
@@ -951,6 +1041,7 @@ impl JsRudof {
         base: Option<String>,
         #[wasm_bindgen(js_name = "readerMode")] reader_mode: Option<String>,
         shape: Option<String>,
+        #[wasm_bindgen(js_name = "vizEngine")] viz_engine: Option<String>,
     ) -> Result<String, JsValue> {
         Ok(self.session.convert_schemas(
             schema,
@@ -961,6 +1052,7 @@ impl JsRudof {
             base.as_deref(),
             reader_mode.as_deref(),
             shape.as_deref(),
+            viz_engine.as_deref(),
         )?)
     }
 
@@ -1023,10 +1115,19 @@ impl JsRudof {
         Ok(self.session.read_pgschema(pgschema, format.as_deref())?)
     }
 
+    /// Serializes the current property graph schema. The `plantuml`, `svg`, `png` and `html`
+    /// formats draw it. With the `html` format, `vizEngine` selects the library that draws the
+    /// page: `d3` (the default), `cytoscape` or `jointjs`.
     #[cfg(feature = "pgschema")]
     #[wasm_bindgen(js_name = serializePgschema)]
-    pub fn serialize_pgschema(&self, format: Option<String>) -> Result<String, JsValue> {
-        Ok(self.session.serialize_pgschema(format.as_deref())?)
+    pub fn serialize_pgschema(
+        &self,
+        format: Option<String>,
+        #[wasm_bindgen(js_name = "vizEngine")] viz_engine: Option<String>,
+    ) -> Result<String, JsValue> {
+        Ok(self
+            .session
+            .serialize_pgschema(format.as_deref(), viz_engine.as_deref())?)
     }
 
     /// Loads a type map, associating property graph nodes with schema types.

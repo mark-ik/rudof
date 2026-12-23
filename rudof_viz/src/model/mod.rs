@@ -1,6 +1,8 @@
 mod box_id;
-#[allow(clippy::module_inception)]
 mod diagram;
 
 pub use box_id::BoxId;
-pub use diagram::{ClassSkin, Connector, ConnectorKind, Diagram, DiagramBox, DiagramScope, Direction, LineType, Shape};
+pub use diagram::{
+    ClassSkin, Connector, ConnectorKind, Diagram, DiagramBox, DiagramScope, Direction, LineType, Nesting, Shape,
+    TripleOutline, TripleParts,
+};

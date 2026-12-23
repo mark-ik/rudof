@@ -10,7 +10,7 @@ use crate::{
         ShExFormat,
     },
 };
-use rudof_viz::{DiagramScope, ImageFormat, VizEngine};
+use rudof_viz::{DiagramScope, ImageFormat, VizConfig, VizEngine};
 use shapes_converter::{ShEx2Html, ShEx2Sparql, ShEx2Uml, Shacl2ShEx};
 use shex_ast::ShapeMapParser;
 use std::{
@@ -20,7 +20,7 @@ use std::{
 #[cfg(feature = "dctap")]
 use {crate::api::dctap::implementations::load_dctap, shapes_converter::Tap2ShEx};
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub fn show_schema_conversion<W: io::Write>(
     rudof: &mut Rudof,
     schema: &InputSpec,
@@ -37,7 +37,13 @@ pub fn show_schema_conversion<W: io::Write>(
     viz_engine: Option<&VizEngine>,
     writer: &mut W,
 ) -> Result<()> {
-    let viz_engine = viz_engine.copied().unwrap_or_default();
+    let viz_engine = viz_engine.copied().unwrap_or_else(|| {
+        if *output_format == ResultConversionFormat::Html {
+            VizEngine::default_html()
+        } else {
+            VizEngine::default()
+        }
+    });
     match (input_mode, output_mode) {
         (ConversionMode::ShEx, ResultConversionMode::ShEx) => show_schema_conversion_shex_to_shex(
             rudof,
@@ -83,11 +89,11 @@ pub fn show_schema_conversion<W: io::Write>(
                 of,
             ),
             None => Err(ConversionError::FailedConversion {
-                input_mode: "shex".to_string(),
-                output_mode: "html".to_string(),
+                input_mode: "shex".to_owned(),
+                output_mode: "html".to_owned(),
                 input_format: input_format.to_string(),
                 output_format: output_format.to_string(),
-                error: "Output folder must be specified for HTML conversion".to_string(),
+                error: "Output folder must be specified for HTML conversion".to_owned(),
             })?,
         },
         (ConversionMode::Shacl, ResultConversionMode::Shacl) => {
@@ -127,11 +133,11 @@ pub fn show_schema_conversion<W: io::Write>(
                 show_schema_conversion_dctap_to_html(rudof, schema, input_format, output_format, templates_folder, of)
             },
             None => Err(ConversionError::FailedConversion {
-                input_mode: "dctap".to_string(),
-                output_mode: "html".to_string(),
+                input_mode: "dctap".to_owned(),
+                output_mode: "html".to_owned(),
                 input_format: input_format.to_string(),
                 output_format: output_format.to_string(),
-                error: "Output folder must be specified for HTML conversion".to_string(),
+                error: "Output folder must be specified for HTML conversion".to_owned(),
             })?,
         },
         _ => Err(ConversionError::UnsupportedConversion {
@@ -185,8 +191,8 @@ fn show_schema_conversion_shex_to_sparql<W: io::Write>(
         Some(shape_str) => {
             let iri_shape =
                 ShapeMapParser::parse_iri_ref(shape_str).map_err(|error| ConversionError::FailedConversion {
-                    input_mode: "shex".to_string(),
-                    output_mode: "sparql".to_string(),
+                    input_mode: "shex".to_owned(),
+                    output_mode: "sparql".to_owned(),
                     input_format: input_format.to_string(),
                     output_format: output_format.to_string(),
                     error: error.to_string(),
@@ -201,16 +207,16 @@ fn show_schema_conversion_shex_to_sparql<W: io::Write>(
     let sparql = converter
         .convert(rudof.shex_schema.as_ref().unwrap(), shape)
         .map_err(|error| ConversionError::FailedConversion {
-            input_mode: "shex".to_string(),
-            output_mode: "sparql".to_string(),
+            input_mode: "shex".to_owned(),
+            output_mode: "sparql".to_owned(),
             input_format: input_format.to_string(),
             output_format: output_format.to_string(),
             error: error.to_string(),
         })?;
 
     write!(writer, "{sparql}").map_err(|error| ConversionError::FailedConversion {
-        input_mode: "shex".to_string(),
-        output_mode: "sparql".to_string(),
+        input_mode: "shex".to_owned(),
+        output_mode: "sparql".to_owned(),
         input_format: input_format.to_string(),
         output_format: output_format.to_string(),
         error: error.to_string(),
@@ -236,8 +242,8 @@ fn show_schema_conversion_shex_to_uml<W: io::Write>(
     converter
         .convert(rudof.shex_schema.as_ref().unwrap())
         .map_err(|error| ConversionError::FailedConversion {
-            input_mode: "shex".to_string(),
-            output_mode: "uml".to_string(),
+            input_mode: "shex".to_owned(),
+            output_mode: "uml".to_owned(),
             input_format: input_format.to_string(),
             output_format: output_format.to_string(),
             error: error.to_string(),
@@ -250,11 +256,11 @@ fn show_schema_conversion_shex_to_uml<W: io::Write>(
         input_format,
         output_format,
         viz_engine,
+        rudof.config.viz(),
         rudof.config.shex2uml().plantuml_path(),
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn generate_uml_output<P: AsRef<Path>, W: io::Write>(
     uml_converter: ShEx2Uml,
     maybe_shape: Option<&str>,
@@ -262,6 +268,7 @@ fn generate_uml_output<P: AsRef<Path>, W: io::Write>(
     input_format: &ConversionFormat,
     result_format: &ResultConversionFormat,
     viz_engine: VizEngine,
+    viz_config: &VizConfig,
     plantuml_path: P,
 ) -> Result<()> {
     let mode = if let Some(str) = maybe_shape {
@@ -271,23 +278,35 @@ fn generate_uml_output<P: AsRef<Path>, W: io::Write>(
     };
     match result_format {
         ResultConversionFormat::PlantUML | ResultConversionFormat::Default => {
+            uml_converter.as_plantuml(writer, &mode, viz_config).map_err(|error| {
+                ConversionError::FailedConversion {
+                    input_mode: "shex".to_owned(),
+                    output_mode: "uml".to_owned(),
+                    input_format: input_format.to_string(),
+                    output_format: result_format.to_string(),
+                    error: error.to_string(),
+                }
+            })?;
+            Ok(())
+        },
+        ResultConversionFormat::Svg => {
             uml_converter
-                .as_plantuml(writer, &mode)
+                .as_image(writer, ImageFormat::Svg, &mode, viz_engine, viz_config, plantuml_path)
                 .map_err(|error| ConversionError::FailedConversion {
-                    input_mode: "shex".to_string(),
-                    output_mode: "uml".to_string(),
+                    input_mode: "shex".to_owned(),
+                    output_mode: "uml".to_owned(),
                     input_format: input_format.to_string(),
                     output_format: result_format.to_string(),
                     error: error.to_string(),
                 })?;
             Ok(())
         },
-        ResultConversionFormat::Svg => {
+        ResultConversionFormat::Html => {
             uml_converter
-                .as_image(writer, ImageFormat::Svg, &mode, viz_engine, plantuml_path)
+                .as_html(writer, &mode, viz_engine, viz_config)
                 .map_err(|error| ConversionError::FailedConversion {
-                    input_mode: "shex".to_string(),
-                    output_mode: "uml".to_string(),
+                    input_mode: "shex".to_owned(),
+                    output_mode: "uml".to_owned(),
                     input_format: input_format.to_string(),
                     output_format: result_format.to_string(),
                     error: error.to_string(),
@@ -296,10 +315,10 @@ fn generate_uml_output<P: AsRef<Path>, W: io::Write>(
         },
         ResultConversionFormat::Png => {
             uml_converter
-                .as_image(writer, ImageFormat::Png, &mode, viz_engine, plantuml_path)
+                .as_image(writer, ImageFormat::Png, &mode, viz_engine, viz_config, plantuml_path)
                 .map_err(|error| ConversionError::FailedConversion {
-                    input_mode: "shex".to_string(),
-                    output_mode: "uml".to_string(),
+                    input_mode: "shex".to_owned(),
+                    output_mode: "uml".to_owned(),
                     input_format: input_format.to_string(),
                     output_format: result_format.to_string(),
                     error: error.to_string(),
@@ -307,11 +326,11 @@ fn generate_uml_output<P: AsRef<Path>, W: io::Write>(
             Ok(())
         },
         _ => Err(ConversionError::FailedConversion {
-            input_mode: "shex".to_string(),
-            output_mode: "uml".to_string(),
+            input_mode: "shex".to_owned(),
+            output_mode: "uml".to_owned(),
             input_format: input_format.to_string(),
             output_format: result_format.to_string(),
-            error: "Unsupported UML output format".to_string(),
+            error: "Unsupported UML output format".to_owned(),
         })?,
     }
 }
@@ -330,12 +349,12 @@ fn show_schema_conversion_shex_to_html<P: AsRef<Path>>(
 
     let shex2html_config = rudof.config.shex2html().clone().with_target_folder(output_folder);
 
-    let mut converter = ShEx2Html::new(shex2html_config.clone());
+    let mut converter = ShEx2Html::new(shex2html_config.clone()).with_viz_config(rudof.config.viz().clone());
     converter
         .convert(rudof.shex_schema.as_ref().unwrap())
         .map_err(|error| ConversionError::FailedConversion {
-            input_mode: "shex".to_string(),
-            output_mode: "html".to_string(),
+            input_mode: "shex".to_owned(),
+            output_mode: "html".to_owned(),
             input_format: input_format.to_string(),
             output_format: output_format.to_string(),
             error: error.to_string(),
@@ -347,19 +366,19 @@ fn show_schema_conversion_shex_to_html<P: AsRef<Path>>(
             .template_folder()
             .map(PathBuf::from)
             .ok_or(ConversionError::FailedConversion {
-                input_mode: "shex".to_string(),
-                output_mode: "html".to_string(),
+                input_mode: "shex".to_owned(),
+                output_mode: "html".to_owned(),
                 input_format: input_format.to_string(),
                 output_format: output_format.to_string(),
                 error: "Templates folder must be specified for HTML conversion if not configured in RudofConfig"
-                    .to_string(),
+                    .to_owned(),
             })?,
     };
     converter
         .export_schema(resolved_template)
         .map_err(|error| ConversionError::FailedConversion {
-            input_mode: "shex".to_string(),
-            output_mode: "html".to_string(),
+            input_mode: "shex".to_owned(),
+            output_mode: "html".to_owned(),
             input_format: input_format.to_string(),
             output_format: output_format.to_string(),
             error: error.to_string(),
@@ -385,7 +404,7 @@ fn show_schema_conversion_shacl_to_shacl<W: io::Write>(
         reader_mode,
     )?;
 
-    serialize_shacl_schema(rudof, Some(&(*output_format).try_into()?), writer)?;
+    serialize_shacl_schema(rudof, Some(&(*output_format).try_into()?), None, writer)?;
 
     Ok(())
 }
@@ -413,8 +432,8 @@ fn show_schema_conversion_shacl_to_shex<W: io::Write>(
     converter
         .convert(rudof.shacl_shapes.as_ref().unwrap())
         .map_err(|error| ConversionError::FailedConversion {
-            input_mode: "shacl".to_string(),
-            output_mode: "shex".to_string(),
+            input_mode: "shacl".to_owned(),
+            output_mode: "shex".to_owned(),
             input_format: input_format.to_string(),
             output_format: output_format.to_string(),
             error: error.to_string(),
@@ -458,8 +477,8 @@ fn show_schema_conversion_dctap_to_shex<W: io::Write>(
         converter
             .convert(rudof.dctap.as_ref().unwrap())
             .map_err(|error| ConversionError::FailedConversion {
-                input_mode: "dctap".to_string(),
-                output_mode: "shex".to_string(),
+                input_mode: "dctap".to_owned(),
+                output_mode: "shex".to_owned(),
                 input_format: input_format.to_string(),
                 output_format: output_format.to_string(),
                 error: error.to_string(),
@@ -501,8 +520,8 @@ fn show_schema_conversion_dctap_to_uml<W: io::Write>(
         converter
             .convert(rudof.dctap.as_ref().unwrap())
             .map_err(|error| ConversionError::FailedConversion {
-                input_mode: "dctap".to_string(),
-                output_mode: "shex".to_string(),
+                input_mode: "dctap".to_owned(),
+                output_mode: "shex".to_owned(),
                 input_format: input_format.to_string(),
                 output_format: output_format.to_string(),
                 error: error.to_string(),
@@ -512,8 +531,8 @@ fn show_schema_conversion_dctap_to_uml<W: io::Write>(
     converter
         .convert(&shex_schema)
         .map_err(|error| ConversionError::FailedConversion {
-            input_mode: "dctap".to_string(),
-            output_mode: "uml".to_string(),
+            input_mode: "dctap".to_owned(),
+            output_mode: "uml".to_owned(),
             input_format: input_format.to_string(),
             output_format: output_format.to_string(),
             error: error.to_string(),
@@ -526,12 +545,13 @@ fn show_schema_conversion_dctap_to_uml<W: io::Write>(
         input_format,
         output_format,
         viz_engine,
+        rudof.config.viz(),
         rudof.config.shex2uml().plantuml_path(),
     )
 }
 
 #[cfg(feature = "dctap")]
-fn show_schema_conversion_dctap_to_html<P: AsRef<std::path::Path>>(
+fn show_schema_conversion_dctap_to_html<P: AsRef<Path>>(
     rudof: &mut Rudof,
     schema: &InputSpec,
     input_format: &ConversionFormat,
@@ -546,8 +566,8 @@ fn show_schema_conversion_dctap_to_html<P: AsRef<std::path::Path>>(
         converter
             .convert(rudof.dctap.as_ref().unwrap())
             .map_err(|error| ConversionError::FailedConversion {
-                input_mode: "dctap".to_string(),
-                output_mode: "shex".to_string(),
+                input_mode: "dctap".to_owned(),
+                output_mode: "shex".to_owned(),
                 input_format: input_format.to_string(),
                 output_format: output_format.to_string(),
                 error: error.to_string(),
@@ -555,12 +575,12 @@ fn show_schema_conversion_dctap_to_html<P: AsRef<std::path::Path>>(
 
     let shex2html_config = rudof.config.shex2html().clone().with_target_folder(output_folder);
 
-    let mut converter = ShEx2Html::new(shex2html_config.clone());
+    let mut converter = ShEx2Html::new(shex2html_config.clone()).with_viz_config(rudof.config.viz().clone());
     converter
         .convert(&shex_schema)
         .map_err(|error| ConversionError::FailedConversion {
-            input_mode: "shex".to_string(),
-            output_mode: "html".to_string(),
+            input_mode: "shex".to_owned(),
+            output_mode: "html".to_owned(),
             input_format: input_format.to_string(),
             output_format: output_format.to_string(),
             error: error.to_string(),
@@ -572,19 +592,19 @@ fn show_schema_conversion_dctap_to_html<P: AsRef<std::path::Path>>(
             .template_folder()
             .map(PathBuf::from)
             .ok_or(ConversionError::FailedConversion {
-                input_mode: "shex".to_string(),
-                output_mode: "html".to_string(),
+                input_mode: "shex".to_owned(),
+                output_mode: "html".to_owned(),
                 input_format: input_format.to_string(),
                 output_format: output_format.to_string(),
                 error: "Templates folder must be specified for HTML conversion if not configured in RudofConfig"
-                    .to_string(),
+                    .to_owned(),
             })?,
     };
     converter
         .export_schema(resolved_template)
         .map_err(|error| ConversionError::FailedConversion {
-            input_mode: "shex".to_string(),
-            output_mode: "html".to_string(),
+            input_mode: "shex".to_owned(),
+            output_mode: "html".to_owned(),
             input_format: input_format.to_string(),
             output_format: output_format.to_string(),
             error: error.to_string(),

@@ -1,6 +1,6 @@
 use crate::{
     Result, Rudof,
-    errors::{DataError, IriError},
+    errors::{DataError, IriError, RudofError},
     formats::{IriNormalizationMode, QueryType},
     types::Data,
 };
@@ -33,7 +33,7 @@ pub type RdfSubject = <RdfData as Rdf>::Subject;
 pub(crate) fn normalize_iri_str(s: &str, mode: IriNormalizationMode) -> String {
     let trimmed = s.trim();
     match mode {
-        IriNormalizationMode::Strict => trimmed.to_string(),
+        IriNormalizationMode::Strict => trimmed.to_owned(),
         IriNormalizationMode::Lax => {
             let is_bare_iri = !trimmed.starts_with('<')
                 && !trimmed.starts_with('_')
@@ -41,9 +41,9 @@ pub(crate) fn normalize_iri_str(s: &str, mode: IriNormalizationMode) -> String {
                 && !trimmed.starts_with('"')
                 && trimmed.contains("://");
             if is_bare_iri {
-                format!("<{}>", trimmed)
+                format!("<{trimmed}>")
             } else {
-                trimmed.to_string()
+                trimmed.to_owned()
             }
         },
     }
@@ -59,7 +59,7 @@ pub(crate) fn normalize_iri_str(s: &str, mode: IriNormalizationMode) -> String {
 pub fn get_base_iri(rudof: &Rudof, base_iri: Option<&str>) -> Result<IriS> {
     if let Some(base_iri) = base_iri {
         let base_iri = IriS::from_str(base_iri).map_err(|error| IriError::ParseError {
-            iri: base_iri.to_string(),
+            iri: base_iri.to_owned(),
             error: error.to_string(),
         })?;
 
@@ -68,7 +68,7 @@ pub fn get_base_iri(rudof: &Rudof, base_iri: Option<&str>) -> Result<IriS> {
 
     session_base_iri(rudof)?.ok_or_else(|| {
         IriError::WasmNotSupported {
-            operation: "defaulting the base IRI to the current directory (provide a base IRI)".to_string(),
+            operation: "defaulting the base IRI to the current directory (provide a base IRI)".to_owned(),
         }
         .into()
     })
@@ -92,13 +92,13 @@ pub(crate) fn session_base_iri(rudof: &Rudof) -> Result<Option<IriS>> {
     #[cfg(not(target_family = "wasm"))]
     {
         let cwd = env::current_dir().map_err(|e| IriError::PathConversionError {
-            path: ".".to_string(),
+            path: ".".to_owned(),
             error: format!("Error resolving base IRI. Failed to get current directory: {e}"),
         })?;
 
-        let url = Url::from_directory_path(&cwd).map_err(|_| IriError::PathConversionError {
+        let url = Url::from_directory_path(&cwd).map_err(|()| IriError::PathConversionError {
             path: cwd.to_string_lossy().to_string(),
-            error: "Error resolving base IRI. Cannot convert current directory to a file URL".to_string(),
+            error: "Error resolving base IRI. Cannot convert current directory to a file URL".to_owned(),
         })?;
         Ok(Some(url.into()))
     }
@@ -158,7 +158,7 @@ pub fn parse_node_selector(node: &str, iri_mode: IriNormalizationMode) -> Result
     let normalized = normalize_iri_str(node, iri_mode);
     ShapeMapParser::parse_node_selector(normalized.as_str()).map_err(|e| {
         Box::new(DataError::FailedNodeSelectorParse {
-            node: normalized.as_str().to_string(),
+            node: normalized.as_str().to_owned(),
             error: e.to_string(),
         })
         .into()
@@ -337,6 +337,34 @@ pub fn resolution_prefixmap(rudof: &Rudof, rdf: &RdfData) -> PrefixMap {
     prefixmap
 }
 
+/// Declares on each of `sinks` the prefixes of the loaded data, filled in with the
+/// session's default prefixes (see [`resolution_prefixmap`]), so that a sink that
+/// writes a document, like the Turtle of a validated graph, abbreviates IRIs the way
+/// the data does. With no RDF data loaded, only the default prefixes are declared.
+///
+/// Prefixes the caller declared on a sink beforehand are kept, except those whose
+/// alias the data declares as well: the data's win.
+pub fn declare_data_prefixes<'a>(
+    rudof: &Rudof,
+    sinks: impl IntoIterator<Item = &'a rudof_rdf_sink::TriplesSink>,
+) -> Result<()> {
+    let prefixmap = match rdf_data(rudof) {
+        Ok(rdf) => resolution_prefixmap(rudof, rdf),
+        Err(_) => rudof.prefixes.clone().unwrap_or_default(),
+    };
+    let failed = |error: String| RudofError::Generic {
+        error: format!("Failed to declare the data prefixes on a sink: {error}"),
+    };
+    for sink in sinks {
+        sink.0
+            .lock()
+            .map_err(|e| failed(e.to_string()))?
+            .declare_prefixes(prefixmap.clone())
+            .map_err(|e| failed(e.to_string()))?;
+    }
+    Ok(())
+}
+
 /// Parses a term written as text into an RDF term, resolving prefixed names against
 /// `prefixmap` and relative IRIs against `base`.
 ///
@@ -351,7 +379,7 @@ pub fn parse_term(
 ) -> Result<RdfTerm> {
     if is_selector_shape(term) {
         return Err(Box::new(DataError::NotATerm {
-            term: term.trim().to_string(),
+            term: term.trim().to_owned(),
         })
         .into());
     }
@@ -402,7 +430,7 @@ pub fn parse_subject(
     let term = parse_term(subject, base, prefixmap, iri_mode)?;
     RdfData::term_as_subject(&term).map_err(|_| {
         Box::new(DataError::NotASubject {
-            term: subject.trim().to_string(),
+            term: subject.trim().to_owned(),
         })
         .into()
     })
@@ -412,7 +440,7 @@ pub fn parse_subject(
 fn parse_iri_ref(iri: &str) -> Result<IriRef> {
     ShapeMapParser::parse_iri_ref(iri).map_err(|e| {
         Box::new(DataError::FailedIriRefParse {
-            iri: iri.to_string(),
+            iri: iri.to_owned(),
             error: e.to_string(),
         })
         .into()
@@ -462,7 +490,7 @@ mod tests {
 
     #[test]
     fn test_parse_term_blank_nodes_and_literals() {
-        assert_eq!(term("_:b1"), RdfTerm::from(Object::BlankNode("b1".to_string())));
+        assert_eq!(term("_:b1"), RdfTerm::from(Object::BlankNode("b1".to_owned())));
         assert_eq!(
             term("\"Alice\""),
             RdfTerm::from(Object::Literal(ConcreteLiteral::str("Alice")))
@@ -585,7 +613,7 @@ mod tests {
                 .to_string()
                 .contains("<<( <http://example.org/alice>")
         );
-        assert_eq!(term("\"Shalom\"@he--rtl").to_string(), "\"Shalom\"@he--rtl".to_string());
+        assert_eq!(term("\"Shalom\"@he--rtl").to_string(), "\"Shalom\"@he--rtl".to_owned());
         assert_ne!(term("\"Shalom\"@he--rtl"), term("\"Shalom\"@he"));
 
         // A triple term is an object and nothing else, and its IRIs reach the graph, so

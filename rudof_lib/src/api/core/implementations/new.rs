@@ -2,7 +2,7 @@ use crate::{Rudof, RudofConfig};
 
 pub fn new(config: RudofConfig) -> Rudof {
     Rudof {
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
         config,
         data: None,
         shacl_shapes: None,
@@ -27,6 +27,7 @@ pub fn new(config: RudofConfig) -> Rudof {
         #[cfg(feature = "pgschema")]
         typemap: None,
         map_state: None,
+        rules: None,
         staging: Vec::new(),
         prefixes: None,
     }

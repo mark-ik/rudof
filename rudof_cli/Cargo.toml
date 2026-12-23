@@ -2,12 +2,15 @@
 name = "rudof_cli"
 version.workspace = true
 authors.workspace = true
-description.workspace = true
-documentation = "https://rudof-project.github.io/rudof"
+description = "rudof command line tool: validate RDF with ShEx, SHACL and PG-Schema, query with SPARQL, convert schemas"
+documentation = "https://docs.rs/rudof_cli"
 edition.workspace = true
 license.workspace = true
 homepage.workspace = true
 repository.workspace = true
+
+[lints]
+workspace = true
 
 [[bin]]
 path = "src/main.rs"
@@ -38,11 +41,13 @@ pgschema.workspace = true
 prefixmap.workspace = true
 rudof_iri.workspace = true
 rudof_rdf.workspace = true
+# The sinks of `rudof infer`, among them the SPARQL Update endpoint of --result-endpoint.
+rudof_rdf_sink = { workspace = true, features = ["sparql-update"] }
 rudof_viz.workspace = true
 rdf_config.workspace = true
 regex.workspace = true
 rudof_generate.workspace = true
-rudof_lib.workspace = true
+rudof_lib = { workspace = true, features = ["http-client"] }
 rudof_mcp.workspace = true
 rustyline.workspace = true
 serde.workspace = true
@@ -53,7 +58,6 @@ shapes_converter.workspace = true
 shex_ast.workspace = true
 shlex.workspace = true
 sparql_service.workspace = true
-supports-color.workspace = true
 tabled.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

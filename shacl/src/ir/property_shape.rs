@@ -25,6 +25,9 @@ pub struct IRPropertyShape {
     property_shapes: Vec<ShapeLabelIdx>,
     closed_info: ClosedInfo,
     deactivated: Option<IRNodeExpr>,
+    // SHACL 1.2: node expressions that add value nodes, for a predicate path only
+    values: Option<IRNodeExpr>,
+    default_value: Option<IRNodeExpr>,
     message: Option<MessageMap>,
     severity: Option<Severity>,
 
@@ -49,6 +52,8 @@ impl IRPropertyShape {
             property_shapes: Vec::new(),
             closed_info,
             deactivated: None,
+            values: None,
+            default_value: None,
             message: None,
             severity: None,
             reifier_info: None,
@@ -59,49 +64,70 @@ impl IRPropertyShape {
         }
     }
 
+    #[must_use]
     pub fn with_components(mut self, components: Vec<IRComponent>) -> Self {
         self.components = components;
         self
     }
+    #[must_use]
     pub fn with_targets(mut self, targets: Vec<IRTarget>) -> Self {
         self.targets = targets;
         self
     }
+    #[must_use]
     pub fn with_property_shapes(mut self, property_shapes: Vec<ShapeLabelIdx>) -> Self {
         self.property_shapes = property_shapes;
         self
     }
+    #[must_use]
     pub fn with_deactivated(mut self, deactivated: Option<IRNodeExpr>) -> Self {
         self.deactivated = deactivated;
         self
     }
+    #[must_use]
+    pub fn with_values(mut self, values: Option<IRNodeExpr>) -> Self {
+        self.values = values;
+        self
+    }
+    #[must_use]
+    pub fn with_default_value(mut self, default_value: Option<IRNodeExpr>) -> Self {
+        self.default_value = default_value;
+        self
+    }
+    #[must_use]
     pub fn with_severity(mut self, severity: Option<Severity>) -> Self {
         self.severity = severity;
         self
     }
+    #[must_use]
     pub fn with_reifier_info(mut self, reifier_info: Option<ReifierInfo>) -> Self {
         self.reifier_info = reifier_info;
         self
     }
 
+    #[must_use]
     pub fn with_name(mut self, name: Option<MessageMap>) -> Self {
         self.name = name;
         self
     }
+    #[must_use]
     pub fn with_description(mut self, description: Option<MessageMap>) -> Self {
         self.description = description;
         self
     }
+    #[must_use]
     pub fn with_order(mut self, order: Option<OrderValue>) -> Self {
         self.order = order;
         self
     }
 
+    #[must_use]
     pub fn with_group(mut self, group: Option<Object>) -> Self {
         self.group = group;
         self
     }
 
+    #[must_use]
     pub fn with_message(mut self, message: Option<MessageMap>) -> Self {
         self.message = message;
         self
@@ -129,6 +155,16 @@ impl IRPropertyShape {
 
     pub fn deactivated(&self) -> Option<&IRNodeExpr> {
         self.deactivated.as_ref()
+    }
+
+    /// The `sh:values` expression, whose output nodes are value nodes too.
+    pub fn values(&self) -> Option<&IRNodeExpr> {
+        self.values.as_ref()
+    }
+
+    /// The `sh:defaultValue` expression, whose output nodes are the value nodes when there are no others.
+    pub fn default_value(&self) -> Option<&IRNodeExpr> {
+        self.default_value.as_ref()
     }
 
     pub fn severity(&self) -> &Severity {
@@ -196,11 +232,27 @@ impl IRPropertyShape {
             .map(|ne| IRNodeExpr::compile(ne, ast, ir))
             .transpose()?;
 
+        if (shape.values().is_some() || shape.default_value().is_some())
+            && !matches!(shape.path(), SHACLPath::Predicate { .. })
+        {
+            return Err(IRError::ValuesNeedPredicatePath {
+                shape: Box::new(shape.id().clone()),
+                path: Box::new(shape.path().clone()),
+            });
+        }
+        let values = shape.values().map(|ne| IRNodeExpr::compile(ne, ast, ir)).transpose()?;
+        let default_value = shape
+            .default_value()
+            .map(|ne| IRNodeExpr::compile(ne, ast, ir))
+            .transpose()?;
+
         let compiled_prop_shape = IRPropertyShape::new(shape.id().clone(), shape.path().to_owned(), closed_info)
             .with_components(compiled_components)
             .with_targets(compiled_targets)
             .with_property_shapes(compiled_prop_shapes)
             .with_deactivated(deactivated)
+            .with_values(values)
+            .with_default_value(default_value)
             .with_severity(shape.severity().cloned())
             .with_reifier_info(reifier_info)
             .with_name(shape.name().cloned())
@@ -247,8 +299,7 @@ impl IRPropertyShape {
                 OrderValue::Integer(i) => (*i).into(),
                 OrderValue::Decimal(d) => {
                     let decimal_literal = ConcreteLiteral::NumericLiteral(NumericLiteral::Decimal(*d));
-                    let literal: RDF::Literal =
-                        <ConcreteLiteral as std::convert::Into<RDF::Literal>>::into(decimal_literal);
+                    let literal: RDF::Literal = <ConcreteLiteral as Into<RDF::Literal>>::into(decimal_literal);
                     literal
                 },
             };
@@ -271,22 +322,25 @@ impl IRPropertyShape {
             .add_triple(id.clone(), ShaclVocab::sh_path(), path)
             .map_err(IRError::add_triple::<RDF>)?;
 
+        for (property, expr) in [
+            (ShaclVocab::sh_values(), &self.values),
+            (ShaclVocab::sh_default_value(), &self.default_value),
+        ] {
+            if let Some(expr) = expr {
+                let value = expr.register(graph, shapes_map)?;
+                graph
+                    .add_triple(id.clone(), property, value)
+                    .map_err(IRError::add_triple::<RDF>)?;
+            }
+        }
+
         self.components
             .iter()
             .try_for_each(|component| component.register(&self.id, graph, shapes_map))?;
 
         self.targets
             .iter()
-            .try_for_each(|target| target.register(&self.id, graph))
-            .map_err(|e| IRError::from_rdf_err::<RDF>("add target to graph", e))?;
-
-        if let Some(deactivated) = self.deactivated()
-            && let Some(lit) = deactivated.as_constant()
-        {
-            graph
-                .add_triple(id.clone(), ShaclVocab::sh_deactivated(), lit)
-                .map_err(IRError::add_triple::<RDF>)?;
-        }
+            .try_for_each(|target| target.register(&self.id, graph, shapes_map))?;
 
         if let Some(severity) = &self.severity {
             graph
@@ -309,6 +363,14 @@ impl IRPropertyShape {
     ) {
         for component in &self.components {
             component.add_edges(idx, dg, posneg, ir, cache);
+        }
+
+        for target in &self.targets {
+            target.add_edges(idx, dg, posneg, ir, cache);
+        }
+
+        for expr in self.values.iter().chain(&self.default_value) {
+            expr.add_edges(idx, dg, posneg, ir, cache);
         }
 
         // A reifier that does not conform to a sh:reifierShape fails the shape, as in sh:node
@@ -337,7 +399,7 @@ impl Display for IRPropertyShape {
                 reifier_info
                     .reifier_shape()
                     .iter()
-                    .map(|s| s.to_string())
+                    .map(ToString::to_string)
                     .collect::<Vec<_>>()
                     .join(", ")
             )?;
@@ -356,7 +418,13 @@ impl Display for IRPropertyShape {
         }
 
         if let Some(deactivated) = self.deactivated() {
-            writeln!(f, " Deactivated: {}", deactivated)?;
+            writeln!(f, " Deactivated: {deactivated}")?;
+        }
+        if let Some(values) = self.values() {
+            writeln!(f, " values: {values}")?;
+        }
+        if let Some(default_value) = self.default_value() {
+            writeln!(f, " default value: {default_value}")?;
         }
         if self.severity() != &Severity::Violation {
             writeln!(f, " Severity: {}", self.severity())?;
@@ -383,7 +451,7 @@ impl Display for IRPropertyShape {
             writeln!(
                 f,
                 " Property Shapes: [{}]",
-                property_shapes.map(|ps| ps.to_string()).collect::<Vec<_>>().join(", ")
+                property_shapes.map(ToString::to_string).collect::<Vec<_>>().join(", ")
             )?;
         }
         Ok(())

@@ -1,12 +1,13 @@
 mod core;
 mod sparql;
+pub(crate) use sparql::inject_values_into_where;
 #[cfg(feature = "sparql")]
 mod test;
 
 use crate::error::ValidationError;
 use crate::ir::components::{
-    And, Datatype, Deactivated, HasValue, In, LanguageIn, MaxCount, MinCount, Node, Not, Or, QualifiedValueShape,
-    SubsetOf, UniqueLang, Xone,
+    And, Datatype, Deactivated, Expression, HasValue, In, LanguageIn, MaxCount, MinCount, Node, NodeByExpression, Not,
+    Or, QualifiedValueShape, SubsetOf, UniqueLang, Xone,
 };
 use crate::ir::{IRComponent, IRSchema, IRShape};
 use crate::types::MessageMap;
@@ -146,6 +147,8 @@ impl_validators_via_validate!(LanguageIn);
 impl_validators_via_validate!(UniqueLang);
 impl_validators_via_validate!(Datatype);
 impl_validators_via_validate!(SubsetOf);
+impl_validators_via_validate!(Expression);
+impl_validators_via_validate!(NodeByExpression);
 
 // TODO - move to crate::shacl_component
 pub(crate) struct ShaclComponent<'a, S> {
@@ -204,6 +207,8 @@ impl<'a, S: NeighsRDF + Debug + 'static> ValidatorDeref<'a, dyn NativeValidator<
             IRComponent::QualifiedValueShape(inner) => inner,
             IRComponent::Closed(inner) => inner,
             IRComponent::Deactivated(inner) => inner,
+            IRComponent::Expression(inner) => inner,
+            IRComponent::NodeByExpression(inner) => inner,
             IRComponent::BasicSparql(inner) => inner,
         }
     }
@@ -244,6 +249,8 @@ impl<'a, S: QueryRDF + NeighsRDF + Debug + 'static> ValidatorDeref<'a, dyn Basic
             IRComponent::QualifiedValueShape(inner) => inner,
             IRComponent::Closed(inner) => inner,
             IRComponent::Deactivated(inner) => inner,
+            IRComponent::Expression(inner) => inner,
+            IRComponent::NodeByExpression(inner) => inner,
             IRComponent::BasicSparql(inner) => inner,
         }
     }
@@ -255,7 +262,7 @@ fn apply<S: Rdf, I: IterationStrategy<S>>(
     value_nodes: &ValueNodes<S>,
     strategy: I,
     evaluator: impl Fn(&I::Item) -> Result<bool, ValidationError>,
-    msg: &str,
+    msg: impl Fn(&I::Item) -> String,
     maybe_path: Option<&SHACLPath>,
 ) -> Result<ValidationOutcome, ValidationError> {
     let outcome = strategy
@@ -269,7 +276,7 @@ fn apply<S: Rdf, I: IterationStrategy<S>>(
 
             let condition = evaluator(item).ok()?;
             if condition {
-                let mut msg = MessageMap::from(msg);
+                let mut msg = MessageMap::from(msg(item).as_str());
                 if let Some(m) = shape.message() {
                     msg = msg.merge(m.to_owned(), true);
                 }
@@ -361,6 +368,27 @@ fn validate_with<S: Rdf, I: IterationStrategy<S>>(
         value_nodes,
         strategy,
         |item| Ok(evaluator(item)),
+        |_| msg.to_owned(),
+        maybe_path,
+    )
+}
+
+/// Like [`validate_with`], with a message that depends on the item.
+fn validate_with_message<S: Rdf, I: IterationStrategy<S>>(
+    component: &IRComponent,
+    shape: &IRShape,
+    value_nodes: &ValueNodes<S>,
+    strategy: I,
+    evaluator: impl Fn(&I::Item) -> bool,
+    msg: impl Fn(&I::Item) -> String,
+    maybe_path: Option<&SHACLPath>,
+) -> Result<ValidationOutcome, ValidationError> {
+    apply(
+        component,
+        shape,
+        value_nodes,
+        strategy,
+        |item| Ok(evaluator(item)),
         msg,
         maybe_path,
     )
@@ -414,7 +442,7 @@ fn validate_ask_with_opt<S: QueryRDF>(
                 Err(err) => Err(ValidationError::ask_query_error::<S>(err)),
             },
         },
-        msg,
+        |_| msg.to_owned(),
         maybe_path,
     )
 }
@@ -429,7 +457,7 @@ fn validate_ask_with_opt<S: QueryRDF>(
 pub(crate) fn object_as_sparql(object: &Object) -> Option<String> {
     match object {
         Object::Iri(iri) => Some(format!("<{}>", iri.as_str())),
-        Object::BlankNode(_) => None,
+        Object::BlankNode(_) | Object::Triple { .. } => None,
         Object::Literal(lit) => {
             let lex = escape_sparql_string(lit.lexical_form());
             if let Some(lang) = lit.lang() {
@@ -440,7 +468,6 @@ pub(crate) fn object_as_sparql(object: &Object) -> Option<String> {
                 Some(format!("\"{lex}\"^^<{}>", dt_iri.as_str()))
             }
         },
-        Object::Triple { .. } => None,
     }
 }
 

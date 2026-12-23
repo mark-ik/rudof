@@ -2,7 +2,7 @@ use crate::cli::parser::ShaclArgs;
 use crate::cli::wrappers::resolve_backend;
 use crate::commands::base::{Command, CommandContext};
 use anyhow::Result;
-use rudof_lib::formats::BackendSpec;
+use rudof_lib::formats::{BackendSpec, VizEngine};
 
 /// Implementation of the `shacl` command.
 ///
@@ -31,7 +31,6 @@ impl Command for ShaclCommand {
     /// this just re-serializes whatever SHACL shapes are already loaded in
     /// the session (useful in the interactive shell, where state persists
     /// across commands).
-    #[allow(clippy::unnecessary_fallible_conversions)]
     fn execute(&self, ctx: &mut CommandContext) -> Result<()> {
         let data_format = self.args.data_format.into();
         let reader_mode = self.args.reader_mode.into();
@@ -43,6 +42,7 @@ impl Command for ShaclCommand {
             !self.args.data.is_empty() || matches!(backend, BackendSpec::Endpoint(_) | BackendSpec::Lbug);
 
         if has_data_source {
+            let html_extraction = self.args.common.html_extraction();
             let mut loading = ctx
                 .rudof
                 .load_data()
@@ -55,6 +55,9 @@ impl Command for ShaclCommand {
             }
             if let Some(base) = self.args.base_data.as_deref() {
                 loading = loading.with_base(base);
+            }
+            if let Some(extraction) = &html_extraction {
+                loading = loading.with_html_extraction(extraction);
             }
             loading.execute()?;
         }
@@ -74,10 +77,15 @@ impl Command for ShaclCommand {
             loading_schema.execute()?;
         }
 
-        ctx.rudof
+        let viz_engine: Option<VizEngine> = self.args.viz_engine.map(Into::into);
+        let mut serialization = ctx
+            .rudof
             .serialize_shacl_shapes(&mut ctx.writer)
-            .with_shacl_result_format(&result_format)
-            .execute()?;
+            .with_shacl_result_format(&result_format);
+        if let Some(engine) = &viz_engine {
+            serialization = serialization.with_viz_engine(engine);
+        }
+        serialization.execute()?;
 
         Ok(())
     }

@@ -90,10 +90,7 @@ fn test_validate_shacl_conforming_data() {
 
     assert!(result.contains("Conforms"));
 
-    println!(
-        "\n===== test_validate_shacl_conforming_data =====\n{}============================================",
-        result
-    );
+    println!("\n===== test_validate_shacl_conforming_data =====\n{result}============================================");
 }
 
 #[test]
@@ -162,8 +159,7 @@ fn test_validate_shacl_non_conforming_data() {
     assert!(result.contains("violations"));
 
     println!(
-        "\n===== test_validate_shacl_non_conforming_data =====\n{}============================================",
-        result
+        "\n===== test_validate_shacl_non_conforming_data =====\n{result}============================================"
     );
 }
 
@@ -283,8 +279,7 @@ fn test_validate_shacl_datatype_violations() {
     assert!(result.contains("Does not conform"));
 
     println!(
-        "\n===== test_validate_shacl_datatype_violations =====\n{}============================================",
-        result
+        "\n===== test_validate_shacl_datatype_violations =====\n{result}============================================"
     );
 }
 
@@ -348,8 +343,7 @@ fn test_validate_shacl_min_max_violations() {
     assert!(result.contains("violations"));
 
     println!(
-        "\n===== test_validate_shacl_min_max_violations =====\n{}============================================",
-        result
+        "\n===== test_validate_shacl_min_max_violations =====\n{result}============================================"
     );
 }
 
@@ -411,8 +405,7 @@ fn test_validate_shacl_pattern_violations() {
     assert!(result.contains("Does not conform"));
 
     println!(
-        "\n===== test_validate_shacl_pattern_violations =====\n{}============================================",
-        result
+        "\n===== test_validate_shacl_pattern_violations =====\n{result}============================================"
     );
 }
 
@@ -482,8 +475,7 @@ fn test_validate_shacl_node_shape_violations() {
     assert!(result.contains("Does not conform"));
 
     println!(
-        "\n===== test_validate_shacl_node_shape_violations =====\n{}============================================",
-        result
+        "\n===== test_validate_shacl_node_shape_violations =====\n{result}============================================"
     );
 }
 
@@ -540,8 +532,7 @@ fn test_serialize_validation_results_compact() {
     assert!(!result.is_empty());
 
     println!(
-        "\n===== test_serialize_validation_results_compact =====\n{}============================================",
-        result
+        "\n===== test_serialize_validation_results_compact =====\n{result}============================================"
     );
 }
 
@@ -598,8 +589,7 @@ fn test_serialize_validation_results_details() {
     assert!(!result.is_empty());
 
     println!(
-        "\n===== test_serialize_validation_results_details =====\n{}============================================",
-        result
+        "\n===== test_serialize_validation_results_details =====\n{result}============================================"
     );
 }
 
@@ -658,8 +648,7 @@ fn test_serialize_validation_results_turtle() {
     assert!(result.contains("@prefix") || result.contains("sh:") || result.contains("ValidationReport"));
 
     println!(
-        "\n===== test_serialize_validation_results_turtle =====\n{}============================================",
-        result
+        "\n===== test_serialize_validation_results_turtle =====\n{result}============================================"
     );
 }
 
@@ -728,8 +717,7 @@ fn test_validate_shacl_with_validation_mode() {
     assert!(result.contains("Conforms"));
 
     println!(
-        "\n===== test_validate_shacl_with_validation_mode =====\n{}============================================",
-        result
+        "\n===== test_validate_shacl_with_validation_mode =====\n{result}============================================"
     );
 }
 
@@ -801,10 +789,7 @@ fn test_validate_multiple_violations() {
     assert!(result.contains("Does not conform"));
     assert!(result.contains("violations"));
 
-    println!(
-        "\n===== test_validate_multiple_violations =====\n{}============================================",
-        result
-    );
+    println!("\n===== test_validate_multiple_violations =====\n{result}============================================");
 }
 
 /// Loads a fixed schema/data pair (one conforming node, one violating node)
@@ -1367,4 +1352,59 @@ fn test_validate_shacl_read_sink_needs_the_native_mode() {
         .execute();
 
     assert!(result.is_err());
+}
+
+#[test]
+fn test_validate_shacl_valid_and_invalid_sinks_split_the_triples_read() {
+    use rudof_rdf_sink::{CountingSink, RdfSink, TriplesSink};
+    use std::sync::{Arc, Mutex};
+
+    let mut rudof = Rudof::new(RudofConfig::default());
+    let schema = InputSpec::str(
+        r#"
+        @prefix ex: <http://example.org/> .
+        @prefix sh: <http://www.w3.org/ns/shacl#> .
+        @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+        ex:S sh:targetNode ex:Alice, ex:Bob ;
+             sh:property [ sh:path ex:name ; sh:datatype xsd:string ] .
+        "#,
+    );
+    load_shacl_schema(&mut rudof, Some(&schema), Some(&ShaclFormat::Turtle), None, None).unwrap();
+    let data = InputSpec::str(
+        r#"
+        @prefix ex: <http://example.org/> .
+        ex:Alice ex:name "Alice" .
+        ex:Bob ex:name 23, "Bob" .
+        "#,
+    );
+    load_data(
+        &mut rudof,
+        Some(&[data]),
+        Some(&DataFormat::Turtle),
+        None,
+        None,
+        None,
+        None,
+        None,
+        EndpointStrategy::default(),
+    )
+    .unwrap();
+    let new_sink = || Arc::new(Mutex::new(CountingSink::new()));
+    let (read, valid, invalid) = (new_sink(), new_sink(), new_sink());
+
+    rudof
+        .validate_shacl()
+        .with_read_sink(TriplesSink::new(read.clone()))
+        .with_valid_sink(TriplesSink::new(valid.clone()))
+        .with_invalid_sink(TriplesSink::new(invalid.clone()))
+        .execute()
+        .unwrap();
+
+    assert_eq!(read.lock().unwrap().report().triples, 3);
+    assert_eq!(valid.lock().unwrap().report().triples, 1);
+    assert_eq!(invalid.lock().unwrap().report().triples, 2);
+
+    // For that run only
+    rudof.validate_shacl().execute().unwrap();
+    assert_eq!(valid.lock().unwrap().report().triples, 1);
 }

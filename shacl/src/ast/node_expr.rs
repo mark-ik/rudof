@@ -1,5 +1,4 @@
-use crate::ast::ASTShape;
-use prefixmap::IriRef;
+use prefixmap::{IriRef, PrefixMap};
 use rudof_rdf::rdf_core::SHACLPath;
 use rudof_rdf::rdf_core::term::literal::ConcreteLiteral;
 use rudof_rdf::rdf_core::term::{IriOrBlankNode, Object};
@@ -10,6 +9,8 @@ pub enum ASTNodeExpr {
     // Constants
     Iri(IriRef),
     Literal(ConcreteLiteral),
+    /// Always an [`Object::Triple`]
+    TripleTerm(Object),
 
     // Basic expressions
     Empty,
@@ -35,7 +36,7 @@ pub enum ASTNodeExpr {
         nodes: Box<ASTNodeExpr>,
     },
     Filter {
-        filter_shape: ASTShape,
+        filter_shape: IriOrBlankNode,
         nodes: Box<ASTNodeExpr>,
     },
     Limit {
@@ -58,11 +59,11 @@ pub enum ASTNodeExpr {
         nodes: Box<ASTNodeExpr>,
     },
     FindFirst {
-        find_first: ASTShape,
+        find_first: IriOrBlankNode,
         nodes: Box<ASTNodeExpr>,
     },
     MatchAll {
-        match_all: ASTShape,
+        match_all: IriOrBlankNode,
         nodes: Box<ASTNodeExpr>,
     },
 
@@ -75,7 +76,22 @@ pub enum ASTNodeExpr {
     // Miscellaneous expressions
     InstancesOf(IriRef),
     NodesMatching(IriOrBlankNode),
-    // ConformsToShape // TODO - Docs are a little bit unclear clear about the parameters
+    ConformsToShape {
+        node: Box<ASTNodeExpr>,
+        shape: Box<ASTNodeExpr>,
+    },
+
+    // SHACL-SPARQL expressions
+    /// `sh:select`: the bindings of the only variable a SPARQL SELECT query projects.
+    Select {
+        query: String,
+        prefixes: PrefixMap,
+    },
+    /// `sh:sparqlExpr`: the value of a SPARQL expression.
+    SparqlExpr {
+        expr: String,
+        prefixes: PrefixMap,
+    },
 }
 
 impl Display for ASTNodeExpr {
@@ -83,16 +99,17 @@ impl Display for ASTNodeExpr {
         match self {
             ASTNodeExpr::Iri(i) => write!(f, "iri({i})"),
             ASTNodeExpr::Literal(l) => write!(f, "literal({l})"),
+            ASTNodeExpr::TripleTerm(t) => write!(f, "tripleTerm({t})"),
             ASTNodeExpr::Empty => write!(f, "empty"),
             ASTNodeExpr::Var(v) => write!(f, "var({v})"),
             ASTNodeExpr::List(l) => write!(
                 f,
                 "list({})",
-                l.iter().map(|o| o.to_string()).collect::<Vec<_>>().join(", ")
+                l.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
             ),
             ASTNodeExpr::PathValues { focus_node, path } => {
                 let fnode = match focus_node {
-                    None => "".to_string(),
+                    None => "".to_owned(),
                     Some(n) => n.to_string(),
                 };
 
@@ -104,20 +121,20 @@ impl Display for ASTNodeExpr {
                 then,
                 else_expression,
             } => {
-                let then = then.as_deref().map(|t| t.to_string()).unwrap_or_default();
-                let else_expression = else_expression.as_deref().map(|e| e.to_string()).unwrap_or_default();
+                let then = then.as_deref().map(ToString::to_string).unwrap_or_default();
+                let else_expression = else_expression.as_deref().map(ToString::to_string).unwrap_or_default();
                 write!(f, "if({if_condition} then {then} else {else_expression})")
             },
             ASTNodeExpr::Distinct(d) => write!(f, "distinct({d})"),
             ASTNodeExpr::Intersection(i) => write!(
                 f,
                 "intersection({})",
-                i.iter().map(|e| e.to_string()).collect::<Vec<_>>().join(", ")
+                i.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
             ),
             ASTNodeExpr::Concat(c) => write!(
                 f,
                 "concat({})",
-                c.iter().map(|e| e.to_string()).collect::<Vec<_>>().join(", ")
+                c.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
             ),
             ASTNodeExpr::Remove { remove, nodes } => write!(f, "remove({remove} in {nodes})"),
             ASTNodeExpr::Filter { filter_shape, nodes } => write!(f, "filter({filter_shape} in {nodes})"),
@@ -140,6 +157,9 @@ impl Display for ASTNodeExpr {
             ASTNodeExpr::Sum(s) => write!(f, "sum({s})"),
             ASTNodeExpr::InstancesOf(i) => write!(f, "instancesOf({i})"),
             ASTNodeExpr::NodesMatching(n) => write!(f, "nodesMatching({n})"),
+            ASTNodeExpr::ConformsToShape { node, shape } => write!(f, "conformsToShape({node}, {shape})"),
+            ASTNodeExpr::Select { query, .. } => write!(f, "select({query})"),
+            ASTNodeExpr::SparqlExpr { expr, .. } => write!(f, "sparqlExpr({expr})"),
         }
     }
 }

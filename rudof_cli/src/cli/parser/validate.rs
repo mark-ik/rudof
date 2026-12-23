@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use crate::cli::parser::CommonArgsAll;
 use crate::cli::wrappers::{
-    DataFormatCli, DataReaderModeCli, RecursionSemanticsCli, ResultValidationFormatCli, ShExFormatCli,
-    ShaclValidationModeCli, ShapeMapFormatCli, ValidationModeCli, ValidationSortByModeCli,
+    DataFormatCli, DataReaderModeCli, RecursionSemanticsCli, ResultValidationFormatCli, ShExDetailsLayoutCli,
+    ShExFormatCli, ShaclValidationModeCli, ShapeMapFormatCli, ValidationModeCli, ValidationSortByModeCli,
 };
 use clap::Args;
 use rudof_lib::formats::InputSpec;
@@ -127,10 +127,22 @@ pub struct ValidateArgs {
         short = 'r',
         long = "result-format",
         ignore_case = true,
-        value_name = "FORMAT", help = "Ouput result format, default = compact",
+        value_name = "FORMAT", help = "Output result format, default = compact",
         default_value_t = ResultValidationFormatCli::Compact
     )]
     pub result_format: ResultValidationFormatCli,
+
+    #[arg(
+        long = "details-layout",
+        value_name = "LAYOUT",
+        ignore_case = true,
+        help = "In ShEx mode, where the details result format writes the details of each result: \
+                'below' (default) writes a summary in each row and the details below the table, \
+                'table' writes all the details in the table",
+        default_value_t = ShExDetailsLayoutCli::Below,
+        value_enum
+    )]
+    pub details_layout: ShExDetailsLayoutCli,
 
     #[arg(long = "map-state", value_name = "FILE", help = "MapState file name")]
     pub map_state: Option<PathBuf>,
@@ -143,25 +155,59 @@ pub struct ValidateArgs {
 
     #[arg(
         long = "statistics",
-        help = "Print how many triples the validation read, and how many of them are distinct"
+        help = "Show the number of triples that the validation reads and the number of distinct triples. and the number of valid and invalid triples"
     )]
     pub statistics: bool,
 
     #[arg(
-        long = "validated-graph",
+        long = "visited",
+        alias = "validated-graph",
         value_name = "FILE",
-        help = "Write the triples the validation read to FILE"
+        help = "Write all the triples that the validation reads to FILE"
     )]
-    pub validated_graph: Option<PathBuf>,
+    pub visited: Option<PathBuf>,
 
     #[arg(
-        long = "validated-graph-format",
+        long = "visited-format",
+        alias = "validated-graph-format",
         ignore_case = true,
         value_name = "FORMAT",
-        help = "RDF format of --validated-graph",
+        help = "RDF format of the --visited file",
         default_value_t = DataFormatCli::Turtle
     )]
-    pub validated_graph_format: DataFormatCli,
+    pub visited_format: DataFormatCli,
+
+    #[arg(
+        long = "valid",
+        value_name = "FILE",
+        help = "Write the valid subgraph to FILE: the triples that the conformant node/shape pairs match"
+    )]
+    pub valid: Option<PathBuf>,
+
+    #[arg(
+        long = "valid-format",
+        ignore_case = true,
+        value_name = "FORMAT",
+        help = "RDF format of the --valid file",
+        default_value_t = DataFormatCli::Turtle
+    )]
+    pub valid_format: DataFormatCli,
+
+    #[arg(
+        long = "invalid",
+        value_name = "FILE",
+        help = "Write the invalid subgraph to FILE: the triples that the validation reads and that are not valid"
+    )]
+    pub invalid: Option<PathBuf>,
+
+    #[arg(
+        long = "invalid-format",
+        ignore_case = true,
+        value_name = "FORMAT",
+        help = "RDF format of the --invalid file",
+        default_value_t = DataFormatCli::Turtle
+    )]
+    pub invalid_format: DataFormatCli,
 
     #[arg(
         long = "no-errors",

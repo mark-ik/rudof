@@ -681,13 +681,13 @@ pub(crate) mod properties {
 
     pub(crate) fn raw_triples() -> impl Strategy<Value = Vec<RawTriple>> {
         prop::collection::vec(
-            (0u8..8, 0u8..2, 0u8..8, prop::bool::weighted(0.2), 0u8..8, 0u8..8),
+            (0_u8..8, 0_u8..2, 0_u8..8, prop::bool::weighted(0.2), 0_u8..8, 0_u8..8),
             0..10,
         )
     }
 
     pub(crate) fn permutation() -> impl Strategy<Value = Vec<u8>> {
-        Just((0u8..5).collect::<Vec<_>>()).prop_shuffle()
+        Just((0_u8..5).collect::<Vec<_>>()).prop_shuffle()
     }
 
     pub(crate) const IDENTITY: [u8; 5] = [0, 1, 2, 3, 4];
@@ -810,7 +810,7 @@ pub(crate) mod properties {
         #![proptest_config(ProptestConfig::with_cases(256))]
 
         #[test]
-        fn near_miss_pairs_agree(raw in raw_triples(), perm in permutation(), extra in (0u8..8, 0u8..2, 0u8..8, Just(false), Just(0u8), Just(0u8))) {
+        fn near_miss_pairs_agree(raw in raw_triples(), perm in permutation(), extra in (0_u8..8, 0_u8..2, 0_u8..8, Just(false), Just(0_u8), Just(0_u8))) {
             let g1 = build(&raw, "a", &IDENTITY);
             let mut raw2 = raw.clone();
             if !raw2.is_empty() { raw2.pop(); }
@@ -820,5 +820,33 @@ pub(crate) mod properties {
             let sub = g1.len() == g2.len() && crate::rdf_impl::is_subgraph(&g1, &g2);
             prop_assert_eq!(iso, sub);
         }
+    }
+}
+
+/// Blank nodes that only occur inside triple terms. Oxigraph's
+/// `canonicalize` can give this graph two different canonical forms, chosen
+/// at random on each call, so comparing them alone failed about half the time.
+#[test]
+fn isomorphic_graphs_whose_canonical_forms_differ() {
+    let first = "
+        :n0 :p0 :n2 .
+        _:a2 :p1 _:a1 .
+        _:a3 :p1 <<( _:a1 :p0 _:a0 )>> .
+        _:a4 :p1 <<( _:a1 :p0 _:a2 )>> .
+        _:a0 :p1 <<( _:a4 :p0 _:a3 )>> .
+    ";
+    let second = "
+        :n0 :p0 :n2 .
+        _:b2 :p1 _:b0 .
+        _:b3 :p1 <<( _:b0 :p0 _:b2 )>> .
+        _:b4 :p1 <<( _:b0 :p0 _:b1 )>> .
+        _:b1 :p1 <<( _:b3 :p0 _:b4 )>> .
+    ";
+    let (first, second) = (ttl(first), ttl(second));
+    // Many times, as a single call failed only now and then
+    for _ in 0..200 {
+        assert!(first.is_isomorphic(&second));
+        assert_eq!(first.compare_with(&second), Isomorphic);
+        assert_eq!(second.compare_with(&first), Isomorphic);
     }
 }

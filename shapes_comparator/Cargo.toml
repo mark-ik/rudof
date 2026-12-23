@@ -2,12 +2,15 @@
 name = "shapes_comparator"
 version.workspace = true
 authors.workspace = true
-description.workspace = true
+description = "Comparison of shapes across ShEx, SHACL and other languages"
 edition.workspace = true
 license.workspace = true
 documentation = "https://docs.rs/shapes_comparator"
 homepage.workspace = true
 repository.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
 rudof_config.workspace = true
@@ -15,9 +18,7 @@ rudof_iri.workspace = true
 prefixmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-shacl.workspace = true
 shex_ast.workspace = true
-shex_validation.workspace = true
 sparql_service.workspace = true
 rudof_rdf.workspace = true
 thiserror.workspace = true

@@ -4,8 +4,12 @@
 pub mod ast;
 pub mod ir;
 pub mod rdf;
+// Rules run on rudof's own in-memory graph, which answers SPARQL only with `sparql`.
+#[cfg(any(feature = "sparql", not(feature = "sparql-constraints")))]
+pub mod rules;
 pub mod types;
 pub mod validator;
+pub mod visualizer;
 
 /// Runs `f`, on a new 2 MiB stack if less than 512 KiB of the current one is left.
 ///
@@ -44,5 +48,7 @@ pub mod error {
     pub use crate::ast::error::*;
     pub use crate::ir::error::*;
     pub use crate::rdf::error::*;
+    #[cfg(any(feature = "sparql", not(feature = "sparql-constraints")))]
+    pub use crate::rules::RulesError;
     pub use crate::validator::error::*;
 }

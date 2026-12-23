@@ -19,7 +19,7 @@ pub mod node;
 pub mod node_id;
 
 #[rustfmt::skip]
-#[allow(clippy::all)]
+#[allow(clippy::all, clippy::allow_attributes)]
 pub mod parser;
 pub mod pg;
 pub mod pgs;
@@ -33,6 +33,7 @@ pub mod type_name;
 pub mod validation_result;
 pub mod value;
 pub mod value_type;
+pub mod visualizer;
 
 pub enum PgSchemaFormat {
     PgSchemaC,

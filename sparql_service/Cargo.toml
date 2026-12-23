@@ -2,19 +2,25 @@
 name = "sparql_service"
 version.workspace = true
 authors.workspace = true
-description.workspace = true
+description = "SPARQL service descriptions and SPARQL query processor for rudof"
 edition.workspace = true
 license.workspace = true
 documentation = "https://docs.rs/sparql_service"
 homepage.workspace = true
 repository.workspace = true
 
+[lints]
+workspace = true
+
 [features]
 default = ["sparql"]
-sparql = ["dep:oxigraph", "dep:sparesults", "rudof_rdf/sparql"]
+sparql = ["dep:oxigraph", "dep:sparesults", "dep:spargebra", "rudof_rdf/sparql"]
 qlever = ["sparql", "rudof_rdf/qlever"]
 # Remote SPARQL endpoints on wasm (see the `jspi` feature of rudof_rdf).
 jspi = ["sparql", "rudof_rdf/jspi"]
+# `SERVICE` in queries against in-memory data reaches remote endpoints (see
+# the `http-client` feature of rudof_rdf). Native only.
+http-client = ["sparql", "rudof_rdf/http-client"]
 
 [dependencies]
 colored.workspace = true
@@ -33,6 +39,7 @@ rust_decimal = "1.38"
 serde.workspace = true
 serde_json.workspace = true
 sparesults = { workspace = true, optional = true }
+spargebra = { workspace = true, optional = true }
 thiserror.workspace = true
 toml.workspace = true
 tracing.workspace = true

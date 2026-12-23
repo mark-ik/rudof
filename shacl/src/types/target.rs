@@ -13,6 +13,7 @@ pub enum Target<E> {
     SubjectsOf(IriS),
     ObjectsOf(IriS),
     ImplicitClass(Object),
+    Where(Object),
 
     // The following target declaration are not well-formed, but we keep them
     // to generate violation errors for them
@@ -21,21 +22,21 @@ pub enum Target<E> {
     WrongSubjectsOf(Object),
     WrongObjectsOf(Object),
     WrongImplicitClass(Object),
+    WrongWhere(Object),
 }
 
 impl<E: Display> Display for Target<E> {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Target::Node(e) => write!(f, "targetNode({e})"),
-            Target::Class(o) => write!(f, "targetClass({o})"),
+            Target::Class(o) | Target::WrongClass(o) => write!(f, "targetClass({o})"),
             Target::SubjectsOf(iri) => write!(f, "targetSubjectsOf({iri})"),
             Target::ObjectsOf(iri) => write!(f, "targetObjectsOf({iri})"),
-            Target::ImplicitClass(o) => write!(f, "targetImplicitClass({o})"),
+            Target::ImplicitClass(o) | Target::WrongImplicitClass(o) => write!(f, "targetImplicitClass({o})"),
+            Target::Where(o) | Target::WrongWhere(o) => write!(f, "targetWhere({o})"),
             Target::WrongNode(o) => write!(f, "targetNode({o})"),
-            Target::WrongClass(o) => write!(f, "targetClass({o})"),
             Target::WrongSubjectsOf(iri) => write!(f, "targetSubjectsOf({iri})"),
             Target::WrongObjectsOf(iri) => write!(f, "targetObjectsOf({iri})"),
-            Target::WrongImplicitClass(o) => write!(f, "targetImplicitClass({o})"),
         }
     }
 }

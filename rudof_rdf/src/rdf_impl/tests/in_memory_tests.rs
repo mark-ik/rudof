@@ -445,7 +445,7 @@ fn test_strict_mode_validates_the_terms_it_reads() {
         // A language tag that is not well-formed BCP 47: a subtag of more than eight characters
         (
             RDFFormat::Turtle,
-            "prefix : <http://example.org/> :x :p \"a\"@abcdefghijkl .".to_string(),
+            "prefix : <http://example.org/> :x :p \"a\"@abcdefghijkl .".to_owned(),
         ),
         (
             RDFFormat::TriG,
@@ -453,7 +453,7 @@ fn test_strict_mode_validates_the_terms_it_reads() {
         ),
         (
             RDFFormat::N3,
-            "@prefix : <http://example.org/> . :x :p \"a\"@abcdefghijkl .".to_string(),
+            "@prefix : <http://example.org/> . :x :p \"a\"@abcdefghijkl .".to_owned(),
         ),
     ] {
         let err = OxigraphInMemory::from_str(&data, &format, None, &ReaderMode::Strict).unwrap_err();
@@ -569,6 +569,153 @@ fn test_adding_a_triple_invalidates_the_sparql_store() {
     assert_eq!(matches(&mut graph), 0, "the query must not see the removed triple");
 }
 
+// A VALUES clause cannot hold a blank node, but pre-binding binds the blank node of the graph.
+#[cfg(feature = "sparql")]
+#[test]
+fn test_query_select_prebound_binds_blank_nodes() {
+    use crate::rdf_core::query::QueryRDF;
+
+    let mut graph = graph_from_str(
+        r#"
+        prefix : <http://example.org/>
+        _:a :p 1 .
+        _:b :p 2 .
+    "#,
+    );
+    graph.ensure_store().unwrap();
+    let p = OxNamedNode::new_unchecked("http://example.org/p");
+    let blank_nodes: Vec<OxTerm> = graph
+        .triples_with_predicate(&p)
+        .unwrap()
+        .map(|t| t.subject.into())
+        .collect();
+    assert_eq!(blank_nodes.len(), 2);
+
+    for node in &blank_nodes {
+        let values = |query: &str| -> Vec<OxTerm> {
+            graph
+                .query_select_prebound(query, &[("this", node)])
+                .expect("an in-memory graph pre-binds variables")
+                .unwrap()
+                .iter()
+                .filter_map(|s| s.find_solution("value").cloned())
+                .collect()
+        };
+        let expected: Vec<OxTerm> = graph
+            .triples_matching(&OxSubject::try_from(node.clone()).unwrap(), &p, &Any)
+            .unwrap()
+            .map(|t| t.object)
+            .collect();
+
+        assert_eq!(
+            values("SELECT $this ?value WHERE { $this <http://example.org/p> ?value }"),
+            expected
+        );
+        // $this is not projected
+        assert_eq!(
+            values("SELECT ?value WHERE { $this <http://example.org/p> ?value }"),
+            expected
+        );
+    }
+}
+
+// oxigraph's optimizer does not know the pre-bound variables, so it drops a BIND that reads one
+#[cfg(feature = "sparql")]
+#[test]
+fn test_query_select_prebound_binds_this_in_bind() {
+    use crate::rdf_core::query::QueryRDF;
+
+    let mut graph = graph_from_str("_:a <http://example.org/p> 1 .");
+    graph.ensure_store().unwrap();
+    let p = OxNamedNode::new_unchecked("http://example.org/p");
+    let node: OxTerm = graph.triples_with_predicate(&p).unwrap().next().unwrap().subject.into();
+
+    let solutions = graph
+        .query_select_prebound(
+            "SELECT ?that WHERE { BIND ($this AS ?that) FILTER (bound(?that)) }",
+            &[("this", &node)],
+        )
+        .unwrap()
+        .unwrap();
+    let values: Vec<_> = solutions
+        .iter()
+        .filter_map(|s| s.find_solution("that").cloned())
+        .collect();
+    assert_eq!(values, vec![node]);
+}
+
+// A pre-bound variable that the query does not project stays out of the solutions
+#[cfg(feature = "sparql")]
+#[test]
+fn test_query_select_prebound_keeps_the_projection() {
+    use crate::rdf_core::query::QueryRDF;
+
+    let mut graph = graph_from_str("_:a <http://example.org/p> 1 .");
+    graph.ensure_store().unwrap();
+    let p = OxNamedNode::new_unchecked("http://example.org/p");
+    let node: OxTerm = graph.triples_with_predicate(&p).unwrap().next().unwrap().subject.into();
+
+    let solutions = graph
+        .query_select_prebound(
+            "SELECT ?v WHERE { $this <http://example.org/p> ?v }",
+            &[("this", &node)],
+        )
+        .unwrap()
+        .unwrap();
+    for solution in solutions.iter() {
+        let names: Vec<_> = solution.variables().iter().map(|v| v.as_str().to_owned()).collect();
+        assert_eq!(names, vec!["v".to_owned()]);
+    }
+    assert_eq!(solutions.iter().count(), 1);
+}
+
+// The algebra of a query names a blank node or a triple term by its N-Triples spelling
+#[cfg(feature = "sparql")]
+#[test]
+fn test_term_function_binds_terms_of_the_graph() {
+    use crate::rdf_core::query::QueryRDF;
+
+    let mut graph = graph_from_str(
+        r#"
+        prefix : <http://example.org/>
+        _:a :p 1 .
+        _:b :p 2 .
+        :s :about <<( _:a :p 1 )>> .
+    "#,
+    );
+    graph.ensure_store().unwrap();
+    let function = graph
+        .query_term_function()
+        .expect("an in-memory graph has a term function");
+    let objects = |pattern: &str, term: &OxTerm| -> Vec<OxTerm> {
+        let spelling = OxLiteral::new_simple_literal(term.to_string());
+        let query = format!("SELECT ?o WHERE {{ {pattern} FILTER (sameTerm(?t, {function}({spelling}))) }}");
+        let query = spargebra::SparqlParser::new().parse_query(&query).unwrap();
+        let solutions = graph.query_select_algebra(&query).unwrap();
+        solutions.iter().filter_map(|s| s.find_solution("o").cloned()).collect()
+    };
+
+    let p = OxNamedNode::new_unchecked("http://example.org/p");
+    let numbered: Vec<OxTriple> = graph.triples_with_predicate(&p).unwrap().collect();
+    assert_eq!(numbered.len(), 2);
+    for triple in &numbered {
+        let subject: OxTerm = triple.subject.clone().into();
+        assert_eq!(
+            objects("?t <http://example.org/p> ?o", &subject),
+            std::slice::from_ref(&triple.object)
+        );
+    }
+
+    let about = OxNamedNode::new_unchecked("http://example.org/about");
+    let triple_term = graph.triples_with_predicate(&about).unwrap().next().unwrap().object;
+    assert!(matches!(triple_term, OxTerm::Triple(_)));
+    assert_eq!(objects("?o <http://example.org/about> ?t", &triple_term).len(), 1);
+
+    let ask = format!("ASK {{ FILTER (isBlank({function}(\"not a term\"))) }}");
+    let ask = spargebra::SparqlParser::new().parse_query(&ask).unwrap();
+    assert!(!graph.query_ask_algebra(&ask).unwrap());
+}
+
 #[test]
 fn test_triples_matching_with_any_or() {
     use crate::rdf_core::AnyOr;
@@ -608,4 +755,23 @@ fn test_triples_matching_with_any_or() {
     // And a value that is not in the graph matches nothing.
     let absent = AnyOr::new(Some(OxNamedNode::new_unchecked("http://example.org/absent")));
     assert_eq!(graph.triples_matching(&x, &absent, &AnyOr::any()).unwrap().count(), 0);
+}
+
+#[test]
+fn jsonld_resolves_relative_iris_against_the_base() {
+    let jsonld = r#"{"@id": "", "http://example.org/p": {"@id": "other"}}"#;
+    let graph = OxigraphInMemory::from_str(
+        jsonld,
+        &RDFFormat::JsonLd,
+        Some("http://example.org/dir/doc"),
+        &ReaderMode::Strict,
+    )
+    .unwrap();
+    let expected = OxTriple::new(
+        OxNamedNode::new_unchecked("http://example.org/dir/doc"),
+        OxNamedNode::new_unchecked("http://example.org/p"),
+        OxNamedNode::new_unchecked("http://example.org/dir/other"),
+    );
+    let triples: Vec<OxTriple> = graph.triples().unwrap().collect();
+    assert_eq!(triples, vec![expected]);
 }

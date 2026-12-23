@@ -1,8 +1,8 @@
 use crate::ast::{ASTComponent, ASTSchema};
 use crate::ir::components::{
-    And, BasicSparql, Class, Closed, Datatype, Deactivated, Disjoint, Equals, HasValue, In, LanguageIn, LessThan,
-    LessThanOrEquals, MaxCount, MaxExclusive, MaxInclusive, MaxLength, MinCount, MinExclusive, MinInclusive, MinLength,
-    Node, Nodekind, Not, Or, Pattern, QualifiedValueShape, SubsetOf, UniqueLang, Xone,
+    And, BasicSparql, Class, Closed, Datatype, Deactivated, Disjoint, Equals, Expression, HasValue, In, LanguageIn,
+    LessThan, LessThanOrEquals, MaxCount, MaxExclusive, MaxInclusive, MaxLength, MinCount, MinExclusive, MinInclusive,
+    MinLength, Node, NodeByExpression, Nodekind, Not, Or, Pattern, QualifiedValueShape, SubsetOf, UniqueLang, Xone,
 };
 use crate::ir::dg::{DependencyGraph, PosNeg};
 use crate::ir::error::IRError;
@@ -51,6 +51,8 @@ pub enum IRComponent {
     QualifiedValueShape(QualifiedValueShape),
     Closed(Closed),
     Deactivated(Deactivated),
+    Expression(Expression),
+    NodeByExpression(NodeByExpression),
     BasicSparql(BasicSparql),
 }
 
@@ -141,19 +143,31 @@ impl IRComponent {
                 let d = IRNodeExpr::compile(&d, ast, ir)?;
                 IRComponent::Deactivated(Deactivated::new(d))
             },
+            ASTComponent::Expression { expr, source } => {
+                let expr = IRNodeExpr::compile(&expr, ast, ir)?;
+                IRComponent::Expression(Expression::new(expr, source))
+            },
+            ASTComponent::NodeByExpression(expr) => {
+                let expr = IRNodeExpr::compile(&expr, ast, ir)?;
+                IRComponent::NodeByExpression(NodeByExpression::new(expr))
+            },
             ASTComponent::BasicSparql {
                 source,
                 select,
                 deactivated,
                 prefixes,
                 message,
-            } => IRComponent::BasicSparql(
-                BasicSparql::new(select)
-                    .with_source(source)
-                    .with_deactivated(deactivated)
-                    .with_prefixes(prefixes)
-                    .with_message(message),
-            ),
+            } => {
+                #[cfg(feature = "sparql-constraints")]
+                check_prebinding(&select, prefixes.as_ref())?;
+                IRComponent::BasicSparql(
+                    BasicSparql::new(select)
+                        .with_source(source)
+                        .with_deactivated(deactivated)
+                        .with_prefixes(prefixes)
+                        .with_message(message),
+                )
+            },
             ASTComponent::CustomSparql {
                 invocation,
                 query,
@@ -319,13 +333,16 @@ impl IRComponent {
                     .try_for_each(|iri| register_iri(iri, ShaclVocab::sh_ignored_properties(), id, graph))
             },
             IRComponent::Deactivated(deactivated) => {
-                // TODO - Add full Node Expr serialization
-                if let IRNodeExpr::Literal(lit) = deactivated.is_deactivated()
-                    && let ConcreteLiteral::BooleanLiteral(flag) = lit.literal()
-                {
-                    return register_boolean(*flag, ShaclVocab::sh_deactivated(), id, graph);
-                }
-                Ok(())
+                let value = deactivated.is_deactivated().register(graph, shape_map)?;
+                register_term(&value, ShaclVocab::sh_deactivated(), id, graph)
+            },
+            IRComponent::Expression(expression) => {
+                let value = expression.expr().register(graph, shape_map)?;
+                register_term(&value, ShaclVocab::sh_expression(), id, graph)
+            },
+            IRComponent::NodeByExpression(nbe) => {
+                let value = nbe.expr().register(graph, shape_map)?;
+                register_term(&value, ShaclVocab::sh_node_by_expression(), id, graph)
             },
             IRComponent::BasicSparql(sparql) => {
                 if let Some(invocation) = sparql.invocation() {
@@ -389,25 +406,6 @@ impl IRComponent {
         cache: &mut HashSet<ShapeLabelIdx>,
     ) {
         match self {
-            IRComponent::Class(_) => {},
-            IRComponent::Datatype(_) => {},
-            IRComponent::NodeKind(_) => {},
-            IRComponent::MinCount(_) => {},
-            IRComponent::MaxCount(_) => {},
-            IRComponent::MinExclusive(_) => {},
-            IRComponent::MaxExclusive(_) => {},
-            IRComponent::MinInclusive(_) => {},
-            IRComponent::MaxInclusive(_) => {},
-            IRComponent::MinLength(_) => {},
-            IRComponent::MaxLength(_) => {},
-            IRComponent::Pattern(_) => {},
-            IRComponent::UniqueLang(_) => {},
-            IRComponent::LanguageIn(_) => {},
-            IRComponent::Equals(_) => {},
-            IRComponent::Disjoint(_) => {},
-            IRComponent::LessThan(_) => {},
-            IRComponent::LessThanOrEquals(_) => {},
-            IRComponent::SubsetOf(_) => {},
             IRComponent::Or(or) => {
                 for shape_idx in or.shapes() {
                     if let Some(shape) = ir.get_shape_from_idx(shape_idx) {
@@ -466,8 +464,6 @@ impl IRComponent {
                     }
                 }
             },
-            IRComponent::HasValue(_) => {},
-            IRComponent::In(_) => {},
             IRComponent::QualifiedValueShape(qvs) => {
                 // With sh:qualifiedMaxCount, a value node that conforms can make it fail, as in sh:xone
                 let shape_posneg = if qvs.qualified_max_count().is_some() {
@@ -481,9 +477,32 @@ impl IRComponent {
                     dg.add_edge(idx, *sibling, PosNeg::Neg);
                 }
             },
-            IRComponent::Closed(_) => {},
-            IRComponent::Deactivated(_) => {},
-            IRComponent::BasicSparql(_) => {},
+            IRComponent::Deactivated(d) => d.is_deactivated().add_edges(idx, dg, posneg, ir, cache),
+            IRComponent::Expression(e) => e.expr().add_edges(idx, dg, posneg, ir, cache),
+            IRComponent::NodeByExpression(nbe) => nbe.expr().add_edges(idx, dg, posneg, ir, cache),
+            IRComponent::Class(_)
+            | IRComponent::Datatype(_)
+            | IRComponent::NodeKind(_)
+            | IRComponent::MinCount(_)
+            | IRComponent::MaxCount(_)
+            | IRComponent::MinExclusive(_)
+            | IRComponent::MaxExclusive(_)
+            | IRComponent::MinInclusive(_)
+            | IRComponent::MaxInclusive(_)
+            | IRComponent::MinLength(_)
+            | IRComponent::MaxLength(_)
+            | IRComponent::Pattern(_)
+            | IRComponent::UniqueLang(_)
+            | IRComponent::LanguageIn(_)
+            | IRComponent::Equals(_)
+            | IRComponent::Disjoint(_)
+            | IRComponent::LessThan(_)
+            | IRComponent::LessThanOrEquals(_)
+            | IRComponent::SubsetOf(_)
+            | IRComponent::HasValue(_)
+            | IRComponent::In(_)
+            | IRComponent::Closed(_)
+            | IRComponent::BasicSparql(_) => {},
         }
     }
 }
@@ -494,7 +513,7 @@ fn register_integer<RDF: BuildRDF>(
     node: &Object,
     graph: &mut RDF,
 ) -> Result<(), IRError> {
-    let value: i128 = value.try_into().unwrap();
+    let value = value as i128;
     let literal: RDF::Literal = value.into();
     register_term(&literal.into(), predicate, node, graph)
 }
@@ -567,6 +586,8 @@ impl From<&IRComponent> for IriS {
             IRComponent::QualifiedValueShape(_) => ShaclVocab::sh_qualified_value_shape_constraint_component(),
             IRComponent::Closed(_) => ShaclVocab::sh_closed_constraint_component(),
             IRComponent::Deactivated(_) => ShaclVocab::sh_deactivated_constraint_component(),
+            IRComponent::Expression(_) => ShaclVocab::sh_expression_constraint_component(),
+            IRComponent::NodeByExpression(_) => ShaclVocab::sh_node_by_expression_constraint_component(),
             IRComponent::BasicSparql(sparql) => sparql
                 .invocation()
                 .map_or_else(ShaclVocab::sh_sparql_constraint_component, |invocation| {
@@ -608,7 +629,28 @@ impl Display for IRComponent {
             IRComponent::QualifiedValueShape(qvs) => write!(f, " {qvs}"),
             IRComponent::Closed(closed) => write!(f, "{closed}"),
             IRComponent::Deactivated(deactivated) => write!(f, "{deactivated}"),
+            IRComponent::Expression(expression) => write!(f, " {expression}"),
+            IRComponent::NodeByExpression(nbe) => write!(f, " {nbe}"),
             IRComponent::BasicSparql(sparql) => write!(f, " {sparql}"),
         }
+    }
+}
+
+/// Fails if the query of a SPARQL-based constraint breaks a restriction of pre-binding.
+#[cfg(feature = "sparql-constraints")]
+fn check_prebinding(select: &str, prefixes: Option<&prefixmap::PrefixMap>) -> Result<(), IRError> {
+    let header: String = prefixes
+        .map(|p| {
+            p.iter()
+                .map(|(prefix, iri)| format!("PREFIX {prefix}: <{iri}>\n"))
+                .collect()
+        })
+        .unwrap_or_default();
+    match super::prebinding::prebinding_violation(&format!("{header}{select}"), &["this"]) {
+        Some(violation) => Err(IRError::SparqlPrebinding {
+            query: select.to_owned(),
+            violation: violation.to_string(),
+        }),
+        None => Ok(()),
     }
 }

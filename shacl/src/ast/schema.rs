@@ -1,3 +1,4 @@
+use crate::ast::rule::ASTRules;
 use crate::ast::shape::ASTShape;
 use prefixmap::PrefixMap;
 use rudof_iri::IriS;
@@ -14,6 +15,7 @@ pub struct ASTSchema {
     prefixmap: PrefixMap,
     base: Option<IriS>,
     custom_component_definitions: Vec<(Object, IriS, Object)>,
+    rules: ASTRules,
 }
 
 impl ASTSchema {
@@ -23,6 +25,7 @@ impl ASTSchema {
             prefixmap: PrefixMap::new(),
             base: None,
             custom_component_definitions: Vec::new(),
+            rules: ASTRules::default(),
         }
     }
 
@@ -30,11 +33,13 @@ impl ASTSchema {
         self.shapes.is_empty()
     }
 
+    #[must_use]
     pub fn with_prefixmap(mut self, prefixmap: PrefixMap) -> Self {
         self.prefixmap = prefixmap;
         self
     }
 
+    #[must_use]
     pub fn with_shapes(mut self, shapes: HashMap<Object, ASTShape>) -> Self {
         self.shapes = shapes;
         self
@@ -47,6 +52,17 @@ impl ASTSchema {
 
     pub(crate) fn custom_component_definitions(&self) -> &[(Object, IriS, Object)] {
         &self.custom_component_definitions
+    }
+
+    #[must_use]
+    pub fn with_rules(mut self, rules: ASTRules) -> Self {
+        self.rules = rules;
+        self
+    }
+
+    /// The SHACL inference rules of the shapes graph.
+    pub fn rules(&self) -> &ASTRules {
+        &self.rules
     }
 
     pub fn prefixmap(&self) -> &PrefixMap {

@@ -3,6 +3,7 @@ use crate::ir::IRSchema;
 use crate::validator::engine::{Engine, NativeEngine, SparqlEngine};
 use crate::validator::processor::ShaclProcessor;
 use crate::validator::store::{CachedRdfData, ReadRecorder};
+use crate::validator::subgraph::SubgraphTracker;
 use crate::validator::{FetchStrategy, ShaclConfig, ShaclValidationMode, prefetch};
 use rudof_rdf_sink::TriplesSink;
 use sparql_service::RdfData;
@@ -54,6 +55,11 @@ impl ShaclProcessor<ReadRecorder<CachedRdfData>> for CachedDataValidation {
         Ok(())
     }
 
+    fn set_subgraph_tracker(&mut self, tracker: Option<SubgraphTracker>) -> Result<(), ValidationError> {
+        self.store.set_tracker(tracker);
+        Ok(())
+    }
+
     fn use_class_index(&self) -> bool {
         false
     }
@@ -61,7 +67,7 @@ impl ShaclProcessor<ReadRecorder<CachedRdfData>> for CachedDataValidation {
     fn before_validation(
         &mut self,
         shapes_graph: &IRSchema,
-        runner: &dyn Engine<ReadRecorder<CachedRdfData>>,
+        runner: &mut dyn Engine<ReadRecorder<CachedRdfData>>,
         config: &ShaclConfig,
     ) -> Result<(), ValidationError> {
         if config.fetch_strategy() == FetchStrategy::ByShape {

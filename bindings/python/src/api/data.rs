@@ -1,13 +1,18 @@
 use crate::{
     api::{PyRudof, staging::PyStaging},
     error::Result,
-    formats::{PyGraphDiff, PyGraphRelation, PyRDFFormat, PyReaderMode, PyResultDataFormat, PySubgraphMode, PyTriples},
+    formats::{
+        PyGraphDiff, PyGraphRelation, PyHtmlExtraction, PyRDFFormat, PyReaderMode, PyResultDataFormat, PySubgraphMode,
+        PyTriples, PyVizEngine,
+    },
     guard,
     input::InputArg,
     output,
 };
 use pyo3::prelude::*;
-use rudof_lib::formats::{DataFormat, DataReaderMode, IriNormalizationMode, ResultDataFormat};
+use rudof_lib::formats::{
+    DataFormat, DataReaderMode, HtmlExtraction, IriNormalizationMode, ResultDataFormat, VizEngine,
+};
 use rudof_lib::types::SubgraphMode;
 
 #[cfg_attr(feature = "stub-gen", pyo3_stub_gen_derive::gen_stub_pymethods)]
@@ -38,14 +43,19 @@ impl PyRudof {
     ///     max_nodes_per_query (int, optional): Maximum nodes one query to ``endpoint`` fetches when
     ///         fetching the nodes of a shapemap ahead of validation. ``1`` disables batching.
     ///         Defaults to the configured value, else 20.
+    ///     html_extraction (HtmlExtraction, optional): The RDF to read from HTML data
+    ///         (``RDFFormat.Html``): the microdata, the RDFa, the JSON-LD script elements, or any
+    ///         of them merged in one graph. Defaults to ``html_extraction`` of the configuration,
+    ///         else ``HtmlExtraction.Any``.
     ///
     /// Raises:
     ///     InputError: If the input string, file or URL cannot be resolved.
     ///     DataError: If the data is malformed (in Strict mode).
     #[pyo3(signature = (input = None, format = None, base = None, reader_mode = None,
                         merge = None, endpoint = None, min_request_interval_ms = None,
-                        max_concurrent_requests = None, max_nodes_per_query = None))]
-    #[allow(clippy::too_many_arguments)]
+                        max_concurrent_requests = None, max_nodes_per_query = None,
+                        html_extraction = None))]
+    #[expect(clippy::too_many_arguments)]
     fn read_data(
         &mut self,
         py: Python<'_>,
@@ -58,8 +68,10 @@ impl PyRudof {
         min_request_interval_ms: Option<u64>,
         max_concurrent_requests: Option<usize>,
         max_nodes_per_query: Option<usize>,
+        html_extraction: Option<&PyHtmlExtraction>,
     ) -> Result<()> {
         let format: Option<DataFormat> = format.map(Into::into);
+        let html_extraction: Option<HtmlExtraction> = html_extraction.map(Into::into);
         let reader_mode: Option<DataReaderMode> = reader_mode.map(Into::into);
         let input = input.map(|InputArg(spec)| vec![spec]);
         let base = base.map(str::to_owned);
@@ -81,6 +93,9 @@ impl PyRudof {
             }
             if let Some(merge) = merge {
                 b = b.with_merge(merge);
+            }
+            if let Some(extraction) = &html_extraction {
+                b = b.with_html_extraction(extraction);
             }
             if let Some(e) = &endpoint {
                 b = b.with_endpoint(e).with_endpoint_limits(
@@ -121,7 +136,6 @@ impl PyRudof {
     ///     DataError: If an input cannot be parsed or its format is not an RDF format.
     #[pyo3(signature = (data1, data2, format1 = None, format2 = None, base1 = None, base2 = None,
                         reader_mode = None, mode = None))]
-    #[allow(clippy::too_many_arguments)]
     fn compare_data(
         &self,
         py: Python<'_>,
@@ -248,7 +262,7 @@ impl PyRudof {
     ///     DataError: If an input cannot be parsed or its format is not an RDF format.
     #[pyo3(signature = (data1, data2, format1 = None, format2 = None, base1 = None, base2 = None,
                         reader_mode = None, mode = None, exact_search_limit = None))]
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn diff_data(
         &self,
         py: Python<'_>,
@@ -319,7 +333,6 @@ impl PyRudof {
     ///     InputError: If ``other`` cannot be resolved.
     #[pyo3(signature = (other, format = None, base = None, reader_mode = None, mode = None,
                         exact_search_limit = None))]
-    #[allow(clippy::too_many_arguments)]
     fn diff_loaded_data(
         &self,
         py: Python<'_>,
@@ -362,19 +375,31 @@ impl PyRudof {
     ///
     /// Args:
     ///     format (ResultDataFormat, optional): Output format. Defaults to ``ResultDataFormat.Compact``.
+    ///     viz_engine (VizEngine, optional): The engine that draws the diagram of the ``Svg``,
+    ///         ``Png`` and ``Html`` formats. Defaults to ``VizEngine.PlantUml`` for images and
+    ///         ``VizEngine.D3`` for ``Html``.
     ///
     /// Returns:
     ///     str: Serialized RDF data.
     ///
     /// Raises:
     ///     DataError: If serialization fails.
-    #[pyo3(signature = (format = None))]
-    fn serialize_data(&mut self, py: Python<'_>, format: Option<&PyResultDataFormat>) -> Result<String> {
+    #[pyo3(signature = (format = None, viz_engine = None))]
+    fn serialize_data(
+        &mut self,
+        py: Python<'_>,
+        format: Option<&PyResultDataFormat>,
+        viz_engine: Option<&PyVizEngine>,
+    ) -> Result<String> {
         let format: Option<ResultDataFormat> = format.map(Into::into);
+        let viz_engine: Option<VizEngine> = viz_engine.map(Into::into);
         output::capture_string_detached(py, move |w| {
             let mut s = self.inner.serialize_data(w);
             if let Some(f) = &format {
                 s = s.with_result_data_format(f);
+            }
+            if let Some(e) = &viz_engine {
+                s = s.with_viz_engine(e);
             }
             s.execute()
         })

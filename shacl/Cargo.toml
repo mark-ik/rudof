@@ -10,16 +10,23 @@ license.workspace = true
 homepage.workspace = true
 repository.workspace = true
 
+[lints]
+workspace = true
+
 [features]
 default = ["sparql"]
 # `sh:sparql` constraints and the SPARQL engine, over any store that implements
 # `rudof_rdf`'s `QueryRDF`. Rewrites parsed algebra and uses the store's evaluator.
 sparql-constraints = ["dep:spargebra", "rudof_rdf/query-algebra"]
-sparql = ["sparql-constraints", "dep:sparql_service", "sparql_service/sparql", "rudof_rdf/sparql"]
+sparql = ["sparql-constraints", "dep:oxigraph", "dep:sparql_service", "sparql_service/sparql", "rudof_rdf/sparql"]
+# `SERVICE` in SHACL-SPARQL constraints validated in memory reaches remote
+# endpoints (see the `http-client` feature of rudof_rdf). Native only.
+http-client = ["sparql", "sparql_service/http-client", "rudof_rdf/http-client"]
 
 [dependencies]
 anyhow.workspace = true
 either.workspace = true
+indexmap.workspace = true
 indoc.workspace = true
 petgraph.workspace = true
 prefixmap.workspace = true
@@ -27,14 +34,17 @@ rayon.workspace = true
 rudof_rdf.workspace = true
 rudof_rdf_sink.workspace = true
 rudof_config.workspace = true
+oxigraph = { workspace = true, optional = true }
 oxrdf.workspace = true
-spargebra = { workspace = true, optional = true }
 rudof_iri.workspace = true
 rudof_typing.workspace = true
+rudof_viz.workspace = true
 rust_decimal.workspace = true
 schemars.workspace = true
 serde.workspace = true
 sparql_service = { workspace = true, optional = true }
+# sep-0006 adds LATERAL, which the pre-binding checks walk
+spargebra = { workspace = true, optional = true, features = ["sep-0006"] }
 thiserror.workspace = true
 toml.workspace = true
 tracing.workspace = true
@@ -45,12 +55,19 @@ stacker.workspace = true
 [dev-dependencies]
 oxrdf = { workspace = true, features = ["oxsdatatypes"] }
 
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+libtest-mimic.workspace = true
+# Only a path, no version: shacl_testsuite is not published, and `cargo
+# publish` drops the dev-dependencies that have no version.
+shacl_testsuite = { path = "../shacl_testsuite" }
+
 [[example]]
 name = "endpoint_validation"
 required-features = ["sparql"]
 
 [[test]]
 name = "shacl_testsuite"
+harness = false
 required-features = ["sparql"]
 
 [[test]]

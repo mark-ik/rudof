@@ -53,6 +53,11 @@ pub enum ASTComponent {
         siblings: Vec<Object>,
     },
     Deactivated(ASTNodeExpr),
+    Expression {
+        expr: ASTNodeExpr,
+        source: Object,
+    },
+    NodeByExpression(ASTNodeExpr),
     BasicSparql {
         source: Object,
         select: String,
@@ -124,7 +129,7 @@ impl Display for ASTComponent {
                 f,
                 "closed({is_closed}{})",
                 if ignored_properties.is_empty() {
-                    "".to_string()
+                    "".to_owned()
                 } else {
                     format!(", Ignored props: [{}]", joined(ignored_properties))
                 }
@@ -146,7 +151,7 @@ impl Display for ASTComponent {
                     f,
                     "qualifiedValueShape(shape: {shape}, qualified_min_count: {q_min_count:?}, qualified_max_count: {q_max_count:?}, qualified_value_shape_disjoint: {disjoint:?}{}",
                     if siblings.is_empty() {
-                        "".to_string()
+                        "".to_owned()
                     } else {
                         format!(", siblings: [{}]", joined(siblings))
                     }
@@ -156,29 +161,31 @@ impl Display for ASTComponent {
             ASTComponent::CustomSparql { invocation, query, .. } => {
                 write!(f, "custom SPARQL component {}: {query}", invocation.component)
             },
+            ASTComponent::Expression { expr, .. } => write!(f, "expression({expr})"),
+            ASTComponent::NodeByExpression(e) => write!(f, "nodeByExpression({e})"),
             ASTComponent::BasicSparql {
-                source: _,
                 prefixes,
                 message,
                 deactivated,
                 select,
+                ..
             } => write!(
                 f,
                 "basic_sparql: (select: {select}{}{}{})",
                 if let Some(deactivated) = deactivated {
                     format!(", deactivated: {deactivated}")
                 } else {
-                    "".to_string()
+                    "".to_owned()
                 },
                 if let Some(msg) = message {
                     format!(", message: {msg}")
                 } else {
-                    "".to_string()
+                    "".to_owned()
                 },
                 if let Some(prefixes) = prefixes {
                     format!(", prefixes: {prefixes}")
                 } else {
-                    "".to_string()
+                    "".to_owned()
                 }
             ),
         }
@@ -217,6 +224,8 @@ impl From<ASTComponent> for IriS {
             ASTComponent::In(_) => ShaclVocab::sh_in(),
             ASTComponent::QualifiedValueShape { .. } => ShaclVocab::sh_qualified_value_shape(),
             ASTComponent::Deactivated(_) => ShaclVocab::sh_deactivated(),
+            ASTComponent::Expression { .. } => ShaclVocab::sh_expression(),
+            ASTComponent::NodeByExpression(_) => ShaclVocab::sh_node_by_expression(),
             ASTComponent::BasicSparql { .. } => ShaclVocab::sh_sparql(),
             ASTComponent::CustomSparql { invocation, .. } => invocation.component,
         }

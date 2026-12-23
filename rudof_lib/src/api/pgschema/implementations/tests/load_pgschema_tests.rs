@@ -9,7 +9,7 @@ use crate::{
 fn serialize_to_string(rudof: &Rudof, format: Option<PgSchemaFormat>) -> String {
     let mut buffer = Vec::new();
 
-    serialize_pgschema(rudof, format.as_ref(), &mut buffer).unwrap();
+    serialize_pgschema(rudof, format.as_ref(), None, &mut buffer).unwrap();
 
     String::from_utf8(buffer).unwrap()
 }
@@ -32,7 +32,6 @@ CREATE NODE TYPE ( AdultStudentType: Student {
     let serialized = serialize_to_string(&rudof, None);
 
     println!(
-        "\n===== test_load_and_serialize_pgschema =====\n{}\n============================================",
-        serialized
+        "\n===== test_load_and_serialize_pgschema =====\n{serialized}\n============================================"
     );
 }

@@ -47,6 +47,8 @@ jobs:
       # rudof_lib without its optional subsystems (see its Cargo features)
       - name: Run cargo check on rudof_lib without optional features
         run: cargo check -p rudof_lib --all-targets --no-default-features --features sparql
+      - name: Run cargo check on rudof_lib with oxigraph's HTTP client
+        run: cargo check -p rudof_lib --all-targets --features http-client
 
   check-wasm:
     name: Check wasm
@@ -102,6 +104,9 @@ jobs:
   test:
     name: Test Suite
     runs-on: ubuntu-latest
+    env:
+      CC: gcc-13
+      CXX: g++-13
     steps:
       - name: Checkout sources
         uses: actions/checkout@v5
@@ -110,13 +115,17 @@ jobs:
       - name: Install stable toolchain
         uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install Graphviz
-        run: sudo apt-get update && sudo apt-get install -y graphviz
+      - name: Install Graphviz and GCC 13
+        run: sudo apt-get update && sudo apt-get install -y graphviz g++-13
       - name: Run cargo test
         # pyrudof has no Rust tests, and linking its (empty) test binary needs
         # libpython, which the runner doesn't have. Its Python tests run in the
         # Python workflow, against the built wheels.
         run: cargo test --workspace --exclude pyrudof --features qlever
+      # Feature unification turns `http-client` on in the workspace run above
+      # (the CLI asks for it), so test SERVICE without it separately.
+      - name: Run the SERVICE tests without oxigraph's HTTP client
+        run: cargo test -p rudof_rdf --lib service_tests
 
   wasm-test:
     name: Test Suite on Wasm

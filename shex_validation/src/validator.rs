@@ -100,6 +100,20 @@ impl Validator {
         self.config.read_sink = sink;
     }
 
+    /// Installs the sink that receives the valid subgraph of the next
+    /// validations (see [`ValidatorConfig::with_valid_sink`]), or removes it
+    /// with `None`.
+    pub fn set_valid_sink(&mut self, sink: Option<TriplesSink>) {
+        self.config.valid_sink = sink;
+    }
+
+    /// Installs the sink that receives the invalid subgraph of the next
+    /// validations (see [`ValidatorConfig::with_invalid_sink`]), or removes it
+    /// with `None`.
+    pub fn set_invalid_sink(&mut self, sink: Option<TriplesSink>) {
+        self.config.invalid_sink = sink;
+    }
+
     /// The config to hand `Engine::new`: same as `self.config`, except that
     /// when `show_intermediate_results` is on and no observer was installed
     /// explicitly, a [`ConsoleTypingObserver`] is added, bound to the
@@ -359,19 +373,37 @@ fn show_errors(
     Ok(result)
 }
 
-/// The errors as `[{"error": ...}]`, shown with shape labels and prefixed names
-/// as in the `reason` of the result, not with the internal indexes of the shapes.
+/// The errors as `[{"error": ..., "path": ..., "paths": [...]}]`, shown with shape labels and
+/// prefixed names as in the `reason` of the result, not with the internal indexes of the shapes.
+///
+/// `path` is the ShExPath that says best where the error is in the schema (see
+/// [`ValidatorError::path`]) and `paths` those of every shape expression and triple constraint the
+/// error names. Both are written with the prefixes of the schema, so they can be evaluated against
+/// it. An error that names nothing in the schema has neither.
 fn json_errors(
     errors: &[ValidatorError],
     nodes_prefixmap: &PrefixMap,
     schema: &SchemaIR,
     width: usize,
 ) -> Result<Value> {
+    let shapes_prefixmap = schema.prefixmap();
     let vs: Result<Vec<_>> = errors
         .iter()
         .map(|err| {
             let shown = err.show_qualified(nodes_prefixmap, schema, width)?;
-            Ok(json!({ "error": shown.trim_end_matches('\n') }))
+            let mut entry = json!({ "error": shown.trim_end_matches('\n') });
+            if let Some(path) = err.path(schema) {
+                entry["path"] = json!(path.show_qualified(&shapes_prefixmap));
+            }
+            let paths: Vec<String> = err
+                .paths(schema)
+                .iter()
+                .map(|path| path.show_qualified(&shapes_prefixmap))
+                .collect();
+            if !paths.is_empty() {
+                entry["paths"] = json!(paths);
+            }
+            Ok(entry)
         })
         .collect();
     Ok(Value::Array(vs?))

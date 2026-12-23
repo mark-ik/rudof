@@ -3,6 +3,7 @@ use crate::{
     errors::{DataError, ShaclError},
     formats::{ShaclFetchStrategy, ShaclValidationMode},
     types::Data,
+    utils::declare_data_prefixes,
 };
 use rudof_rdf_sink::TriplesSink;
 use shacl::ir::IRSchema;
@@ -10,31 +11,55 @@ use shacl::validator::processor::{CachedDataValidation, GraphValidation, ShaclPr
 use shacl::validator::store::Graph;
 
 pub fn validate_shacl(rudof: &mut Rudof, mode: Option<&ShaclValidationMode>) -> Result<()> {
-    validate_shacl_with(rudof, mode, None, None)
+    validate_shacl_with(rudof, mode, None, ShaclSinks::default())
+}
+
+/// The sinks of one SHACL validation, see [`validate_shacl_with`].
+#[derive(Debug, Default, Clone)]
+pub struct ShaclSinks {
+    /// Receives every triple the validation reads.
+    pub read: Option<TriplesSink>,
+    /// Receives the valid subgraph: the triples read while validating the
+    /// conformant `(focus node, shape)` pairs, following the conformant pairs
+    /// they rely on.
+    pub valid: Option<TriplesSink>,
+    /// Receives the invalid subgraph: the triples read that are not valid.
+    pub invalid: Option<TriplesSink>,
 }
 
 /// Like [`validate_shacl`], with `fetch_strategy`, if given, overriding the
-/// configured `[shacl] fetch_strategy` for this call, and `read_sink`, if
-/// given, receiving every triple this validation reads.
+/// configured `[shacl] fetch_strategy` for this call, and the `sinks` given
+/// receiving the triples this validation reads, the valid subgraph and the
+/// invalid subgraph. The sinks need the native validation mode.
 pub fn validate_shacl_with(
     rudof: &mut Rudof,
     mode: Option<&ShaclValidationMode>,
     fetch_strategy: Option<ShaclFetchStrategy>,
-    read_sink: Option<TriplesSink>,
+    sinks: ShaclSinks,
 ) -> Result<()> {
     let mut shacl_config = rudof.config().execute().shacl().clone();
     if let Some(strategy) = fetch_strategy {
         shacl_config = shacl_config.with_fetch_strategy(strategy);
     }
-    if let Some(sink) = read_sink {
+    declare_data_prefixes(
+        rudof,
+        sinks.read.iter().chain(sinks.valid.iter()).chain(sinks.invalid.iter()),
+    )?;
+    if let Some(sink) = sinks.read {
         shacl_config = shacl_config.with_read_sink(sink);
+    }
+    if let Some(sink) = sinks.valid {
+        shacl_config = shacl_config.with_valid_sink(sink);
+    }
+    if let Some(sink) = sinks.invalid {
+        shacl_config = shacl_config.with_invalid_sink(sink);
     }
 
     let (data, shacl_schema_ir) = validate_loaded_data_schema_and_shapes(rudof)?;
 
     let mode = mode.copied().unwrap_or_default();
 
-    let rdf_data = data.unwrap_rdf_mut().clone();
+    let mut rdf_data = data.unwrap_rdf_mut().clone();
 
     // Data from SPARQL endpoints is read through a cache and never scanned as
     // a whole (see `CachedDataValidation`); data in memory is validated as is.
@@ -42,6 +67,18 @@ pub fn validate_shacl_with(
     let from_endpoints = !rdf_data.use_endpoints().is_empty();
     #[cfg(all(target_family = "wasm", not(feature = "jspi")))]
     let from_endpoints = false;
+
+    // The rules that `sh:entailment` selects run first, and their inferences are validated too
+    if !shacl_schema_ir.rules().entailments.is_empty() {
+        if from_endpoints {
+            return Err(ShaclError::FailedShaclInference {
+                error: "sh:entailment needs the data in memory, not in a SPARQL endpoint".to_owned(),
+            }
+            .into());
+        }
+        shacl::rules::entail(shacl_schema_ir, &mut rdf_data)
+            .map_err(|e| ShaclError::FailedShaclInference { error: e.to_string() })?;
+    }
 
     let result = if from_endpoints {
         let mut validator = CachedDataValidation::new(rdf_data);

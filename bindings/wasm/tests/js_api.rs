@@ -74,12 +74,16 @@ fn rudof_class_workflow() {
     rudof.read_data(DATA, None, None, None, None).unwrap();
     rudof.read_shex(SHEX_SCHEMA, None, None, None).unwrap();
     rudof.read_shapemap("<alice>@:Person", None, None, None).unwrap();
-    let report = rudof.validate_shex(None, None).unwrap();
+    let report = rudof.validate_shex(None, None, None).unwrap();
     assert_eq!(get(&report, "conforms"), JsValue::TRUE);
 
     rudof.read_shacl(Some(SHACL_SHAPES.into()), None, None, None).unwrap();
-    let report = rudof.validate_shacl(None, None, None, None).unwrap();
+    let report = rudof.validate_shacl(None, None, None, None, None).unwrap();
     assert_eq!(array(&get(&report, "entries")).length(), 1);
+    assert!(get(&report, "validSubgraph").is_undefined());
+    let report = rudof.validate_shacl(None, None, None, None, Some(true)).unwrap();
+    assert!(get(&report, "validSubgraph").is_string());
+    assert!(get(&report, "invalidTriples").as_f64().is_some());
 
     rudof
         .read_query("PREFIX : <http://example.org/> ASK { :alice :age 23 }", None)
@@ -92,6 +96,26 @@ fn rudof_class_workflow() {
     let prefixes = array(&rudof.prefixes().unwrap());
     assert!(prefixes.iter().any(|pair| array(&pair).get(0) == "ex"));
     assert!(!rudof.get_version().is_empty());
+}
+
+#[test]
+fn shex_path_matches_are_plain_objects() {
+    let mut rudof = JsRudof::new(None);
+    rudof.read_shex(SHEX_SCHEMA, None, None, None).unwrap();
+    let nothing = array(&rudof.evaluate_shex_path("@:Nope").unwrap());
+    assert_eq!(nothing.length(), 0);
+    let matches = array(
+        &rudof
+            .evaluate_shex_path("@:Person/expression/expressions/*[0]")
+            .unwrap(),
+    );
+    assert_eq!(matches.length(), 1);
+    let first = matches.get(0);
+    assert_eq!(get(&first, "location"), "/shapes/0/shapeExpr/expression/expressions/0");
+    assert_eq!(get(&get(&first, "value"), "predicate"), "http://example.org/name");
+
+    let error = rudof.evaluate_shex_path("/shapes/asdf").unwrap_err();
+    assert_eq!(error_name(&error), "ShExError");
 }
 
 #[test]

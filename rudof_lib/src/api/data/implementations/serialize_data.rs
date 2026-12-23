@@ -12,14 +12,20 @@ pub fn serialize_data<W: io::Write>(
     writer: &mut W,
 ) -> Result<()> {
     let result_data_format = result_data_format.copied().unwrap_or_default();
-    let viz_engine = viz_engine.copied().unwrap_or_default();
+    let viz_engine = viz_engine.copied().unwrap_or_else(|| {
+        if result_data_format.is_interactive_visualization_format() {
+            VizEngine::default_html()
+        } else {
+            VizEngine::default()
+        }
+    });
 
     let data = rudof.data.as_ref().ok_or(Box::new(DataError::NoDataLoaded))?;
 
     if data.is_rdf() {
         serialize_rdf_data(rudof, result_data_format, viz_engine, writer)
     } else {
-        serialize_pg_data(rudof, result_data_format, writer)
+        serialize_pg_data(rudof, result_data_format, viz_engine, writer)
     }
 }
 
@@ -27,6 +33,7 @@ pub fn serialize_data<W: io::Write>(
 fn serialize_pg_data<W: io::Write>(
     _rudof: &mut Rudof,
     _result_data_format: ResultDataFormat,
+    _viz_engine: VizEngine,
     _writer: &mut W,
 ) -> Result<()> {
     Err(Box::new(DataError::NoPgDataLoaded))?
@@ -36,15 +43,22 @@ fn serialize_pg_data<W: io::Write>(
 fn serialize_pg_data<W: io::Write>(
     rudof: &mut Rudof,
     result_data_format: ResultDataFormat,
+    viz_engine: VizEngine,
     writer: &mut W,
 ) -> Result<()> {
+    use pgschema::visualizer::VisualPGGraph;
+
+    let visualization_config = rudof.config.pg().visualization().clone();
+    let viz_config = rudof.config.viz().clone();
+    let plantuml_path = plantuml_path(rudof);
+
     let data = rudof.data.as_mut().ok_or(Box::new(DataError::NoDataLoaded))?;
 
     if !data.is_pg() {
         Err(Box::new(DataError::NoPgDataLoaded))?
     }
 
-    let graph = data.unwrap_pg_mut();
+    let graph = &*data.unwrap_pg_mut();
     let failed = |error: String| {
         Box::new(DataError::FailedSerializingData {
             format: result_data_format.to_string(),
@@ -52,13 +66,33 @@ fn serialize_pg_data<W: io::Write>(
         })
     };
 
-    // Property graphs are written as JSON with `json`, and otherwise in
-    // YARS-PG, the syntax they are read from (RDF formats don't apply).
-    let serialized = match result_data_format {
-        ResultDataFormat::Json => serde_json::to_string_pretty(&graph.to_json()).map_err(|e| failed(e.to_string()))?,
-        _ => graph.to_yarspg(),
-    };
-    writeln!(writer, "{serialized}").map_err(|e| failed(e.to_string()))?;
+    // Property graphs are drawn with the visualization formats, written as
+    // JSON with `json`, and otherwise in YARS-PG, the syntax they are read
+    // from (RDF formats don't apply).
+    let visual = VisualPGGraph::from_pg(graph, visualization_config);
+    match result_data_format {
+        format if format.is_interactive_visualization_format() => visual
+            .as_html(writer, &DiagramScope::all(), viz_engine, &viz_config)
+            .map_err(|e| failed(e.to_string()))?,
+        format if format.is_image_visualization_format() => visual
+            .as_image(
+                writer,
+                format.try_into()?,
+                &DiagramScope::all(),
+                viz_engine,
+                &viz_config,
+                plantuml_path,
+            )
+            .map_err(|e| failed(e.to_string()))?,
+        ResultDataFormat::PlantUML => visual
+            .as_plantuml(writer, &DiagramScope::all(), &viz_config)
+            .map_err(|e| failed(e.to_string()))?,
+        ResultDataFormat::Json => {
+            let json = serde_json::to_string_pretty(&graph.to_json()).map_err(|e| failed(e.to_string()))?;
+            writeln!(writer, "{json}").map_err(|e| failed(e.to_string()))?;
+        },
+        _ => writeln!(writer, "{}", graph.to_yarspg()).map_err(|e| failed(e.to_string()))?,
+    }
 
     Ok(())
 }
@@ -111,13 +145,23 @@ fn serialize_rdf_data<W: io::Write>(
             })
         })?;
 
-        if result_data_format.is_image_visualization_format() {
+        if result_data_format.is_interactive_visualization_format() {
+            converter
+                .as_html(writer, &DiagramScope::all(), viz_engine, rudof.config.viz())
+                .map_err(|e| {
+                    Box::new(DataError::FailedSerializingData {
+                        format: result_data_format.to_string(),
+                        error: e.to_string(),
+                    })
+                })?;
+        } else if result_data_format.is_image_visualization_format() {
             converter
                 .as_image(
                     writer,
                     result_data_format.try_into()?,
                     &DiagramScope::all(),
                     viz_engine,
+                    rudof.config.viz(),
                     plantuml_path(rudof),
                 )
                 .map_err(|e| {
@@ -127,12 +171,14 @@ fn serialize_rdf_data<W: io::Write>(
                     })
                 })?;
         } else {
-            converter.as_plantuml(writer, &DiagramScope::All).map_err(|e| {
-                Box::new(DataError::FailedSerializingData {
-                    format: result_data_format.to_string(),
-                    error: e.to_string(),
-                })
-            })?
+            converter
+                .as_plantuml(writer, &DiagramScope::All, rudof.config.viz())
+                .map_err(|e| {
+                    Box::new(DataError::FailedSerializingData {
+                        format: result_data_format.to_string(),
+                        error: e.to_string(),
+                    })
+                })?
         }
     }
 
@@ -205,7 +251,7 @@ fn write_json_scalar<W: io::Write>(writer: &mut W, text: &str, colorize: bool, c
 /// The PlantUML jar used to render diagrams, configured in the `shex2uml`
 /// section of the configuration.
 #[cfg(feature = "conversion")]
-fn plantuml_path(rudof: &Rudof) -> std::path::PathBuf {
+pub(crate) fn plantuml_path(rudof: &Rudof) -> std::path::PathBuf {
     rudof.config.shex2uml().plantuml_path().clone()
 }
 
@@ -213,7 +259,7 @@ fn plantuml_path(rudof: &Rudof) -> std::path::PathBuf {
 /// configuration needs the `conversion` feature, so this is its default: the
 /// `PLANTUML` environment variable, or `plantuml.jar`.
 #[cfg(not(feature = "conversion"))]
-fn plantuml_path(_rudof: &Rudof) -> std::path::PathBuf {
+pub(crate) fn plantuml_path(_rudof: &Rudof) -> std::path::PathBuf {
     std::env::var("PLANTUML").map_or_else(|_| "plantuml.jar".into(), Into::into)
 }
 

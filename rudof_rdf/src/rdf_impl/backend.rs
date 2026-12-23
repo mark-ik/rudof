@@ -197,7 +197,7 @@ impl NeighsRDF for RdfBackend {
         &self,
         subject: &Self::Subject,
         preds: &[Self::IRI],
-    ) -> std::result::Result<
+    ) -> Result<
         (
             std::collections::HashMap<Self::IRI, std::collections::HashSet<Self::Term>>,
             Vec<Self::IRI>,
@@ -238,19 +238,19 @@ impl QueryRDF for RdfBackend {
             RdfBackend::InMemory(b) => {
                 let s = b.query_select(query_str)?;
                 let pm = b.prefixmap().clone();
-                (s.iter().map(|x| x.convert(|t| t.clone())).collect(), pm)
+                (s.iter().map(|x| x.convert(Clone::clone)).collect(), pm)
             },
             #[cfg(any(all(not(target_family = "wasm"), feature = "sparql"), feature = "jspi"))]
             RdfBackend::Endpoint(b) => {
                 let s = b.query_select(query_str)?;
                 let pm = b.prefixmap().clone();
-                (s.iter().map(|x| x.convert(|t| t.clone())).collect(), pm)
+                (s.iter().map(|x| x.convert(Clone::clone)).collect(), pm)
             },
             #[cfg(all(not(target_family = "wasm"), feature = "qlever"))]
             RdfBackend::Qlever(b) => {
                 let s = b.query_select(query_str)?;
                 let pm = <QleverGraphContainer as Rdf>::prefixmap(b).unwrap_or_default();
-                (s.iter().map(|x| x.convert(|t| t.clone())).collect(), pm)
+                (s.iter().map(|x| x.convert(Clone::clone)).collect(), pm)
             },
         };
         Ok(QuerySolutions::new(raw, pm))
@@ -276,6 +276,59 @@ impl QueryRDF for RdfBackend {
             RdfBackend::Endpoint(b) => Ok(b.query_ask(query_str)?),
             #[cfg(all(not(target_family = "wasm"), feature = "qlever"))]
             RdfBackend::Qlever(b) => Ok(b.query_ask(query_str)?),
+        }
+    }
+
+    fn query_select_prebound(
+        &self,
+        query_str: &str,
+        bindings: &[(&str, &Self::Term)],
+    ) -> Option<Result<QuerySolutions<Self>, Self::Err>> {
+        match self {
+            RdfBackend::InMemory(b) => Some(b.query_select_prebound(query_str, bindings)?.map_err(Into::into).map(
+                |s| {
+                    let raw = s.iter().map(|x| x.convert(Clone::clone)).collect();
+                    QuerySolutions::new(raw, b.prefixmap().clone())
+                },
+            )),
+            #[cfg(any(all(not(target_family = "wasm"), feature = "sparql"), feature = "jspi"))]
+            RdfBackend::Endpoint(_) => None,
+            #[cfg(all(not(target_family = "wasm"), feature = "qlever"))]
+            RdfBackend::Qlever(_) => None,
+        }
+    }
+
+    fn query_term_function(&self) -> Option<OxNamedNode> {
+        match self {
+            RdfBackend::InMemory(b) => b.query_term_function(),
+            #[cfg(any(all(not(target_family = "wasm"), feature = "sparql"), feature = "jspi"))]
+            RdfBackend::Endpoint(_) => None,
+            #[cfg(all(not(target_family = "wasm"), feature = "qlever"))]
+            RdfBackend::Qlever(_) => None,
+        }
+    }
+
+    fn query_select_algebra(&self, query: &spargebra::Query) -> Result<QuerySolutions<Self>, Self::Err> {
+        match self {
+            RdfBackend::InMemory(b) => {
+                let solutions = b.query_select_algebra(query)?;
+                let raw = solutions.iter().map(|x| x.convert(Clone::clone)).collect();
+                Ok(QuerySolutions::new(raw, b.prefixmap().clone()))
+            },
+            #[cfg(any(all(not(target_family = "wasm"), feature = "sparql"), feature = "jspi"))]
+            RdfBackend::Endpoint(_) => self.query_select(&query.to_string()),
+            #[cfg(all(not(target_family = "wasm"), feature = "qlever"))]
+            RdfBackend::Qlever(_) => self.query_select(&query.to_string()),
+        }
+    }
+
+    fn query_ask_algebra(&self, query: &spargebra::Query) -> Result<bool, Self::Err> {
+        match self {
+            RdfBackend::InMemory(b) => Ok(b.query_ask_algebra(query)?),
+            #[cfg(any(all(not(target_family = "wasm"), feature = "sparql"), feature = "jspi"))]
+            RdfBackend::Endpoint(_) => self.query_ask(&query.to_string()),
+            #[cfg(all(not(target_family = "wasm"), feature = "qlever"))]
+            RdfBackend::Qlever(_) => self.query_ask(&query.to_string()),
         }
     }
 }

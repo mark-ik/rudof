@@ -26,6 +26,8 @@ __all__ = [
     "GeneratorConfig",
     "GraphDiff",
     "GraphRelation",
+    "HtmlExtraction",
+    "InferenceStrategy",
     "InputError",
     "InternalError",
     "IriError",
@@ -62,6 +64,8 @@ __all__ = [
     "Rudof",
     "RudofConfig",
     "RudofError",
+    "RulesError",
+    "RulesFormat",
     "SchemaFormat",
     "ServiceDescriptionFormat",
     "ServiceError",
@@ -88,6 +92,7 @@ __all__ = [
     "TripleIterator",
     "UnsupportedOperationError",
     "ValidationError",
+    "VizEngine",
 ]
 
 class ComparisonError(RudofError):
@@ -837,7 +842,7 @@ class Rudof:
             ComparisonError: If a mode or format name is not recognized, or the comparison fails.
             InputError: If either schema cannot be resolved.
         """
-    def convert_schemas(self, schema: builtins.str | os.PathLike[str], input_mode: ConversionMode, output_mode: ResultConversionMode, input_format: ConversionFormat, output_format: ResultConversionFormat, base: typing.Optional[builtins.str] = None, reader_mode: typing.Optional[ReaderMode] = None, shape: typing.Optional[builtins.str] = None, templates_folder: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None, output_folder: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None) -> builtins.str:
+    def convert_schemas(self, schema: builtins.str | os.PathLike[str], input_mode: ConversionMode, output_mode: ResultConversionMode, input_format: ConversionFormat, output_format: ResultConversionFormat, base: typing.Optional[builtins.str] = None, reader_mode: typing.Optional[ReaderMode] = None, shape: typing.Optional[builtins.str] = None, templates_folder: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None, output_folder: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None, viz_engine: typing.Optional[VizEngine] = None) -> builtins.str:
         r"""
         Converts a schema from one language to another.
         
@@ -852,6 +857,9 @@ class Rudof:
             shape (str, optional): Restrict the conversion to a single shape.
             templates_folder (str | os.PathLike, optional): Folder of templates used by the HTML output mode.
             output_folder (str | os.PathLike, optional): Folder to write multi-file output into.
+            viz_engine (VizEngine, optional): The engine that draws the UML diagram of the ``Svg``,
+                ``Png`` and ``Html`` formats. Defaults to ``VizEngine.PlantUml`` for images and
+                ``VizEngine.D3`` for ``Html``.
         
         Returns:
             str: The converted schema.
@@ -860,7 +868,7 @@ class Rudof:
             InputError: If the schema cannot be resolved.
             ConversionError: If the conversion fails.
         """
-    def read_data(self, input: typing.Optional[builtins.str | os.PathLike[str]] = None, format: typing.Optional[RDFFormat] = None, base: typing.Optional[builtins.str] = None, reader_mode: typing.Optional[ReaderMode] = None, merge: typing.Optional[builtins.bool] = None, endpoint: typing.Optional[builtins.str] = None, min_request_interval_ms: typing.Optional[builtins.int] = None, max_concurrent_requests: typing.Optional[builtins.int] = None, max_nodes_per_query: typing.Optional[builtins.int] = None) -> None:
+    def read_data(self, input: typing.Optional[builtins.str | os.PathLike[str]] = None, format: typing.Optional[RDFFormat] = None, base: typing.Optional[builtins.str] = None, reader_mode: typing.Optional[ReaderMode] = None, merge: typing.Optional[builtins.bool] = None, endpoint: typing.Optional[builtins.str] = None, min_request_interval_ms: typing.Optional[builtins.int] = None, max_concurrent_requests: typing.Optional[builtins.int] = None, max_nodes_per_query: typing.Optional[builtins.int] = None, html_extraction: typing.Optional[HtmlExtraction] = None) -> None:
         r"""
         Loads RDF data from a string, file path or URL. If a SPARQL endpoint is
         specified, it loads data from the endpoint instead.
@@ -887,6 +895,10 @@ class Rudof:
             max_nodes_per_query (int, optional): Maximum nodes one query to ``endpoint`` fetches when
                 fetching the nodes of a shapemap ahead of validation. ``1`` disables batching.
                 Defaults to the configured value, else 20.
+            html_extraction (HtmlExtraction, optional): The RDF to read from HTML data
+                (``RDFFormat.Html``): the microdata, the RDFa, the JSON-LD script elements, or any
+                of them merged in one graph. Defaults to ``html_extraction`` of the configuration,
+                else ``HtmlExtraction.Any``.
         
         Raises:
             InputError: If the input string, file or URL cannot be resolved.
@@ -991,12 +1003,15 @@ class Rudof:
             DataError: If no in-memory RDF data is loaded, or ``other`` cannot be parsed.
             InputError: If ``other`` cannot be resolved.
         """
-    def serialize_data(self, format: typing.Optional[ResultDataFormat] = None) -> builtins.str:
+    def serialize_data(self, format: typing.Optional[ResultDataFormat] = None, viz_engine: typing.Optional[VizEngine] = None) -> builtins.str:
         r"""
         Serializes the current RDF data to a string.
         
         Args:
             format (ResultDataFormat, optional): Output format. Defaults to ``ResultDataFormat.Compact``.
+            viz_engine (VizEngine, optional): The engine that draws the diagram of the ``Svg``,
+                ``Png`` and ``Html`` formats. Defaults to ``VizEngine.PlantUml`` for images and
+                ``VizEngine.D3`` for ``Html``.
         
         Returns:
             str: Serialized RDF data.
@@ -1383,12 +1398,17 @@ class Rudof:
             InputError: If the input string, file or URL cannot be resolved.
             PgSchemaError: If the schema cannot be parsed.
         """
-    def serialize_pgschema(self, format: typing.Optional[PgSchemaFormat] = None) -> builtins.str:
+    def serialize_pgschema(self, format: typing.Optional[PgSchemaFormat] = None, viz_engine: typing.Optional[VizEngine] = None) -> builtins.str:
         r"""
         Serializes the current property graph schema to a string.
         
+        ``PgSchemaFormat.PlantUML``, ``Svg``, ``Png`` and ``Html`` draw the schema as a class
+        diagram. Each node type and each edge type is a box with its labels over its properties.
+        
         Args:
             format (PgSchemaFormat, optional): Output format. Defaults to ``PgSchemaFormat.PgSchemaC``.
+            viz_engine (VizEngine, optional): Engine that draws the ``Svg``, ``Png`` and ``Html``
+                formats. Defaults to PlantUML for images and D3 for ``Html``.
         
         Returns:
             str: Serialized property graph schema.
@@ -1567,6 +1587,66 @@ class Rudof:
         Raises:
             RdfConfigError: If no document is loaded or serialization fails.
         """
+    def read_rules(self, input: builtins.str | os.PathLike[str], format: typing.Optional[RulesFormat] = None, base: typing.Optional[builtins.str] = None) -> None:
+        r"""
+        Loads a SPARQL 1.2 RL rule set from a string, file path or URL, and compiles it.
+        
+        It replaces the rule set loaded before.
+        
+        Args:
+            input (str | os.PathLike): Inline rules, file path or URL.
+            format (RulesFormat, optional): Rules format. Defaults to ``RulesFormat.Srl``.
+            base (str, optional): Base IRI for the relative IRIs of the rules.
+        
+        Raises:
+            InputError: If the input string, file or URL cannot be resolved.
+            RulesError: If the rules cannot be parsed, are not well formed or cannot be stratified.
+        """
+    def infer(self, format: typing.Optional[ResultDataFormat] = None, strategy: typing.Optional[InferenceStrategy] = None) -> builtins.str:
+        r"""
+        Applies the loaded rules to the loaded RDF data and returns the inferred triples.
+        
+        The result has only the triples that are not in the data. With no data loaded,
+        the rules apply to an empty graph.
+        
+        Args:
+            format (ResultDataFormat, optional): RDF format of the result. Defaults to
+                ``ResultDataFormat.Turtle``.
+            strategy (InferenceStrategy, optional): Inference strategy. Defaults to
+                ``InferenceStrategy.Naive``.
+        
+        Returns:
+            str: The inferred triples.
+        
+        Raises:
+            RulesError: If no rules are loaded, if the format is not an RDF format, or if
+                the inference fails.
+        """
+    def infer_shacl(self, format: typing.Optional[ResultDataFormat] = None, rule_sets: typing.Optional[typing.Sequence[builtins.str]] = None) -> builtins.str:
+        r"""
+        Runs the SHACL 1.2 inference rules of the loaded shapes on the loaded RDF data
+        and returns the inferred triples.
+        
+        The result has only the triples that are not in the data. With no data loaded,
+        the rules apply to an empty graph.
+        
+        Args:
+            format (ResultDataFormat, optional): RDF format of the result. Defaults to
+                ``ResultDataFormat.Turtle``.
+            rule_sets (list[str], optional): Run only the rules of these rule sets. A rule
+                set is an IRI or a prefixed name of the shapes graph.
+        
+        Returns:
+            str: The inferred triples.
+        
+        Raises:
+            ShaclError: If no shapes are loaded, if the format is not an RDF format, or if
+                the inference fails.
+        """
+    def reset_rules(self) -> None:
+        r"""
+        Forgets the loaded rule set.
+        """
     def read_service_description(self, input: builtins.str | os.PathLike[str], format: typing.Optional[RDFFormat] = None, base: typing.Optional[builtins.str] = None, reader_mode: typing.Optional[ReaderMode] = None) -> None:
         r"""
         Loads a service description from a string, file path or URL.
@@ -1730,12 +1810,17 @@ class Rudof:
             InputError: If the input string, file or URL cannot be resolved.
             ShaclError: If the shapes graph is malformed.
         """
-    def serialize_shacl(self, format: typing.Optional[ShaclFormat] = None) -> builtins.str:
+    def serialize_shacl(self, format: typing.Optional[ShaclFormat] = None, viz_engine: typing.Optional[VizEngine] = None) -> builtins.str:
         r"""
         Serializes the current SHACL shapes graph to a string.
         
+        ``ShaclFormat.PlantUML``, ``Svg``, ``Png`` and ``Html`` draw the shapes as a class
+        diagram. Each shape is a box with a line for each property shape.
+        
         Args:
             format (ShaclFormat, optional): Output format. Defaults to ``ShaclFormat.Turtle``.
+            viz_engine (VizEngine, optional): Engine that draws the ``Svg``, ``Png`` and ``Html``
+                formats. Defaults to PlantUML for images and D3 for ``Html``.
         
         Returns:
             str: Serialized shapes graph.
@@ -1743,7 +1828,7 @@ class Rudof:
         Raises:
             ShaclError: If no shapes are loaded or serialization fails.
         """
-    def validate_shacl(self, mode: typing.Optional[ShaclValidationMode] = None, fetch_strategy: typing.Optional[ShaclFetchStrategy] = None, read_triples: builtins.bool = False) -> ShaclValidationReport:
+    def validate_shacl(self, mode: typing.Optional[ShaclValidationMode] = None, fetch_strategy: typing.Optional[ShaclFetchStrategy] = None, read_triples: builtins.bool = False, subgraphs: builtins.bool = False) -> ShaclValidationReport:
         r"""
         Validates the current RDF data against the loaded SHACL shapes.
         
@@ -1759,6 +1844,11 @@ class Rudof:
             read_triples (bool, optional): Also record the triples the validation reads, for
                 ``.triples_read``, ``.distinct_triples_read`` and ``.serialize_read_triples()``.
                 Needs the native mode. Defaults to ``False``.
+            subgraphs (bool, optional): Also record the valid subgraph (the triples read while
+                validating the conformant focus node/shape pairs, following the conformant pairs
+                they rely on) and the invalid one (the triples read that are not valid), for
+                ``.valid_triples``, ``.invalid_triples``, ``.serialize_valid_triples()`` and
+                ``.serialize_invalid_triples()``. Needs the native mode. Defaults to ``False``.
         
         Returns:
             ShaclValidationReport: A snapshot of the result — ``.conforms``,
@@ -1844,7 +1934,7 @@ class Rudof:
             InputError: If the input string, file or URL cannot be resolved.
             ShExError: If the schema is malformed.
         """
-    def serialize_current_shex(self, shape_label: typing.Optional[builtins.str] = None, show_dependencies: typing.Optional[builtins.bool] = None, show_statistics: typing.Optional[builtins.bool] = None, show_schema: typing.Optional[builtins.bool] = None, show_time: typing.Optional[builtins.bool] = None, format: typing.Optional[ShExFormat] = None) -> builtins.str:
+    def serialize_current_shex(self, shape_label: typing.Optional[builtins.str] = None, show_dependencies: typing.Optional[builtins.bool] = None, show_statistics: typing.Optional[builtins.bool] = None, show_schema: typing.Optional[builtins.bool] = None, show_time: typing.Optional[builtins.bool] = None, format: typing.Optional[ShExFormat] = None, viz_engine: typing.Optional[VizEngine] = None) -> builtins.str:
         r"""
         Serializes the current ShEx schema to a string.
         
@@ -1855,12 +1945,35 @@ class Rudof:
             show_schema (bool, optional): Include the schema itself.
             show_time (bool, optional): Include elapsed time.
             format (ShExFormat, optional): Output format. Defaults to ``ShExFormat.ShExC``.
+            viz_engine (VizEngine, optional): The engine that draws the UML diagram of the ``Svg``,
+                ``Png`` and ``Html`` formats. Defaults to ``VizEngine.PlantUml`` for images and
+                ``VizEngine.D3`` for ``Html``.
         
         Returns:
             str: Serialized ShEx schema.
         
         Raises:
             ShExError: If no schema is loaded or serialization fails.
+        """
+    def evaluate_shex_path(self, path: builtins.str) -> builtins.list[builtins.dict[builtins.str, typing.Any]]:
+        r"""
+        Evaluates a ShExPath against the loaded ShEx schema.
+        
+        `ShExPath <https://shexspec.github.io/spec/ShExPath>`_ addresses the elements of a
+        schema. The path is written with the prefixes and base of the schema, and evaluated
+        from the schema.
+        
+        Args:
+            path (str): The ShExPath, for example ``"@<#IssueShape>~:category"``.
+        
+        Returns:
+            list[dict]: The selected elements, in order and with their duplicates, each as
+            ``{"location": str, "value": ...}``: where the element is in the ShExJ form of the
+            schema, as a JSON Pointer, and the element itself as ShExJ.
+        
+        Raises:
+            ShExError: If no schema is loaded, if ``path`` is not a ShExPath, or if evaluating
+                it fails, as a failed ``assert`` does.
         """
     def compile_shex_to_file(self, path: builtins.str | os.PathLike | pathlib.Path) -> None:
         r"""
@@ -1887,13 +2000,18 @@ class Rudof:
             InputError: If the path cannot be resolved.
             ShExError: If the cache file is invalid.
         """
-    def validate_shex(self, read_triples: builtins.bool = False) -> ShExValidationReport:
+    def validate_shex(self, read_triples: builtins.bool = False, subgraphs: builtins.bool = False) -> ShExValidationReport:
         r"""
         Validates the current RDF data against the loaded ShEx schema using the current ShapeMap.
         
         Args:
             read_triples (bool, optional): Also record the triples the validation reads, for
                 ``.triples_read``, ``.distinct_triples_read`` and ``.serialize_read_triples()``.
+                Defaults to ``False``.
+            subgraphs (bool, optional): Also record the valid subgraph (the triples matched by
+                the conformant node/shape pairs) and the invalid one (the triples read that are
+                not valid), for ``.valid_triples``, ``.invalid_triples``,
+                ``.serialize_valid_triples()`` and ``.serialize_invalid_triples()``.
                 Defaults to ``False``.
         
         Returns:
@@ -1965,6 +2083,12 @@ class RudofConfig:
 class RudofError(builtins.Exception):
     r"""
     Base class for all errors raised by pyrudof.
+    """
+    ...
+
+class RulesError(RudofError):
+    r"""
+    A rule set could not be loaded, or the inference with the rules failed.
     """
     ...
 
@@ -2047,6 +2171,20 @@ class ShExValidationReport:
         
         ``None`` unless :meth:`Rudof.validate_shex` was called with ``read_triples=True``.
         """
+    @property
+    def valid_triples(self) -> typing.Optional[builtins.int]:
+        r"""
+        How many triples are in the valid subgraph, that is, the triples matched by the conformant node/shape pairs.
+        
+        ``None`` unless :meth:`Rudof.validate_shex` was called with ``subgraphs=True``.
+        """
+    @property
+    def invalid_triples(self) -> typing.Optional[builtins.int]:
+        r"""
+        How many triples are in the invalid subgraph, that is, the triples read that are not valid.
+        
+        ``None`` unless :meth:`Rudof.validate_shex` was called with ``subgraphs=True``.
+        """
     def serialize_read_triples(self, format: typing.Optional[RDFFormat] = None) -> builtins.str:
         r"""
         Serializes the distinct triples the validation read.
@@ -2059,6 +2197,32 @@ class ShExValidationReport:
         
         Raises:
             RudofError: If :meth:`Rudof.validate_shex` was not called with ``read_triples=True``.
+        """
+    def serialize_valid_triples(self, format: typing.Optional[RDFFormat] = None) -> builtins.str:
+        r"""
+        Serializes the valid subgraph, that is, the triples matched by the conformant node/shape pairs.
+        
+        Args:
+            format (RDFFormat, optional): Output format. Defaults to ``RDFFormat.Turtle``.
+        
+        Returns:
+            str: The serialized triples.
+        
+        Raises:
+            RudofError: If :meth:`Rudof.validate_shex` was not called with ``subgraphs=True``.
+        """
+    def serialize_invalid_triples(self, format: typing.Optional[RDFFormat] = None) -> builtins.str:
+        r"""
+        Serializes the invalid subgraph, that is, the triples read that are not valid.
+        
+        Args:
+            format (RDFFormat, optional): Output format. Defaults to ``RDFFormat.Turtle``.
+        
+        Returns:
+            str: The serialized triples.
+        
+        Raises:
+            RudofError: If :meth:`Rudof.validate_shex` was not called with ``subgraphs=True``.
         """
     def __len__(self) -> builtins.int: ...
     def __iter__(self) -> ShExValidationEntryIterator: ...
@@ -2157,6 +2321,20 @@ class ShaclValidationReport:
         
         ``None`` unless :meth:`Rudof.validate_shacl` was called with ``read_triples=True``.
         """
+    @property
+    def valid_triples(self) -> typing.Optional[builtins.int]:
+        r"""
+        How many triples are in the valid subgraph, that is, the triples read for the conformant focus node/shape pairs.
+        
+        ``None`` unless :meth:`Rudof.validate_shacl` was called with ``subgraphs=True``.
+        """
+    @property
+    def invalid_triples(self) -> typing.Optional[builtins.int]:
+        r"""
+        How many triples are in the invalid subgraph, that is, the triples read that are not valid.
+        
+        ``None`` unless :meth:`Rudof.validate_shacl` was called with ``subgraphs=True``.
+        """
     def serialize_read_triples(self, format: typing.Optional[RDFFormat] = None) -> builtins.str:
         r"""
         Serializes the distinct triples the validation read.
@@ -2169,6 +2347,32 @@ class ShaclValidationReport:
         
         Raises:
             RudofError: If :meth:`Rudof.validate_shacl` was not called with ``read_triples=True``.
+        """
+    def serialize_valid_triples(self, format: typing.Optional[RDFFormat] = None) -> builtins.str:
+        r"""
+        Serializes the valid subgraph, that is, the triples read for the conformant focus node/shape pairs.
+        
+        Args:
+            format (RDFFormat, optional): Output format. Defaults to ``RDFFormat.Turtle``.
+        
+        Returns:
+            str: The serialized triples.
+        
+        Raises:
+            RudofError: If :meth:`Rudof.validate_shacl` was not called with ``subgraphs=True``.
+        """
+    def serialize_invalid_triples(self, format: typing.Optional[RDFFormat] = None) -> builtins.str:
+        r"""
+        Serializes the invalid subgraph, that is, the triples read that are not valid.
+        
+        Args:
+            format (RDFFormat, optional): Output format. Defaults to ``RDFFormat.Turtle``.
+        
+        Returns:
+            str: The serialized triples.
+        
+        Raises:
+            RudofError: If :meth:`Rudof.validate_shacl` was not called with ``subgraphs=True``.
         """
     def __len__(self) -> builtins.int: ...
     def __iter__(self) -> ShaclValidationEntryIterator: ...
@@ -2547,6 +2751,55 @@ class GraphRelation(enum.Enum):
     def all(cls) -> builtins.list[GraphRelation]: ...
 
 @typing.final
+class HtmlExtraction(enum.Enum):
+    r"""
+    The kinds of RDF that rudof reads from HTML data (``RDFFormat.Html``).
+    """
+    Microdata = ...
+    r"""
+    Only the microdata of the page.
+    """
+    Rdfa = ...
+    r"""
+    Only the RDFa of the page.
+    """
+    JsonLd = ...
+    r"""
+    Only the JSON-LD script elements of the page.
+    """
+    Any = ...
+    r"""
+    The microdata, the RDFa and the JSON-LD of the page, merged in one graph.
+    """
+
+    def __new__(cls) -> HtmlExtraction: ...
+    def __str__(self) -> builtins.str: ...
+    def __repr__(self) -> builtins.str: ...
+    @classmethod
+    def all(cls) -> builtins.list[HtmlExtraction]: ...
+    @classmethod
+    def from_str(cls, s: builtins.str) -> HtmlExtraction:
+        r"""
+        Parses a variant from its name, case-insensitively.
+        """
+
+@typing.final
+class InferenceStrategy(enum.Enum):
+    r"""
+    How the inferred triples are computed. All strategies give the same triples.
+    """
+    Naive = ...
+    r"""
+    Evaluates the rules of each stratum again until they give no new triples.
+    """
+
+    def __new__(cls) -> InferenceStrategy: ...
+    def __str__(self) -> builtins.str: ...
+    def __repr__(self) -> builtins.str: ...
+    @classmethod
+    def all(cls) -> builtins.list[InferenceStrategy]: ...
+
+@typing.final
 class OutputFormat(enum.Enum):
     r"""
     RDF serialization used for generated data.
@@ -2578,6 +2831,22 @@ class PgSchemaFormat(enum.Enum):
     PgSchemaC = ...
     r"""
     PgSchemaC - compact property graph schema syntax.
+    """
+    PlantUML = ...
+    r"""
+    PlantUML - text of a class diagram of the schema. Output only.
+    """
+    Svg = ...
+    r"""
+    SVG - image of a class diagram of the schema. Output only.
+    """
+    Png = ...
+    r"""
+    PNG - image of a class diagram of the schema. Output only.
+    """
+    Html = ...
+    r"""
+    HTML - interactive page with a class diagram of the schema. Output only.
     """
 
     def __new__(cls) -> PgSchemaFormat: ...
@@ -2716,6 +2985,10 @@ class RDFFormat(enum.Enum):
     Pg = ...
     r"""
     Property Graph format - nodes and edges (non-RDF).
+    """
+    Html = ...
+    r"""
+    HTML - rudof extracts the RDF of its microdata, RDFa and JSON-LD script elements.
     """
 
     def __new__(cls) -> RDFFormat: ...
@@ -2942,6 +3215,10 @@ class ResultDataFormat(enum.Enum):
     r"""
     PNG - Portable Network Graphics image.
     """
+    Html = ...
+    r"""
+    HTML - interactive diagram page, drawn with the selected ``VizEngine``.
+    """
 
     def __new__(cls) -> ResultDataFormat: ...
     def __str__(self) -> builtins.str: ...
@@ -3131,6 +3408,22 @@ class ResultShexValidationFormat(enum.Enum):
         """
 
 @typing.final
+class RulesFormat(enum.Enum):
+    r"""
+    Formats of SPARQL 1.2 RL rule sets.
+    """
+    Srl = ...
+    r"""
+    The compact syntax of SPARQL 1.2 RL.
+    """
+
+    def __new__(cls) -> RulesFormat: ...
+    def __str__(self) -> builtins.str: ...
+    def __repr__(self) -> builtins.str: ...
+    @classmethod
+    def all(cls) -> builtins.list[RulesFormat]: ...
+
+@typing.final
 class SchemaFormat(enum.Enum):
     r"""
     Schema language a generator input is written in.
@@ -3248,6 +3541,10 @@ class ShExFormat(enum.Enum):
     r"""
     PNG - Portable Network Graphics image.
     """
+    Html = ...
+    r"""
+    HTML - interactive UML diagram page, drawn with the selected ``VizEngine``.
+    """
     Binary = ...
     r"""
     Binary - precompiled schema cache.
@@ -3328,6 +3625,22 @@ class ShaclFormat(enum.Enum):
     Json = ...
     r"""
     JSON - machine-readable JSON serialization.
+    """
+    PlantUML = ...
+    r"""
+    PlantUML - text of a class diagram of the shapes. Output only.
+    """
+    Svg = ...
+    r"""
+    SVG - image of a class diagram of the shapes. Output only.
+    """
+    Png = ...
+    r"""
+    PNG - image of a class diagram of the shapes. Output only.
+    """
+    Html = ...
+    r"""
+    HTML - interactive page with a class diagram of the shapes. Output only.
     """
 
     def __new__(cls) -> ShaclFormat: ...
@@ -3519,6 +3832,45 @@ class SubgraphMode(enum.Enum):
     def all(cls) -> builtins.list[SubgraphMode]: ...
     @classmethod
     def from_str(cls, s: builtins.str) -> SubgraphMode:
+        r"""
+        Parses a variant from its name, case-insensitively.
+        """
+
+@typing.final
+class VizEngine(enum.Enum):
+    r"""
+    The engine that draws diagrams. ``PlantUml`` and ``GraphViz`` render SVG and PNG
+    images with an external tool. ``D3``, ``Cytoscape`` and ``JointJs`` write an
+    interactive HTML page, where the user can drag the boxes.
+    """
+    PlantUml = ...
+    r"""
+    PlantUML - images through ``java -jar plantuml.jar``.
+    """
+    GraphViz = ...
+    r"""
+    GraphViz - images through the ``dot`` command.
+    """
+    D3 = ...
+    r"""
+    D3 - interactive HTML page drawn with D3.
+    """
+    Cytoscape = ...
+    r"""
+    Cytoscape - interactive HTML page drawn with Cytoscape.js.
+    """
+    JointJs = ...
+    r"""
+    JointJs - interactive HTML page drawn with JointJS.
+    """
+
+    def __new__(cls) -> VizEngine: ...
+    def __str__(self) -> builtins.str: ...
+    def __repr__(self) -> builtins.str: ...
+    @classmethod
+    def all(cls) -> builtins.list[VizEngine]: ...
+    @classmethod
+    def from_str(cls, s: builtins.str) -> VizEngine:
         r"""
         Parses a variant from its name, case-insensitively.
         """

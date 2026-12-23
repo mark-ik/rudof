@@ -1,4 +1,6 @@
-use rudof_viz::{ArrowStyle, BoxStyle as NodeStyle, Color, LineStyle, Shape as UmlShape, StyleRule, StyleSheet};
+use rudof_viz::{
+    ArrowStyle, BoxStyle as NodeStyle, Color, LineStyle, Shape as UmlShape, StyleRule, StyleSheet, TripleOutline,
+};
 use serde::{Deserialize, Serialize};
 
 /// Configuration object controlling the visual appearance of RDF graphs.
@@ -36,6 +38,34 @@ pub struct RDFVisualizationConfig {
         default = "RDFVisualizationConfig::default_non_asserted_style"
     )]
     pub(crate) non_asserted_style: NodeStyle,
+
+    // === Triple terms ===
+    /// Draws each triple term as one compound box with its subject, predicate and object inside.
+    /// A triple term whose predicate is the subject of other triples keeps the separate boxes.
+    #[serde(rename = "embed_triple_terms", default)]
+    pub(crate) embed_triple_terms: bool,
+    /// Draws a reifier as the box of the triple term that it reifies, if it reifies only that
+    /// triple term, is its only reifier, and is the subject or object of other triples.
+    #[serde(rename = "merge_reifiers", default)]
+    pub(crate) merge_reifiers: bool,
+    /// Style of the box of an embedded asserted triple term.
+    #[serde(
+        rename = "asserted_triple_term_style",
+        default = "RDFVisualizationConfig::default_asserted_triple_term_style"
+    )]
+    pub(crate) asserted_triple_term_style: NodeStyle,
+    /// Style of the box of an embedded non-asserted triple term.
+    #[serde(
+        rename = "non_asserted_triple_term_style",
+        default = "RDFVisualizationConfig::default_non_asserted_triple_term_style"
+    )]
+    pub(crate) non_asserted_triple_term_style: NodeStyle,
+    /// Outline of the box of an embedded asserted triple term.
+    #[serde(rename = "asserted_triple_term_outline", default)]
+    pub(crate) asserted_triple_term_outline: TripleOutline,
+    /// Outline of the box of an embedded non-asserted triple term.
+    #[serde(rename = "non_asserted_triple_term_outline", default)]
+    pub(crate) non_asserted_triple_term_outline: TripleOutline,
 
     // === Labels and shapes ===
     /// Label for subject triple term.
@@ -102,7 +132,6 @@ pub struct RDFVisualizationConfig {
 }
 
 /// Serde stuff
-#[allow(dead_code)]
 #[rustfmt::skip]
 impl RDFVisualizationConfig {
     #[inline] fn default_uri_style() -> NodeStyle {
@@ -146,12 +175,29 @@ impl RDFVisualizationConfig {
             .with_line_thickness(2)
             .with_background_color(Color::White)
             .with_round_corner(0)
+            .with_line_style(LineStyle::Dashed)
     }
 
-    #[inline] fn default_subject_label() -> String { "subject".to_string() }
-    #[inline] fn default_predicate_label() -> String { "predicate".to_string() }
-    #[inline] fn default_object_label() -> String { "object".to_string() }
-    #[inline] fn default_reifies_label() -> String { "reifies".to_string() }
+    #[inline] fn default_asserted_triple_term_style() -> NodeStyle {
+        NodeStyle::new()
+            .with_line_color(Color::Blue)
+            .with_line_thickness(1)
+            .with_background_color(Color::LightBlue)
+            .with_round_corner(10)
+    }
+    #[inline] fn default_non_asserted_triple_term_style() -> NodeStyle {
+        NodeStyle::new()
+            .with_line_color(Color::Gray)
+            .with_line_thickness(1)
+            .with_background_color(Color::LightGray)
+            .with_round_corner(10)
+            .with_line_style(LineStyle::Dashed)
+    }
+
+    #[inline] fn default_subject_label() -> String { "subject".to_owned() }
+    #[inline] fn default_predicate_label() -> String { "predicate".to_owned() }
+    #[inline] fn default_object_label() -> String { "object".to_owned() }
+    #[inline] fn default_reifies_label() -> String { "reifies".to_owned() }
 
     #[inline] fn default_unasserted_triple_shape() -> UmlShape { UmlShape::Cloud }
     #[inline] fn default_asserted_triple_shape() -> UmlShape { UmlShape::Rectangle }
@@ -175,9 +221,9 @@ impl RDFVisualizationConfig {
             .with_line_thickness(LineStyle::Dashed)
     }
 
-    #[inline] fn default_subject_text() -> String { "subj".to_string() }
-    #[inline] fn default_predicate_text() -> String { "pred".to_string() }
-    #[inline] fn default_object_text() -> String { "obj".to_string() }
+    #[inline] fn default_subject_text() -> String { "subj".to_owned() }
+    #[inline] fn default_predicate_text() -> String { "pred".to_owned() }
+    #[inline] fn default_object_text() -> String { "obj".to_owned() }
 }
 
 impl RDFVisualizationConfig {
@@ -190,6 +236,13 @@ impl RDFVisualizationConfig {
             literal_style: Self::default_literal_style(),
             non_asserted_style: Self::default_non_asserted_style(),
             reifier_style: Self::default_reifier_style(),
+
+            embed_triple_terms: false,
+            merge_reifiers: false,
+            asserted_triple_term_style: Self::default_asserted_triple_term_style(),
+            non_asserted_triple_term_style: Self::default_non_asserted_triple_term_style(),
+            asserted_triple_term_outline: TripleOutline::default(),
+            non_asserted_triple_term_outline: TripleOutline::default(),
 
             triple_term_subject_label: Self::default_subject_label(),
             triple_term_predicate_label: Self::default_predicate_label(),
@@ -210,108 +263,168 @@ impl RDFVisualizationConfig {
     }
 
     /// Sets the asserted nodes style
+    #[must_use]
     pub fn with_asserted(mut self, style: NodeStyle) -> Self {
         self.asserted_style = style;
         self
     }
 
     /// Sets the uri nodes style
+    #[must_use]
     pub fn with_uri(mut self, style: NodeStyle) -> Self {
         self.uri_style = style;
         self
     }
 
     /// Sets the blank nodes style
+    #[must_use]
     pub fn with_bnode(mut self, style: NodeStyle) -> Self {
         self.bnode_style = style;
         self
     }
 
     /// Sets the literal nodes style
+    #[must_use]
     pub fn with_literal(mut self, style: NodeStyle) -> Self {
         self.literal_style = style;
         self
     }
 
     /// Sets the non asserted nodes style
+    #[must_use]
     pub fn with_non_asserted(mut self, style: NodeStyle) -> Self {
         self.non_asserted_style = style;
         self
     }
 
     /// Sets the reifier nodes style
+    #[must_use]
     pub fn with_reifier(mut self, style: NodeStyle) -> Self {
         self.reifier_style = style;
         self
     }
 
+    /// Draws each triple term as one compound box with its subject, predicate and object inside
+    #[must_use]
+    pub fn with_embed_triple_terms(mut self, embed: bool) -> Self {
+        self.embed_triple_terms = embed;
+        self
+    }
+
+    /// Draws a reifier with other triples as the box of the triple term that it reifies
+    #[must_use]
+    pub fn with_merge_reifiers(mut self, merge: bool) -> Self {
+        self.merge_reifiers = merge;
+        self
+    }
+
+    /// Sets the style of the box of an embedded asserted triple term
+    #[must_use]
+    pub fn with_asserted_triple_term_style(mut self, style: NodeStyle) -> Self {
+        self.asserted_triple_term_style = style;
+        self
+    }
+
+    /// Sets the style of the box of an embedded non-asserted triple term
+    #[must_use]
+    pub fn with_non_asserted_triple_term_style(mut self, style: NodeStyle) -> Self {
+        self.non_asserted_triple_term_style = style;
+        self
+    }
+
+    /// Sets the outline of the box of an embedded asserted triple term
+    #[must_use]
+    pub fn with_asserted_triple_term_outline(mut self, outline: TripleOutline) -> Self {
+        self.asserted_triple_term_outline = outline;
+        self
+    }
+
+    /// Sets the outline of the box of an embedded non-asserted triple term
+    #[must_use]
+    pub fn with_non_asserted_triple_term_outline(mut self, outline: TripleOutline) -> Self {
+        self.non_asserted_triple_term_outline = outline;
+        self
+    }
+
     /// Sets the subject triple term label
+    #[must_use]
     pub fn with_triple_term_subject_label(mut self, label: String) -> Self {
         self.triple_term_subject_label = label;
         self
     }
 
     /// Sets the predicate triple term label
+    #[must_use]
     pub fn with_triple_term_predicate_label(mut self, label: String) -> Self {
         self.triple_term_predicate_label = label;
         self
     }
 
     /// Sets the object triple term label
+    #[must_use]
     pub fn with_triple_term_object_label(mut self, label: String) -> Self {
         self.triple_term_object_label = label;
         self
     }
 
     /// Sets the reification label
+    #[must_use]
     pub fn with_reifies_label(mut self, label: String) -> Self {
         self.reifies_label = label;
         self
     }
 
     /// Sets the unasserted triples shape
+    #[must_use]
     pub fn with_unasserted_triple_shapes(mut self, shape: UmlShape) -> Self {
         self.unasserted_triple_shape = shape;
         self
     }
 
     /// Sets the asserted triples shape
+    #[must_use]
     pub fn with_asserted_triple_shapes(mut self, shape: UmlShape) -> Self {
         self.asserted_triple_shape = shape;
         self
     }
 
     // Sets the subject arrow style
+    #[must_use]
     pub fn with_subject_arrow_style(mut self, style: ArrowStyle) -> Self {
         self.subject_arrow_style = style;
         self
     }
 
     /// Sets the predicate arrow style
+    #[must_use]
     pub fn with_predicate_arrow_style(mut self, style: ArrowStyle) -> Self {
         self.predicate_arrow_style = style;
         self
     }
 
     /// Sets the object arrow style
+    #[must_use]
     pub fn with_object_arrow_style(mut self, style: ArrowStyle) -> Self {
         self.object_arrow_style = style;
         self
     }
 
     /// Sets the subject text
+    #[must_use]
     pub fn with_subject_text(mut self, text: String) -> Self {
         self.subject_text = text;
         self
     }
 
     /// Sets the predicate text
+    #[must_use]
     pub fn with_predicate_text(mut self, text: String) -> Self {
         self.predicate_text = text;
         self
     }
 
     /// Sets the object text
+    #[must_use]
     pub fn with_object_text(mut self, text: String) -> Self {
         self.object_text = text;
         self
@@ -347,6 +460,36 @@ impl RDFVisualizationConfig {
     /// Gets the non asserted nodes style
     pub fn non_asserted_style(&self) -> &NodeStyle {
         &self.non_asserted_style
+    }
+
+    /// Whether triple terms are drawn as compound boxes
+    pub fn embed_triple_terms(&self) -> bool {
+        self.embed_triple_terms
+    }
+
+    /// Whether a reifier with other triples is drawn as the box of the triple term it reifies
+    pub fn merge_reifiers(&self) -> bool {
+        self.merge_reifiers
+    }
+
+    /// Gets the style of the box of an embedded asserted triple term
+    pub fn asserted_triple_term_style(&self) -> &NodeStyle {
+        &self.asserted_triple_term_style
+    }
+
+    /// Gets the style of the box of an embedded non-asserted triple term
+    pub fn non_asserted_triple_term_style(&self) -> &NodeStyle {
+        &self.non_asserted_triple_term_style
+    }
+
+    /// Gets the outline of the box of an embedded asserted triple term
+    pub fn asserted_triple_term_outline(&self) -> TripleOutline {
+        self.asserted_triple_term_outline
+    }
+
+    /// Gets the outline of the box of an embedded non-asserted triple term
+    pub fn non_asserted_triple_term_outline(&self) -> TripleOutline {
+        self.non_asserted_triple_term_outline
     }
 
     /// Gets the subject triple term label
@@ -419,6 +562,14 @@ impl RDFVisualizationConfig {
         sheet.add_rule(node_style_rule("bnode", &self.bnode_style));
         sheet.add_rule(node_style_rule("asserted", &self.asserted_style));
         sheet.add_rule(node_style_rule("non_asserted", &self.non_asserted_style));
+        sheet.add_rule(node_style_rule(
+            "asserted_triple_term",
+            &self.asserted_triple_term_style,
+        ));
+        sheet.add_rule(node_style_rule(
+            "non_asserted_triple_term",
+            &self.non_asserted_triple_term_style,
+        ));
         sheet
     }
 }
@@ -429,6 +580,7 @@ fn node_style_rule(name: &str, style: &NodeStyle) -> StyleRule {
         .with_line_color(style.line_color())
         .with_line_thickness(style.line_thickness())
         .with_round_corner(style.round_corner())
+        .with_line_style(style.line_style())
 }
 
 impl Default for RDFVisualizationConfig {

@@ -11,6 +11,7 @@ impl RdfVocabulary for XsdVocab {
 vocab_term!(XsdVocab, XSD_BOOLEAN, "boolean");
 vocab_term!(XsdVocab, XSD_STRING, "string");
 vocab_term!(XsdVocab, XSD_DATE_TIME, "dateTime");
+vocab_term!(XsdVocab, XSD_DATE, "date");
 vocab_term!(XsdVocab, XSD_INTEGER, "integer");
 vocab_term!(XsdVocab, XSD_NEGATIVE_INTEGER, "negativeInteger");
 vocab_term!(XsdVocab, XSD_POSITIVE_INTEGER, "positiveInteger");
@@ -27,3 +28,7 @@ vocab_term!(XsdVocab, XSD_UNSIGNED_INT, "unsignedInt");
 vocab_term!(XsdVocab, XSD_UNSIGNED_LONG, "unsignedLong");
 vocab_term!(XsdVocab, XSD_UNSIGNED_SHORT, "unsignedShort");
 vocab_term!(XsdVocab, XSD_UNSIGNED_BYTE, "unsignedByte");
+vocab_term!(XsdVocab, XSD_TIME, "time");
+vocab_term!(XsdVocab, XSD_G_YEAR_MONTH, "gYearMonth");
+vocab_term!(XsdVocab, XSD_G_YEAR, "gYear");
+vocab_term!(XsdVocab, XSD_DURATION, "duration");

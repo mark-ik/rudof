@@ -1,5 +1,6 @@
 use crate::{
     Result, Rudof,
+    api::data::implementations::merge_html,
     errors::DataError,
     formats::{DataFormat, DataReaderMode, InputSpec},
     types::{DEFAULT_EXACT_SEARCH_LIMIT, DataDiff, DiffOptions, GraphRelation, SubgraphMode},
@@ -7,6 +8,7 @@ use crate::{
 };
 use prefixmap::PrefixMap;
 use rudof_iri::{IriS, MimeType};
+use rudof_rdf::rdf_core::BuildRDF;
 use rudof_rdf::rdf_impl::OxigraphInMemory;
 use std::borrow::Cow;
 use std::io::{Cursor, Read};
@@ -18,7 +20,6 @@ use std::io::{Cursor, Read};
 /// With no `data1`, the first graph is the currently loaded data, which must
 /// be an in-memory graph; `format1` and `base1` are then ignored. The loaded
 /// data is never modified.
-#[allow(clippy::too_many_arguments)]
 pub fn compare_data(
     rudof: &Rudof,
     data1: Option<&InputSpec>,
@@ -37,7 +38,6 @@ pub fn compare_data(
 /// Like [`compare_data`], but also returns the triples of each graph that the
 /// other one does not have. `exact_search_limit` bounds the search for the
 /// best blank node mapping ([`DEFAULT_EXACT_SEARCH_LIMIT`] if None).
-#[allow(clippy::too_many_arguments)]
 pub fn diff_data(
     rudof: &Rudof,
     data1: Option<&InputSpec>,
@@ -76,7 +76,6 @@ fn merged_prefixes(first: &PrefixMap, second: &PrefixMap) -> PrefixMap {
     merged
 }
 
-#[allow(clippy::too_many_arguments)]
 fn read_graphs<'r>(
     rudof: &'r Rudof,
     data1: Option<&InputSpec>,
@@ -107,7 +106,7 @@ fn loaded_graph(rudof: &Rudof) -> Result<&OxigraphInMemory> {
     let backend = rdf_data(rudof)?.backend();
     backend.as_in_memory().ok_or_else(|| {
         Box::new(DataError::ComparisonNeedsInMemoryData {
-            backend: backend.variant_name().to_string(),
+            backend: backend.variant_name().to_owned(),
         })
         .into()
     })
@@ -121,8 +120,21 @@ fn read_graph(
     reader_mode: DataReaderMode,
 ) -> Result<OxigraphInMemory> {
     let base: IriS = get_base_iri(rudof, base)?;
-    let rdf_format = format.try_into()?;
     let source_name = input.source_name();
+    if matches!(format, DataFormat::Html) {
+        let mut reader = input
+            .open_read(Some(format.mime_type()), "HTML data")
+            .map_err(|error| {
+                Box::new(DataError::DataSourceSpec {
+                    message: format!("Failed to open data source '{source_name}': {error}"),
+                })
+            })?;
+        let mut graph = OxigraphInMemory::empty();
+        let extraction = rudof.config.rdf_data().html_extraction();
+        merge_html(&mut graph, &mut reader, &source_name, &base, extraction)?;
+        return Ok(graph);
+    }
+    let rdf_format = format.try_into()?;
     let parse_error = |error: String| {
         Box::new(DataError::FailedParsingRdfData {
             source_name: source_name.clone(),

@@ -1,3 +1,5 @@
+#[cfg(feature = "pgschema")]
+use crate::config::PgConfig;
 use crate::config::{CommonConfig, LoggingConfig};
 #[cfg(feature = "dctap")]
 use dctap::TapConfig;
@@ -5,6 +7,7 @@ use rudof_config::{ConfigError, TomlConfig};
 #[cfg(not(target_family = "wasm"))]
 use rudof_config::{find_config_files_from, merge_tables, read_toml_table, system_config_file, user_config_file};
 use rudof_rdf::rdf_core::RdfDataConfig;
+use rudof_viz::VizConfig;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use shacl::validator::ShaclConfig;
@@ -67,6 +70,11 @@ pub struct RudofConfig {
     #[cfg(feature = "comparison")]
     #[serde(rename = "comparator")]
     pub(crate) comparator: ComparatorConfig,
+    #[serde(rename = "viz")]
+    pub(crate) viz: VizConfig,
+    #[cfg(feature = "pgschema")]
+    #[serde(rename = "pg")]
+    pub(crate) pg: PgConfig,
 }
 
 impl RudofConfig {
@@ -95,6 +103,9 @@ impl RudofConfig {
             shex2sparql: Self::default_shex2sparql_config(),
             #[cfg(feature = "comparison")]
             comparator: Self::default_comparator_config(),
+            viz: VizConfig::default(),
+            #[cfg(feature = "pgschema")]
+            pg: PgConfig::default(),
         };
         cfg.resolve();
         cfg
@@ -160,7 +171,7 @@ impl RudofConfig {
             toml::Value::Table(table)
                 .try_into()
                 .map_err(|e: toml::de::Error| ConfigError::Parse {
-                    location: "<merged config>".to_string(),
+                    location: "<merged config>".to_owned(),
                     error: e.to_string(),
                 })?;
         config.check_version()?;
@@ -168,85 +179,115 @@ impl RudofConfig {
         Ok(config)
     }
 
+    #[must_use]
     pub fn with_version(mut self, version: Option<Version>) -> Self {
         self.version = version;
         self
     }
 
+    #[must_use]
     pub fn with_common(mut self, cfg: CommonConfig) -> Self {
         self.common = cfg;
         self
     }
 
+    #[must_use]
     pub fn with_logging(mut self, cfg: LoggingConfig) -> Self {
         self.logging = cfg;
         self
     }
 
+    #[must_use]
     pub fn with_rdf_data(mut self, cfg: RdfDataConfig) -> Self {
         self.rdf_data = cfg;
         self
     }
 
+    #[must_use]
     pub fn with_shex(mut self, cfg: ShExConfig) -> Self {
         self.shex = cfg;
         self
     }
 
+    #[must_use]
     pub fn with_shex_validator(mut self, cfg: ValidatorConfig) -> Self {
         self.shex_validator = cfg;
         self
     }
 
+    #[must_use]
     pub fn with_shacl(mut self, cfg: ShaclConfig) -> Self {
         self.shacl = cfg;
         self
     }
 
     #[cfg(feature = "conversion")]
+    #[must_use]
     pub fn with_shex2uml(mut self, cfg: ShEx2UmlConfig) -> Self {
         self.shex2uml = cfg;
         self
     }
 
     #[cfg(feature = "conversion")]
+    #[must_use]
     pub fn with_shex2html(mut self, cfg: ShEx2HtmlConfig) -> Self {
         self.shex2html = cfg;
         self
     }
 
     #[cfg(feature = "conversion")]
+    #[must_use]
     pub fn with_shacl2shex(mut self, cfg: Shacl2ShExConfig) -> Self {
         self.shacl2shex = cfg;
         self
     }
 
     #[cfg(feature = "dctap")]
+    #[must_use]
     pub fn with_tap(mut self, cfg: TapConfig) -> Self {
         self.tap = cfg;
         self
     }
 
     #[cfg(feature = "conversion")]
+    #[must_use]
     pub fn with_tap2shex(mut self, cfg: Tap2ShExConfig) -> Self {
         self.tap2shex = cfg;
         self
     }
 
     #[cfg(feature = "conversion")]
+    #[must_use]
     pub fn with_shex2sparql(mut self, cfg: ShEx2SparqlConfig) -> Self {
         self.shex2sparql = cfg;
         self
     }
 
+    #[must_use]
     pub fn with_service(mut self, cfg: ServiceConfig) -> Self {
         self.service = cfg;
         self
     }
 
     #[cfg(feature = "comparison")]
+    #[must_use]
     pub fn with_comparator(mut self, cfg: ComparatorConfig) -> Self {
         self.comparator = cfg;
+        self
+    }
+
+    /// Sets the settings of the visualization engines (the `[viz]` table).
+    #[must_use]
+    pub fn with_viz(mut self, cfg: VizConfig) -> Self {
+        self.viz = cfg;
+        self
+    }
+
+    /// Sets the settings of property graphs (the `[pg]` table).
+    #[cfg(feature = "pgschema")]
+    #[must_use]
+    pub fn with_pg(mut self, cfg: PgConfig) -> Self {
+        self.pg = cfg;
         self
     }
 }
@@ -284,6 +325,11 @@ impl RudofConfig {
         &self.shacl
     }
 
+    #[cfg(feature = "pgschema")]
+    pub fn pg(&self) -> &PgConfig {
+        &self.pg
+    }
+
     #[cfg(feature = "conversion")]
     pub fn shex2uml(&self) -> &ShEx2UmlConfig {
         &self.shex2uml
@@ -317,6 +363,11 @@ impl RudofConfig {
     #[cfg(feature = "comparison")]
     pub fn comparator(&self) -> &ComparatorConfig {
         &self.comparator
+    }
+
+    /// The settings of the visualization engines (the `[viz]` table).
+    pub fn viz(&self) -> &VizConfig {
+        &self.viz
     }
 }
 
@@ -357,7 +408,6 @@ impl RudofConfig {
 }
 
 /// Serde stuff
-#[allow(dead_code)]
 #[rustfmt::skip]
 impl RudofConfig {
     #[inline] fn default_version() -> Option<Version> { Some(Self::current_version()) }
@@ -443,7 +493,7 @@ impl Default for RudofConfig {
 impl TomlConfig for RudofConfig {
     fn from_toml_str(s: &str) -> Result<Self, ConfigError> {
         let mut config: RudofConfig = toml::from_str(s).map_err(|e| ConfigError::Parse {
-            location: "<string>".to_string(),
+            location: "<string>".to_owned(),
             error: e.to_string(),
         })?;
         config.check_version()?;
@@ -460,9 +510,11 @@ impl FromStr for RudofConfig {
     }
 }
 
-#[cfg(all(test, not(target_family = "wasm")))]
+#[cfg(test)]
+#[cfg(not(target_family = "wasm"))]
 mod tests {
     use super::*;
+    use rudof_iri::IriS;
     use std::fs;
 
     #[test]
@@ -486,6 +538,29 @@ mod tests {
         assert_eq!(merged["base_iri"].as_str(), Some("http://nested/"));
 
         fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn reads_the_viz_table_and_its_d3_table() {
+        let cfg =
+            RudofConfig::from_str("[viz]\nlayout = \"radial\"\nspacing = 20\n\n[viz.d3]\nphysics = true\n").unwrap();
+        assert_eq!(cfg.viz().layout, rudof_viz::Layout::Radial);
+        assert_eq!(cfg.viz().spacing, Some(20));
+        assert_eq!(cfg.viz().d3.physics, Some(true));
+    }
+
+    #[test]
+    fn the_viz_table_round_trips_through_toml() {
+        let cfg =
+            RudofConfig::from_str("[viz]\nlayout = \"layered\"\nedges = \"spline\"\n\n[viz.d3]\nphysics = false\n")
+                .unwrap();
+        let again = RudofConfig::from_str(&cfg.to_toml_string().unwrap()).unwrap();
+        assert_eq!(again.viz(), cfg.viz());
+    }
+
+    #[test]
+    fn rejects_an_unknown_layout() {
+        assert!(RudofConfig::from_str("[viz]\nlayout = \"spiral\"\n").is_err());
     }
 
     #[test]
@@ -517,11 +592,11 @@ mod tests {
     fn resolve_propagates_common_base_to_sections() {
         let cfg = RudofConfig::from_str("base_iri = \"http://default/\"\n").unwrap();
         let base = Some("http://default/");
-        assert_eq!(cfg.rdf_data().base().map(|i| i.as_str()), base);
-        assert_eq!(cfg.shex().base().map(|i| i.as_str()), base);
-        assert_eq!(cfg.service().base().map(|i| i.as_str()), base);
+        assert_eq!(cfg.rdf_data().base().map(IriS::as_str), base);
+        assert_eq!(cfg.shex().base().map(IriS::as_str), base);
+        assert_eq!(cfg.service().base().map(IriS::as_str), base);
         #[cfg(feature = "conversion")]
-        assert_eq!(cfg.tap2shex().base_iri().map(|i| i.as_str()), base);
+        assert_eq!(cfg.tap2shex().base_iri().map(IriS::as_str), base);
     }
 
     #[test]
@@ -534,8 +609,8 @@ mod tests {
             "#,
         )
         .unwrap();
-        assert_eq!(cfg.rdf_data().base().map(|i| i.as_str()), Some("http://rdf-specific/"));
-        assert_eq!(cfg.shex().base().map(|i| i.as_str()), Some("http://common/"));
+        assert_eq!(cfg.rdf_data().base().map(IriS::as_str), Some("http://rdf-specific/"));
+        assert_eq!(cfg.shex().base().map(IriS::as_str), Some("http://common/"));
     }
 
     #[test]
@@ -605,6 +680,6 @@ mod tests {
             layered.shex_validator().max_steps(),
             defaults.shex_validator().max_steps()
         );
-        assert_eq!(layered.rdf_data().base().map(|i| i.as_str()), Some("http://layered/"));
+        assert_eq!(layered.rdf_data().base().map(IriS::as_str), Some("http://layered/"));
     }
 }

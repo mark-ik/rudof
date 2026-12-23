@@ -167,9 +167,7 @@ pub enum OxigraphInMemoryError {
     /// # Fields
     /// - `err`: The underlying IRI parsing error
     #[error(transparent)]
-    OxrdfIriParseError {
-        err: OxrdfIriParseError,
-    },
+    OxrdfIriParseError { err: OxrdfIriParseError },
 
     /// Error related to IRI string operations.
     ///

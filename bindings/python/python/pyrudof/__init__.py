@@ -29,6 +29,7 @@ from ._pyrudof import (
     PrefixesError,
     QueryError,
     RdfConfigError,
+    RulesError,
     ServiceError,
     ShExError,
     ShaclError,
@@ -62,6 +63,7 @@ from ._pyrudof import (
     ReaderMode,
     GraphDiff,
     GraphRelation,
+    HtmlExtraction,
     SubgraphMode,
     # --- formats: shex ---
     ShExFormat,
@@ -92,10 +94,14 @@ from ._pyrudof import (
     ResultConversionMode,
     ConversionFormat,
     ResultConversionFormat,
+    # --- formats: diagrams ---
+    VizEngine,
     # --- formats: service and rdf-config ---
     ServiceDescriptionFormat,
     RdfConfigFormat,
     ResultRdfConfigFormat,
+    RulesFormat,
+    InferenceStrategy,
     # --- generation ---
     DataGenerator,
     GeneratorConfig,
@@ -131,6 +137,7 @@ __all__ = [
     "PrefixesError",
     "QueryError",
     "RdfConfigError",
+    "RulesError",
     "ServiceError",
     "ShExError",
     "ShaclError",
@@ -164,6 +171,7 @@ __all__ = [
     "ReaderMode",
     "GraphDiff",
     "GraphRelation",
+    "HtmlExtraction",
     "SubgraphMode",
     # Formats: shex.
     "ShExFormat",
@@ -194,10 +202,14 @@ __all__ = [
     "ResultConversionMode",
     "ConversionFormat",
     "ResultConversionFormat",
+    # Formats: diagrams.
+    "VizEngine",
     # Formats: service and rdf-config.
     "ServiceDescriptionFormat",
     "RdfConfigFormat",
     "ResultRdfConfigFormat",
+    "RulesFormat",
+    "InferenceStrategy",
     # Generation.
     "DataGenerator",
     "GeneratorConfig",

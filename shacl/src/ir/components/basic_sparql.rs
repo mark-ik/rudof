@@ -37,6 +37,7 @@ impl BasicSparql {
         }
     }
 
+    #[must_use]
     pub fn with_invocation(mut self, invocation: SparqlInvocation) -> Self {
         self.invocation = Some(invocation);
         self
@@ -46,11 +47,13 @@ impl BasicSparql {
         self.invocation.as_ref()
     }
 
+    #[must_use]
     pub fn with_message(mut self, message: Option<MessageMap>) -> Self {
         self.message = message;
         self
     }
 
+    #[must_use]
     pub fn with_source(mut self, source: Object) -> Self {
         self.source = Some(source);
         self
@@ -60,11 +63,13 @@ impl BasicSparql {
         self.source.as_ref()
     }
 
+    #[must_use]
     pub fn with_deactivated(mut self, deactivated: Option<bool>) -> Self {
         self.deactivated = deactivated;
         self
     }
 
+    #[must_use]
     pub fn with_prefixes(mut self, prefixes: Option<PrefixMap>) -> Self {
         self.prefixes = prefixes;
         self

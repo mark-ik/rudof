@@ -1,7 +1,11 @@
 //! Renders a [`Diagram`] to [PlantUML](https://plantuml.com) syntax, and (off `wasm`) to an
 //! image by shelling out to `java -jar plantuml.jar`.
 
-use crate::model::{ClassSkin, Connector, ConnectorKind, Diagram, DiagramBox, Direction, LineType, Shape};
+use crate::config::{EdgeShape, VizConfig};
+use crate::model::{
+    ClassSkin, Connector, ConnectorKind, Diagram, DiagramBox, Direction, LineType, Nesting, Shape, TripleOutline,
+    TripleParts,
+};
 use crate::render::{DiagramRenderer, RenderError};
 use crate::style::{ArrowStyle, LineStyle, StyleRule};
 use std::io::Write;
@@ -18,6 +22,7 @@ use {
 pub struct PlantUmlBackend {
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
     plantuml_path: std::path::PathBuf,
+    config: VizConfig,
 }
 
 impl PlantUmlBackend {
@@ -26,7 +31,16 @@ impl PlantUmlBackend {
     pub fn new(plantuml_path: impl Into<std::path::PathBuf>) -> Self {
         PlantUmlBackend {
             plantuml_path: plantuml_path.into(),
+            config: VizConfig::default(),
         }
+    }
+
+    /// Sets the shape of the edges, the direction and the spacing of the diagrams. PlantUML
+    /// always uses a layered layout, so it ignores the layout of `config`.
+    #[must_use]
+    pub fn with_config(mut self, config: VizConfig) -> Self {
+        self.config = config;
+        self
     }
 }
 
@@ -41,11 +55,19 @@ impl Default for PlantUmlBackend {
 impl DiagramRenderer for PlantUmlBackend {
     fn render<W: Write>(&self, diagram: &Diagram, writer: &mut W) -> Result<(), RenderError> {
         writeln!(writer, "@startuml")?;
-        write_preamble(writer, diagram)?;
+        write_preamble(writer, diagram, &self.config)?;
         write_style_sheet(writer, diagram)?;
 
-        for b in diagram.boxes() {
-            write_box(writer, b)?;
+        let nesting = diagram.nesting();
+        for b in diagram.top_level_boxes(&nesting) {
+            write_box(writer, diagram, &nesting, b)?;
+        }
+        // A flat triple box sits between its subject and its object.
+        for b in diagram.boxes().filter(|b| nesting.is_flat(b.id())) {
+            if let Some(parts) = b.triple_parts() {
+                writeln!(writer, "{} .. {}", parts.subject(), b.id())?;
+                writeln!(writer, "{} ..> {}", b.id(), parts.object())?;
+            }
         }
         for c in diagram.connectors() {
             write_connector(writer, c)?;
@@ -56,20 +78,31 @@ impl DiagramRenderer for PlantUmlBackend {
     }
 }
 
-fn write_preamble<W: Write>(writer: &mut W, diagram: &Diagram) -> Result<(), RenderError> {
+fn write_preamble<W: Write>(writer: &mut W, diagram: &Diagram, config: &VizConfig) -> Result<(), RenderError> {
     if diagram.hide_empty_members() {
         writeln!(writer, "hide empty members")?;
     }
-    if let Some(direction) = diagram.direction() {
+    if let Some(direction) = config.direction.or(diagram.direction()) {
         match direction {
             Direction::LeftToRight => writeln!(writer, "left to right direction")?,
             Direction::TopToBottom => writeln!(writer, "top to bottom direction")?,
         }
     }
-    match diagram.line_type() {
+    // PlantUML only knows these two line types. The others keep its default splines.
+    let line_type = match config.edges {
+        Some(EdgeShape::Orthogonal) => LineType::Orthogonal,
+        Some(EdgeShape::Polyline) => LineType::Polyline,
+        Some(EdgeShape::Straight | EdgeShape::Curved | EdgeShape::Spline) => LineType::Default,
+        None => diagram.line_type(),
+    };
+    match line_type {
         LineType::Orthogonal => writeln!(writer, "skinparam linetype ortho")?,
         LineType::Polyline => writeln!(writer, "skinparam linetype polyline")?,
         LineType::Default => {},
+    }
+    if let Some(spacing) = config.spacing {
+        writeln!(writer, "skinparam nodesep {spacing}")?;
+        writeln!(writer, "skinparam ranksep {}", spacing * 3 / 2)?;
     }
     if diagram.hide_circles() {
         writeln!(writer, "hide circles")?;
@@ -110,11 +143,21 @@ fn write_style_rule<W: Write>(writer: &mut W, rule: &StyleRule) -> Result<(), Re
     if let Some(c) = rule.background_color() {
         writeln!(writer, "BackGroundColor {}", c.name())?;
     }
-    if let Some(t) = rule.line_thickness() {
+    // PlantUML has no bold outline, so a bold rule doubles the thickness.
+    let thickness = match (rule.line_thickness(), rule.line_style()) {
+        (t, Some(LineStyle::Bold)) => Some(t.unwrap_or(1).max(1) * 2),
+        (t, _) => t,
+    };
+    if let Some(t) = thickness {
         writeln!(writer, "LineThickness {t}")?;
     }
     if let Some(c) = rule.line_color() {
         writeln!(writer, "LineColor {}", c.name())?;
+    }
+    match rule.line_style() {
+        Some(LineStyle::Dashed) => writeln!(writer, "LineStyle 5-5")?,
+        Some(LineStyle::Dotted) => writeln!(writer, "LineStyle 1-3")?,
+        Some(LineStyle::Normal | LineStyle::Bold) | None => {},
     }
     if let Some(r) = rule.round_corner() {
         writeln!(writer, "RoundCorner {r}")?;
@@ -123,14 +166,60 @@ fn write_style_rule<W: Write>(writer: &mut W, rule: &StyleRule) -> Result<(), Re
     Ok(())
 }
 
-fn write_box<W: Write>(writer: &mut W, b: &DiagramBox) -> Result<(), RenderError> {
+/// The predicate of a triple box, with its link.
+fn predicate_text(parts: &TripleParts) -> String {
+    match parts.predicate_href() {
+        Some(href) => format!("[[{href} {}]]", parts.predicate()),
+        None => parts.predicate().to_owned(),
+    }
+}
+
+fn write_box<W: Write>(
+    writer: &mut W,
+    diagram: &Diagram,
+    nesting: &Nesting,
+    b: &DiagramBox,
+) -> Result<(), RenderError> {
+    let stereotype = b.stereotype().map(|s| format!(" <<{s}>>")).unwrap_or_default();
     let keyword = match b.shape() {
         Shape::Rectangle => "rectangle",
         Shape::Cloud => "cloud",
         Shape::Class => "class",
+        Shape::Triple => match b.triple_parts().map(TripleParts::outline).unwrap_or_default() {
+            TripleOutline::Rectangle => "rectangle",
+            TripleOutline::Cloud => "cloud",
+        },
     };
-    let stereotype = b.stereotype().map(|s| format!(" <<{s}>>")).unwrap_or_default();
     match b.shape() {
+        Shape::Triple if nesting.is_flat(b.id()) => {
+            if let Some(parts) = b.triple_parts() {
+                writeln!(
+                    writer,
+                    "{keyword} \"{}\"{stereotype} as {}",
+                    predicate_text(parts),
+                    b.id()
+                )?;
+            }
+        },
+        Shape::Triple => {
+            // A container with the subject, the object and a horizontal arrow between them.
+            writeln!(writer, "{keyword} \" \"{stereotype} as {} {{", b.id())?;
+            if let Some(parts) = b.triple_parts() {
+                for part in [parts.subject(), parts.object()] {
+                    if let Some(inner) = diagram.get_box(part) {
+                        write_box(writer, diagram, nesting, inner)?;
+                    }
+                }
+                writeln!(
+                    writer,
+                    "{} -> {} : {}",
+                    parts.subject(),
+                    parts.object(),
+                    predicate_text(parts)
+                )?;
+            }
+            writeln!(writer, "}}")?;
+        },
         Shape::Class => {
             let href = b.href().map(|h| format!(" [[{h} {}]]", b.title())).unwrap_or_default();
             writeln!(writer, "{keyword} \"{}\" as {}{stereotype}{href} {{", b.title(), b.id())?;
@@ -143,7 +232,7 @@ fn write_box<W: Write>(writer: &mut W, b: &DiagramBox) -> Result<(), RenderError
         Shape::Rectangle | Shape::Cloud => {
             let display = match b.href() {
                 Some(href) => format!("[[{href} {}]]", b.title()),
-                None => b.title().to_string(),
+                None => b.title().to_owned(),
             };
             writeln!(writer, "{keyword} \"{display}\"{stereotype} as {}", b.id())?;
         },
@@ -157,19 +246,23 @@ fn write_connector<W: Write>(writer: &mut W, c: &Connector) -> Result<(), Render
             writeln!(writer, "{} -|> {}", c.source(), c.target())?;
         },
         ConnectorKind::Association => {
-            let label = c.label().unwrap_or("");
+            let label = c
+                .label()
+                .filter(|label| !label.is_empty())
+                .map(|label| format!(" : {label}"))
+                .unwrap_or_default();
             if let Some(decoration) = c.target_decoration() {
-                writeln!(writer, "{} --> \"{decoration}\" {} : {label}", c.source(), c.target())?;
+                writeln!(writer, "{} --> \"{decoration}\" {}{label}", c.source(), c.target())?;
             } else if let Some(style) = c.style() {
                 writeln!(
                     writer,
-                    "{}-->{} {} : {label}",
+                    "{}-->{} {}{label}",
                     c.source(),
                     c.target(),
                     arrow_style_plantuml(style)
                 )?;
             } else {
-                writeln!(writer, "{} --> {} : {label}", c.source(), c.target())?;
+                writeln!(writer, "{} --> {}{label}", c.source(), c.target())?;
             }
         },
     }
@@ -200,8 +293,8 @@ impl ExternalToolRenderer for PlantUmlBackend {
         if !self.plantuml_path.exists() {
             return Err(RenderError::ExternalResourceMissing {
                 path: self.plantuml_path.display().to_string(),
-                error: "file does not exist".to_string(),
-                env_var: "PLANTUML".to_string(),
+                error: "file does not exist".to_owned(),
+                env_var: "PLANTUML".to_owned(),
             });
         }
         check_java_installed()?;
@@ -238,14 +331,14 @@ fn check_java_installed() -> Result<(), RenderError> {
         .arg("-version")
         .output()
         .map_err(|e| RenderError::ExternalToolUnavailable {
-            tool: "java".to_string(),
+            tool: "java".to_owned(),
             error: e.to_string(),
         })?;
     if output.status.success() {
         Ok(())
     } else {
         Err(RenderError::ExternalToolUnavailable {
-            tool: "java".to_string(),
+            tool: "java".to_owned(),
             error: String::from_utf8_lossy(&output.stderr).to_string(),
         })
     }
@@ -256,7 +349,7 @@ fn check_plantuml_jar(path: &Path) -> Result<(), RenderError> {
     let mut command = Command::new("java");
     command.args(["-jar", &path.display().to_string(), "-version"]);
     let output = command.output().map_err(|e| RenderError::ExternalToolUnavailable {
-        tool: "java -jar plantuml.jar -version".to_string(),
+        tool: "java -jar plantuml.jar -version".to_owned(),
         error: e.to_string(),
     })?;
     if output.status.success() {
@@ -265,7 +358,7 @@ fn check_plantuml_jar(path: &Path) -> Result<(), RenderError> {
         Err(RenderError::ExternalResourceMissing {
             path: path.display().to_string(),
             error: String::from_utf8_lossy(&output.stderr).to_string(),
-            env_var: "PLANTUML".to_string(),
+            env_var: "PLANTUML".to_owned(),
         })
     }
 }
@@ -273,6 +366,8 @@ fn check_plantuml_jar(path: &Path) -> Result<(), RenderError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backends::fixtures::{nested_triple_diagram, shared_subject_diagram};
+    use crate::config::{EdgeShape, VizConfig};
     use crate::model::{BoxId, ClassSkin, Connector, ConnectorKind, Diagram, DiagramBox, Shape};
     use crate::style::{ArrowStyle, Color, LineStyle, StyleRule, StyleSheet};
 
@@ -329,6 +424,18 @@ mod tests {
     }
 
     #[test]
+    fn an_edge_without_a_label_has_no_colon() {
+        // PlantUML rejects a colon that is not followed by a label.
+        let mut diagram = Diagram::new();
+        diagram.add_box(DiagramBox::new(BoxId::new(0), Shape::Rectangle, "A"));
+        diagram.add_box(DiagramBox::new(BoxId::new(1), Shape::Rectangle, "B"));
+        diagram.add_connector(Connector::new(BoxId::new(0), BoxId::new(1), ConnectorKind::Association));
+
+        let text = render_to_string(&diagram);
+        assert!(text.contains("0 --> 1\n"), "{text}");
+    }
+
+    #[test]
     fn renders_an_edge_with_an_arrow_style_and_no_target_decoration() {
         let mut diagram = Diagram::new();
         diagram.add_box(DiagramBox::new(BoxId::new(0), Shape::Cloud, " "));
@@ -351,7 +458,7 @@ mod tests {
         let mut diagram = Diagram::new()
             .with_hide_empty_members(true)
             .with_hide_circles(true)
-            .with_direction(crate::model::Direction::TopToBottom)
+            .with_direction(Direction::TopToBottom)
             .with_shadowing(true)
             .with_class_skin(ClassSkin {
                 border_color: Color::Black,
@@ -361,7 +468,7 @@ mod tests {
         diagram.add_box(
             DiagramBox::new(BoxId::new(0), Shape::Class, ":Person")
                 .with_stereotype("(S,#FF7700)")
-                .with_compartments(vec![":name xsd:string".to_string()]),
+                .with_compartments(vec![":name xsd:string".to_owned()]),
         );
         diagram.add_box(DiagramBox::new(BoxId::new(1), Shape::Class, ":Company").with_stereotype("(S,#FF7700)"));
         diagram.add_connector(
@@ -397,6 +504,55 @@ mod tests {
         assert!(text.contains("0 -|> 1"));
     }
 
+    #[test]
+    fn renders_a_triple_box_as_a_container_with_its_subject_and_object() {
+        let text = render_to_string(&nested_triple_diagram());
+        let expected = "rectangle \" \" <<asserted>> as 5 {
+rectangle \":alice\" as 1
+cloud \" \" <<non_asserted>> as 4 {
+rectangle \":bob\" as 2
+rectangle \"23\" as 3
+2 -> 3 : :age
+}
+1 -> 4 : [[http://example.org/knows :knows]]
+}
+";
+        assert!(text.contains(expected), "{text}");
+        // The boxes inside a triple box are written once.
+        assert_eq!(text.matches("as 2\n").count(), 1, "{text}");
+        assert!(text.contains("0 --> 5 : reifies"), "{text}");
+    }
+
+    #[test]
+    fn a_shared_box_is_written_once_and_the_second_triple_box_is_flat() {
+        let text = render_to_string(&shared_subject_diagram());
+        assert_eq!(text.matches("\":timbl\" as 0\n").count(), 1, "{text}");
+        let nested = "rectangle \" \" <<asserted>> as 3 {
+rectangle \":timbl\" as 0
+rectangle \":CERN\" as 1
+0 -> 1 : :employer
+}
+";
+        assert!(text.contains(nested), "{text}");
+        // The flat triple box shows the predicate, and dashed lines join it to its parts.
+        assert!(
+            text.contains("cloud \"[[http://example.org/award :award]]\" <<non_asserted>> as 4\n"),
+            "{text}"
+        );
+        assert!(text.contains("0 .. 4\n"), "{text}");
+        assert!(text.contains("4 ..> 2\n"), "{text}");
+        assert!(text.contains("5 --> 4 : reifies"), "{text}");
+    }
+
+    #[test]
+    fn renders_the_line_style_of_a_style_rule() {
+        let text = render_to_string(&nested_triple_diagram());
+        assert!(
+            text.contains(".non_asserted {\nLineColor Blue\nLineStyle 5-5\n}"),
+            "{text}"
+        );
+    }
+
     #[cfg(not(target_family = "wasm"))]
     #[test]
     fn build_command_reports_missing_jar_without_needing_java() {
@@ -404,5 +560,73 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         let result = backend.build_command(&tmp.path().join("diagram.src"), tmp.path(), ImageFormat::Svg);
         assert!(matches!(result, Err(RenderError::ExternalResourceMissing { .. })));
+    }
+
+    fn render_with(config: VizConfig, diagram: &Diagram) -> String {
+        let mut out = Vec::new();
+        PlantUmlBackend::default()
+            .with_config(config)
+            .render(diagram, &mut out)
+            .unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    fn two_boxes() -> Diagram {
+        let mut diagram = Diagram::new();
+        diagram.add_box(DiagramBox::new(BoxId::new(0), Shape::Class, ":A"));
+        diagram.add_box(DiagramBox::new(BoxId::new(1), Shape::Class, ":B"));
+        diagram
+            .add_connector(Connector::new(BoxId::new(0), BoxId::new(1), ConnectorKind::Association).with_label(":p"));
+        diagram
+    }
+
+    #[test]
+    fn the_default_config_changes_nothing() {
+        let diagram = two_boxes().with_direction(Direction::TopToBottom);
+        assert_eq!(render_with(VizConfig::default(), &diagram), render_to_string(&diagram));
+    }
+
+    #[test]
+    fn the_config_sets_the_direction() {
+        let config = VizConfig {
+            direction: Some(Direction::LeftToRight),
+            ..VizConfig::default()
+        };
+        let text = render_with(config, &two_boxes().with_direction(Direction::TopToBottom));
+        assert!(text.contains("left to right direction"), "{text}");
+        assert!(!text.contains("top to bottom direction"), "{text}");
+    }
+
+    #[test]
+    fn the_config_sets_the_line_type() {
+        for (edges, expected) in [
+            (EdgeShape::Orthogonal, Some("skinparam linetype ortho")),
+            (EdgeShape::Polyline, Some("skinparam linetype polyline")),
+            (EdgeShape::Spline, None),
+            (EdgeShape::Curved, None),
+            (EdgeShape::Straight, None),
+        ] {
+            let config = VizConfig {
+                edges: Some(edges),
+                ..VizConfig::default()
+            };
+            // The config wins over the line type of the diagram.
+            let text = render_with(config, &two_boxes().with_line_type(LineType::Orthogonal));
+            match expected {
+                Some(line) => assert!(text.contains(line), "{edges}: {text}"),
+                None => assert!(!text.contains("skinparam linetype"), "{edges}: {text}"),
+            }
+        }
+    }
+
+    #[test]
+    fn the_config_sets_the_spacing() {
+        let config = VizConfig {
+            spacing: Some(40),
+            ..VizConfig::default()
+        };
+        let text = render_with(config, &two_boxes());
+        assert!(text.contains("skinparam nodesep 40"), "{text}");
+        assert!(text.contains("skinparam ranksep 60"), "{text}");
     }
 }

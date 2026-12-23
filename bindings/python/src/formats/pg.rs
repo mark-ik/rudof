@@ -8,6 +8,14 @@ pyenum! {
     "PgSchemaFormat": PyPgSchemaFormat => PgSchemaFormat, default = PgSchemaC, from_str {
         /// PgSchemaC - compact property graph schema syntax.
         PgSchemaC => PgSchemaC,
+        /// PlantUML - text of a class diagram of the schema. Output only.
+        PlantUML  => PlantUML,
+        /// SVG - image of a class diagram of the schema. Output only.
+        Svg       => Svg,
+        /// PNG - image of a class diagram of the schema. Output only.
+        Png       => Png,
+        /// HTML - interactive page with a class diagram of the schema. Output only.
+        Html      => Html,
     }
 }
 
@@ -76,7 +84,7 @@ impl PyDbEngine {
 
     fn __str__(&self) -> String {
         match self {
-            PyDbEngine::Lbug => "Lbug".to_string(),
+            PyDbEngine::Lbug => "Lbug".to_owned(),
         }
     }
 
@@ -132,8 +140,8 @@ impl From<&PgSchemaResultAssociation> for PyPgSchemaValidationEntry {
         let details = association
             .details
             .as_ref()
-            .map_left(|errors| join_details(errors.iter().map(|e| e.to_string())))
-            .map_right(|evidences| join_details(evidences.iter().map(|e| e.to_string())))
+            .map_left(|errors| join_details(errors.iter().map(ToString::to_string)))
+            .map_right(|evidences| join_details(evidences.iter().map(ToString::to_string)))
             .into_inner();
         PyPgSchemaValidationEntry {
             node_id: association.node_id.clone(),

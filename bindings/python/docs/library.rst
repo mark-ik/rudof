@@ -64,6 +64,7 @@ ShEx
 .. automethod:: Rudof.read_shex
 .. automethod:: Rudof.check_shex
 .. automethod:: Rudof.serialize_current_shex
+.. automethod:: Rudof.evaluate_shex_path
 .. automethod:: Rudof.compile_shex_to_file
 .. automethod:: Rudof.read_shex_precompiled
 .. automethod:: Rudof.validate_shex
@@ -132,6 +133,14 @@ Materialization
 
 .. automethod:: Rudof.read_map_state
 .. automethod:: Rudof.materialize
+
+Rules and inference
+~~~~~~~~~~~~~~~~~~~
+
+.. automethod:: Rudof.read_rules
+.. automethod:: Rudof.infer
+.. automethod:: Rudof.infer_shacl
+.. automethod:: Rudof.reset_rules
 
 Prefixes
 ~~~~~~~~
@@ -227,6 +236,9 @@ would miss.
    :show-inheritance:
 
 .. autoexception:: MaterializeError
+   :show-inheritance:
+
+.. autoexception:: RulesError
    :show-inheritance:
 
 .. autoexception:: NodeInspectionError
@@ -387,6 +399,14 @@ RDF data
    :members:
    :undoc-members:
 
+.. autoclass:: HtmlExtraction
+   :members:
+   :undoc-members:
+
+.. autoclass:: VizEngine
+   :members:
+   :undoc-members:
+
 ShEx
 ~~~~
 
@@ -430,6 +450,17 @@ SHACL
    :undoc-members:
 
 .. autoclass:: ShapesGraphSource
+   :members:
+   :undoc-members:
+
+Rules
+~~~~~
+
+.. autoclass:: RulesFormat
+   :members:
+   :undoc-members:
+
+.. autoclass:: InferenceStrategy
    :members:
    :undoc-members:
 

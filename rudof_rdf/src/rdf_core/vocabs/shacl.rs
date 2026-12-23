@@ -36,6 +36,7 @@ vocab_term!(ShaclVocab, SH_SCHEMA, "Schema");
 vocab_term!(ShaclVocab, SH_SHAPE, "Shape");
 vocab_term!(ShaclVocab, SH_NODE_SHAPE, "NodeShape");
 vocab_term!(ShaclVocab, SH_PROPERTY_SHAPE, "PropertyShape");
+vocab_term!(ShaclVocab, SH_SHAPE_CLASS, "ShapeClass"); // SHACL 1.2
 
 // Validation
 vocab_term!(ShaclVocab, SH_VALIDATION_REPORT, "ValidationReport");
@@ -113,21 +114,27 @@ vocab_term!(
 );
 vocab_term!(ShaclVocab, SH_REIFICATION_REQUIRED, "reificationRequired"); // SHACL 1.2
 vocab_term!(ShaclVocab, SH_REIFIER_SHAPE, "reifierShape"); // SHACL 1.2
+vocab_term!(ShaclVocab, SH_NODE_BY_EXPRESSION, "nodeByExpression"); // SHACL 1.2
 
-// TODO - For node expressions, do not delete
-// vocab_term!(ShaclVocab, SH_DEFAULT_VALUE, "defaultValue");
-// vocab_term!(ShaclVocab, SH_VALUES, "values");
+// Node expression based
+vocab_term!(ShaclVocab, SH_EXPRESSION, "expression"); // SHACL 1.2
+
+// Value nodes of property shapes, from node expressions
+vocab_term!(ShaclVocab, SH_DEFAULT_VALUE, "defaultValue"); // SHACL 1.2
+vocab_term!(ShaclVocab, SH_VALUES, "values"); // SHACL 1.2
 
 // Targets
 vocab_term!(ShaclVocab, SH_TARGET_NODE, "targetNode");
 vocab_term!(ShaclVocab, SH_TARGET_CLASS, "targetClass");
 vocab_term!(ShaclVocab, SH_TARGET_SUBJECTS_OF, "targetSubjectsOf");
 vocab_term!(ShaclVocab, SH_TARGET_OBJECTS_OF, "targetObjectsOf");
+vocab_term!(ShaclVocab, SH_TARGET_WHERE, "targetWhere");
 
 // SPARQL
 vocab_term!(ShaclVocab, SH_SOURCE_CONSTRAINT, "sourceConstraint");
 vocab_term!(ShaclVocab, SH_SPARQL, "sparql");
 vocab_term!(ShaclVocab, SH_SELECT, "select");
+vocab_term!(ShaclVocab, SH_SPARQL_EXPR, "sparqlExpr"); // SHACL 1.2 SPARQL
 vocab_term!(ShaclVocab, SH_PREFIXES, "prefixes");
 vocab_term!(ShaclVocab, SH_PREFIX, "prefix");
 vocab_term!(ShaclVocab, SH_DECLARE, "declare");
@@ -284,6 +291,16 @@ vocab_term!(
     ShaclVocab,
     SH_REIFIER_SHAPE_CONSTRAINT_COMPONENT,
     "ReifierShapeConstraintComponent"
+); // SHACL 1.2
+vocab_term!(
+    ShaclVocab,
+    SH_NODE_BY_EXPRESSION_CONSTRAINT_COMPONENT,
+    "NodeByExpressionConstraintComponent"
+); // SHACL 1.2
+vocab_term!(
+    ShaclVocab,
+    SH_EXPRESSION_CONSTRAINT_COMPONENT,
+    "ExpressionConstraintComponent"
 ); // SHACL 1.2
 
 vocab_term!(ShaclVocab, SH_SOURCE_CONSTRAINT_COMPONENT, "sourceConstraintComponent");

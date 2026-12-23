@@ -3,6 +3,9 @@ use crate::errors::DataError;
 use rudof_generate::config::OutputFormat;
 use rudof_iri::MimeType;
 use rudof_rdf::{rdf_core::RDFFormat, rdf_impl::ReaderMode};
+
+/// The kinds of RDF that rudof extracts from HTML data: microdata, RDFa, JSON-LD, or any.
+pub use rudof_rdf::rdf_core::HtmlExtraction;
 use rudof_viz::ImageFormat;
 use std::{
     fmt::{Display, Formatter},
@@ -31,6 +34,8 @@ pub enum DataFormat {
     JsonLd,
     /// Property Graph format - represents data as nodes and edges (non-RDF)
     Pg,
+    /// HTML - rudof extracts the RDF of its microdata, RDFa and JSON-LD script elements
+    Html,
 }
 
 /// Data parser mode for validation and error handling during data reading.
@@ -78,6 +83,8 @@ pub enum ResultDataFormat {
     Svg,
     /// PNG - Portable Network Graphics image format for visual output
     Png,
+    /// HTML - an interactive diagram, drawn with D3, Cytoscape.js or JointJS
+    Html,
 }
 
 // ============================================================================
@@ -96,7 +103,7 @@ impl TryFrom<DataFormat> for RDFFormat {
             DataFormat::N3 => Ok(RDFFormat::N3),
             DataFormat::NQuads => Ok(RDFFormat::NQuads),
             DataFormat::JsonLd => Ok(RDFFormat::JsonLd),
-            DataFormat::Pg => Err(Box::new(DataError::NonRdfFormat {
+            DataFormat::Pg | DataFormat::Html => Err(Box::new(DataError::NonRdfFormat {
                 format: value.to_string(),
             })),
         }
@@ -148,8 +155,9 @@ impl FromStr for DataFormat {
             "nquads" => Ok(DataFormat::NQuads),
             "jsonld" => Ok(DataFormat::JsonLd),
             "pg" => Ok(DataFormat::Pg),
+            "html" => Ok(DataFormat::Html),
             other => Err(DataError::UnsupportedDataFormat {
-                format: other.to_string(),
+                format: other.to_owned(),
             }),
         }
     }
@@ -166,6 +174,7 @@ impl Display for DataFormat {
             DataFormat::NQuads => write!(dest, "nquads"),
             DataFormat::JsonLd => write!(dest, "jsonld"),
             DataFormat::Pg => write!(dest, "pg"),
+            DataFormat::Html => write!(dest, "html"),
         }
     }
 }
@@ -181,6 +190,7 @@ impl MimeType for DataFormat {
             DataFormat::NQuads => "application/n-quads",
             DataFormat::JsonLd => "application/ld+json",
             DataFormat::Pg => "application/pg",
+            DataFormat::Html => "text/html",
         }
     }
 }
@@ -207,6 +217,7 @@ impl DataFormat {
             "text/n3" | "text/rdf+n3" => Some(DataFormat::N3),
             "application/n-quads" => Some(DataFormat::NQuads),
             "application/ld+json" | "application/json" => Some(DataFormat::JsonLd),
+            "text/html" | "application/xhtml+xml" => Some(DataFormat::Html),
             _ => None,
         }
     }
@@ -238,9 +249,7 @@ impl FromStr for DataReaderMode {
         match s.to_lowercase().as_str() {
             "strict" => Ok(DataReaderMode::Strict),
             "lax" => Ok(DataReaderMode::Lax),
-            other => Err(DataError::UnsupportedReaderMode {
-                mode: other.to_string(),
-            }),
+            other => Err(DataError::UnsupportedReaderMode { mode: other.to_owned() }),
         }
     }
 }
@@ -261,6 +270,10 @@ impl Display for DataReaderMode {
 impl ResultDataFormat {
     pub fn is_image_visualization_format(&self) -> bool {
         matches!(self, ResultDataFormat::Svg | ResultDataFormat::Png)
+    }
+
+    pub fn is_interactive_visualization_format(&self) -> bool {
+        matches!(self, ResultDataFormat::Html)
     }
 
     pub fn is_rdf_format(&self) -> bool {
@@ -295,7 +308,8 @@ impl FromStr for ResultDataFormat {
             "plantuml" => Ok(ResultDataFormat::PlantUML),
             "svg" => Ok(ResultDataFormat::Svg),
             "png" => Ok(ResultDataFormat::Png),
-            _ => Err(DataError::UnsupportedResultDataFormat { format: s.to_string() }),
+            "html" => Ok(ResultDataFormat::Html),
+            _ => Err(DataError::UnsupportedResultDataFormat { format: s.to_owned() }),
         }
     }
 }
@@ -315,6 +329,7 @@ impl Display for ResultDataFormat {
             ResultDataFormat::PlantUML => write!(dest, "plantuml"),
             ResultDataFormat::Svg => write!(dest, "svg"),
             ResultDataFormat::Png => write!(dest, "png"),
+            ResultDataFormat::Html => write!(dest, "html"),
         }
     }
 }
@@ -330,8 +345,7 @@ impl TryFrom<ResultDataFormat> for RDFFormat {
             ResultDataFormat::TriG => Ok(RDFFormat::TriG),
             ResultDataFormat::N3 => Ok(RDFFormat::N3),
             ResultDataFormat::NQuads => Ok(RDFFormat::NQuads),
-            ResultDataFormat::JsonLd => Ok(RDFFormat::JsonLd),
-            ResultDataFormat::Json => Ok(RDFFormat::JsonLd),
+            ResultDataFormat::JsonLd | ResultDataFormat::Json => Ok(RDFFormat::JsonLd),
             _ => Err(Box::new(DataError::NonRdfFormat {
                 format: value.to_string(),
             })),

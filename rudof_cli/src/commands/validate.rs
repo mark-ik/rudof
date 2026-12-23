@@ -44,6 +44,7 @@ impl ValidateCommand {
             base_data: self.args.base_data.clone(),
             reader_mode: self.args.reader_mode,
             result_format: self.args.result_format.into(),
+            details_layout: self.args.details_layout,
             map_state: self.args.map_state.clone(),
             max_steps: self.args.max_steps,
             strategy: crate::cli::wrappers::EndpointStrategyCli::Sparql,
@@ -52,8 +53,12 @@ impl ValidateCommand {
             list_external_resolvers: false,
             show_intermediate_results: self.args.show_intermediate_results,
             statistics: self.args.statistics,
-            validated_graph: self.args.validated_graph.clone(),
-            validated_graph_format: self.args.validated_graph_format,
+            visited: self.args.visited.clone(),
+            visited_format: self.args.visited_format,
+            valid: self.args.valid.clone(),
+            valid_format: self.args.valid_format,
+            invalid: self.args.invalid.clone(),
+            invalid_format: self.args.invalid_format,
             common: self.args.common.clone(),
         })
     }
@@ -77,8 +82,12 @@ impl ValidateCommand {
             recursion_semantics: self.args.recursion_semantics,
             fetch_strategy: None,
             statistics: self.args.statistics,
-            validated_graph: self.args.validated_graph.clone(),
-            validated_graph_format: self.args.validated_graph_format,
+            visited: self.args.visited.clone(),
+            visited_format: self.args.visited_format,
+            valid: self.args.valid.clone(),
+            valid_format: self.args.valid_format,
+            invalid: self.args.invalid.clone(),
+            invalid_format: self.args.invalid_format,
             common: self.args.common.clone(),
         })
     }

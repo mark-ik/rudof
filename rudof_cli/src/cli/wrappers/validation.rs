@@ -4,7 +4,8 @@ use anyhow::{Result as AnyhowResult, bail};
 use clap::ValueEnum;
 use rudof_lib::formats::{
     ResultPgSchemaValidationFormat, ResultShExValidationFormat, ResultShaclValidationFormat, ResultValidationFormat,
-    ShExValidationSortByMode, ShaclValidationMode, ShaclValidationSortByMode, ValidationMode, ValidationSortByMode,
+    ShExDetailsLayout, ShExValidationSortByMode, ShaclValidationMode, ShaclValidationSortByMode, ValidationMode,
+    ValidationSortByMode,
 };
 use std::fmt::{Display, Formatter, Result};
 
@@ -97,6 +98,15 @@ cli_wrapper!(
 );
 
 cli_wrapper!(
+    ShExDetailsLayoutCli,
+    ShExDetailsLayout,
+    {
+        Below,
+        Table
+    }
+);
+
+cli_wrapper!(
     ResultShExValidationFormatCli,
     ResultShExValidationFormat,
     {
@@ -179,14 +189,14 @@ impl TryFrom<ShExFormatCli> for ShaclFormatCli {
             ShExFormatCli::TriG => Ok(ShaclFormatCli::TriG),
             ShExFormatCli::N3 => Ok(ShaclFormatCli::N3),
             ShExFormatCli::NQuads => Ok(ShaclFormatCli::NQuads),
-            ShExFormatCli::JsonLd => Ok(ShaclFormatCli::JsonLd),
+            ShExFormatCli::JsonLd | ShExFormatCli::Json => Ok(ShaclFormatCli::JsonLd),
             ShExFormatCli::Simple => bail!("Validation using SHACL mode doesn't support Simple format"),
             ShExFormatCli::ShExC => bail!("Validation using SHACL mode doesn't support ShExC format"),
             ShExFormatCli::ShExJ => bail!("Validation using SHACL mode doesn't support ShExJ format"),
-            ShExFormatCli::Json => Ok(ShaclFormatCli::JsonLd),
             ShExFormatCli::PlantUML => bail!("Validation using SHACL mode doesn't support PlantUML format"),
             ShExFormatCli::Svg => bail!("Validation using SHACL mode doesn't support Svg format"),
             ShExFormatCli::Png => bail!("Validation using SHACL mode doesn't support Png format"),
+            ShExFormatCli::Html => bail!("Validation using SHACL mode doesn't support Html format"),
             ShExFormatCli::Binary => bail!("Validation using SHACL mode doesn't support Binary format"),
         }
     }
