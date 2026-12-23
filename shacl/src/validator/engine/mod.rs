@@ -29,6 +29,7 @@ use rudof_rdf::rdf_core::query::{QueryRDF, QuerySolutions};
 #[cfg(feature = "sparql-constraints")]
 pub use sparql::SparqlEngine;
 pub use validate::Validate;
+pub(crate) use validate::active_focus_nodes;
 
 pub trait Engine<S: NeighsRDF>: Send {
     /// Pre-builds internal indexes from the data graph for faster target resolution
@@ -182,6 +183,8 @@ pub struct NodeExprState {
     /// Whether each shape, or constraint of a shape, whose `sh:deactivated` does not read the focus
     /// node is deactivated.
     pub(crate) deactivated: HashMap<(ShapeLabelIdx, Option<ConstraintIdx>), bool>,
+    /// The target nodes of each shape with a property that has derived values, `None` while they are found.
+    pub(crate) targets: HashMap<ShapeLabelIdx, Option<Arc<HashSet<Object>>>>,
     /// The shapes that the data graph names with `sh:shape`, once they are looked up.
     pub(crate) named_shapes: Option<Arc<HashSet<Object>>>,
     /// The target nodes of each shape by their values for the properties of a `sh:uniqueValuesFor`.

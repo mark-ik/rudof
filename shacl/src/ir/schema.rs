@@ -1,5 +1,6 @@
 use crate::ast::{ASTSchema, ASTShape};
 use crate::error::ASTError;
+use crate::ir::derived::Derivations;
 use crate::ir::dg::{DependencyGraph, PosNeg, ShapeRecursionKind};
 use crate::ir::error::IRError;
 use crate::ir::shape::IRShape;
@@ -33,6 +34,7 @@ pub struct IRSchema {
     custom_component_definitions: Vec<(Object, IriS, Object)>,
     type_properties: TypeProperties,
     functions: BTreeMap<IriS, IRFunction>,
+    derivations: Derivations,
     rules: IRRules,
 }
 
@@ -49,6 +51,7 @@ impl IRSchema {
             custom_component_definitions: Vec::new(),
             type_properties: TypeProperties::default(),
             functions: BTreeMap::new(),
+            derivations: Derivations::default(),
             rules: IRRules::default(),
         }
     }
@@ -118,6 +121,11 @@ impl IRSchema {
     /// The function `id` that the shapes graph defines for its node expressions.
     pub fn function(&self, id: &IriS) -> Option<&IRFunction> {
         self.functions.get(id)
+    }
+
+    /// The property shapes that derive values.
+    pub(crate) fn derivations(&self) -> &Derivations {
+        &self.derivations
     }
 
     /// The SHACL inference rules of the shapes graph.
@@ -273,6 +281,7 @@ impl IRSchema {
         // Compiling a function or a rule can register the shapes its node expressions refer to
         schema_ir.functions = IRFunction::compile_all(ast, &mut schema_ir)?;
         schema_ir.rules = IRRules::compile(ast, &mut schema_ir);
+        schema_ir.derivations = Derivations::of(&schema_ir.shapes);
 
         schema_ir.build_dependency_graph();
 

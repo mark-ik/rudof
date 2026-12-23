@@ -1,4 +1,5 @@
 use crate::error::IRError;
+use crate::ir::derived::add_derived_values;
 use crate::ir::error::NodeExprEvalError;
 use crate::ir::node_expr::IRNodeExpr;
 use crate::ir::node_exprs::focus_nodes;
@@ -57,8 +58,11 @@ impl PathValues {
         };
 
         let values = store.objects_for_shacl_path(&focus_node, &self.path)?;
-
-        Ok(values.into_iter().collect())
+        let mut values = values.into_iter().collect();
+        if let SHACLPath::Predicate { pred } = &self.path {
+            add_derived_values(pred, &focus_node, &mut values, store, runner, ir)?;
+        }
+        Ok(values)
     }
 }
 

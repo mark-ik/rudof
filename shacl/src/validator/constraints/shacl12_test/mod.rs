@@ -2,6 +2,7 @@
 
 mod closed;
 mod condition;
+mod derived;
 mod explicit_target;
 mod functions;
 mod reifier_shape;

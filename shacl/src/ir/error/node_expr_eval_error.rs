@@ -38,6 +38,9 @@ pub enum NodeExprEvalError {
     #[error("Evaluating the node expression evaluated others inside one another, more than {0} levels deep")]
     TooDeep(usize),
 
+    #[error("The targets of {0} depend on the values that it derives for them")]
+    CyclicTargets(String),
+
     #[error("{0} depends on itself through sh:deactivated")]
     CyclicNodesMatching(String),
 

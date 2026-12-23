@@ -472,7 +472,7 @@ fn check_max_results<RDF: NeighsRDF>(
 
 /// The nodes of `focus_nodes` for which none of `deactivated`, the values of a `sh:deactivated`, is true.
 /// `key` names the shape or constraint that has them.
-fn active_focus_nodes<'n, RDF: NeighsRDF + Debug>(
+pub(crate) fn active_focus_nodes<'n, RDF: NeighsRDF + Debug>(
     deactivated: &[IRNodeExpr],
     key: Option<(ShapeLabelIdx, Option<ConstraintIdx>)>,
     store: &RDF,

@@ -43,7 +43,8 @@ fn graph(triples: &[(&str, &str, Literal)]) -> Graph {
         .collect()
 }
 
-/// A rule set that reads the default values of `:area`, from `sh:expectedPredicate`.
+/// A rule set that reads the default values of `:area`, from `sh:expectedPredicate`. The path is not
+/// just `:area`, for which an expression derives the values itself.
 const EXPECTED_AREA: &str = r#"
 :RectangleShape a sh:NodeShape ;
   sh:targetClass :Rectangle ;
@@ -52,7 +53,7 @@ const EXPECTED_AREA: &str = r#"
     a sh:TripleRule ;
     sh:expectedPredicate :area ;
     sh:predicate :hasArea ;
-    sh:object [ <http://www.w3.org/ns/shacl-node-expr#pathValues> :area ] ;
+    sh:object [ <http://www.w3.org/ns/shacl-node-expr#pathValues> [ sh:alternativePath ( :area :size ) ] ] ;
   ] .
 :a a :Rectangle .
 :b a :Rectangle ; :area 20 .

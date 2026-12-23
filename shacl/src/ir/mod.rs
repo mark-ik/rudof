@@ -9,6 +9,7 @@ use rudof_rdf::rdf_core::term::Object;
 
 mod component;
 pub mod components;
+mod derived;
 pub mod dg;
 pub(crate) mod error;
 mod function;
