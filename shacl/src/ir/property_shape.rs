@@ -6,7 +6,7 @@ use crate::ir::error::IRError;
 use crate::ir::schema::IRSchema;
 use crate::ir::shape::IRShape;
 use crate::ir::shape_label_idx::ShapeLabelIdx;
-use crate::ir::{IRNodeExpr, OrderValue, ReifierInfo};
+use crate::ir::{IRNodeExpr, OrderValue};
 use crate::types::{ClosedInfo, MessageMap, Severity, ShapeOverrides};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
@@ -36,9 +36,6 @@ pub struct IRPropertyShape {
     description: Option<MessageMap>,
     order: Option<OrderValue>,
     group: Option<Object>,
-
-    // SHACL 1.2: Reifier info is only present for property shapes
-    reifier_info: Option<ReifierInfo>,
     // source_iri: Option<S::IRI>,
     // annotations: Vec<(S::IRI, S::Term)>,
 }
@@ -58,7 +55,6 @@ impl IRPropertyShape {
             default_value: None,
             message: None,
             severity: None,
-            reifier_info: None,
             name: None,
             description: None,
             order: None,
@@ -107,11 +103,6 @@ impl IRPropertyShape {
         self.severity = severity;
         self
     }
-    #[must_use]
-    pub fn with_reifier_info(mut self, reifier_info: Option<ReifierInfo>) -> Self {
-        self.reifier_info = reifier_info;
-        self
-    }
 
     #[must_use]
     pub fn with_name(mut self, name: Option<MessageMap>) -> Self {
@@ -147,10 +138,6 @@ impl IRPropertyShape {
 
     pub fn closed(&self) -> bool {
         self.closed_info.is_closed()
-    }
-
-    pub fn reifier_info(&self) -> Option<&ReifierInfo> {
-        self.reifier_info.as_ref()
     }
 
     pub fn allowed_properties(&self) -> HashSet<IriS> {
@@ -221,6 +208,12 @@ impl IRPropertyShape {
         let mut compiled_components = Vec::new();
         for component in shape.components() {
             let component = IRComponent::compile(component, ast, ir)?;
+            if matches!(component, IRComponent::ReifierShape(_)) && shape.path().pred().is_none() {
+                return Err(IRError::InvalidReifierShapePath {
+                    shape: Box::new(shape.id().clone()),
+                    path: Box::new(shape.path().clone()),
+                });
+            }
             compiled_components.push(component);
         }
 
@@ -233,8 +226,6 @@ impl IRPropertyShape {
         let overrides = shape.overrides().try_map(|expr| IRNodeExpr::compile(expr, ast, ir))?;
 
         let closed_info = shape.get_closed_info(ast)?;
-
-        let reifier_info = ReifierInfo::get_reifier_info(shape, ast, ir)?;
 
         let compiled_targets = shape
             .targets()
@@ -270,7 +261,6 @@ impl IRPropertyShape {
             .with_values(values)
             .with_default_value(default_value)
             .with_severity(shape.severity().cloned())
-            .with_reifier_info(reifier_info)
             .with_name(shape.name().cloned())
             .with_description(shape.description().cloned())
             .with_order(shape.order().cloned())
@@ -393,9 +383,7 @@ impl IRPropertyShape {
             expr.add_edges(idx, dg, posneg, ir, cache);
         }
 
-        // A reifier that does not conform to a sh:reifierShape fails the shape, as in sh:node
-        let reifier_shapes = self.reifier_info.iter().flat_map(ReifierInfo::reifier_shape);
-        for shape_idx in self.property_shapes.iter().chain(reifier_shapes) {
+        for shape_idx in &self.property_shapes {
             if let Some(shape) = ir.get_shape_from_idx(shape_idx) {
                 dg.add_edge(idx, *shape_idx, posneg);
                 if !cache.contains(shape_idx) {
@@ -411,19 +399,6 @@ impl Display for IRPropertyShape {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "PropertyShape {}", self.id())?;
         writeln!(f, " path: {}", self.path())?;
-        if let Some(reifier_info) = self.reifier_info() {
-            writeln!(
-                f,
-                " reifier info: reification required: {}, reifier shapes: [{}]",
-                reifier_info.reification_required(),
-                reifier_info
-                    .reifier_shape()
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )?;
-        }
         if let Some(message) = self.message() {
             writeln!(f, " message: {message}")?;
         }

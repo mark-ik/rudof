@@ -25,7 +25,7 @@ use crate::ir::{IRComponent, IRSchema, ShapeLabelIdx};
 use crate::validator::engine::Engine;
 use crate::validator::engine::focus_nodes_ops::FocusNodesOps;
 use crate::validator::store::{CachedRdfData, ReadRecorder};
-use oxrdf::{NamedNode as OxNamedNode, Term as OxTerm};
+use oxrdf::{NamedNode as OxNamedNode, Term as OxTerm, Triple as OxTriple};
 use rudof_rdf::rdf_core::vocabs::{RdfVocab, RdfsVocab};
 use rudof_rdf::rdf_core::{NeighsRDF, Rdf, SHACLPath};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -95,7 +95,7 @@ pub(crate) fn prefetch(
                     next.entry(*referenced).or_default().extend(values.iter().cloned());
                 }
             };
-            let mut members = Vec::new();
+            let mut others = Vec::new();
             let follow = |path| crate::with_stack(|| path_values(store, &nodes, path)).map(|_| ());
             for ps in shape.property_shapes() {
                 refer(ps);
@@ -126,7 +126,8 @@ pub(crate) fn prefetch(
                                 .map_err(ValidationError::new_graph_error::<CachedRdfData>)?;
                         }
                     },
-                    IRComponent::MemberShape(c) => members.push((*c.shape(), list_data(store, &values)?)),
+                    IRComponent::MemberShape(c) => others.push((*c.shape(), list_data(store, &values)?)),
+                    IRComponent::ReifierShape(c) => others.push((*c.shape(), reifiers(store, &nodes, shape.path())?)),
                     IRComponent::MinListLength(_) | IRComponent::MaxListLength(_) | IRComponent::UniqueMembers(_) => {
                         list_data(store, &values)?;
                     },
@@ -138,8 +139,8 @@ pub(crate) fn prefetch(
                     _ => {},
                 }
             }
-            for (member_shape, members) in members {
-                next.entry(member_shape).or_default().extend(members);
+            for (shape, nodes) in others {
+                next.entry(shape).or_default().extend(nodes);
             }
             if shape.closed() {
                 store
@@ -237,6 +238,22 @@ fn list_data(store: &CachedRdfData, nodes: &[OxTerm]) -> Result<Vec<OxTerm>, Val
             .collect();
     }
     Ok(dedup(members))
+}
+
+/// Fetches the reifiers of the triples of `nodes` with the predicate `path`, and returns them.
+fn reifiers(store: &CachedRdfData, nodes: &[OxTerm], path: Option<&SHACLPath>) -> Result<Vec<OxTerm>, ValidationError> {
+    let Some(pred) = path.and_then(SHACLPath::pred) else {
+        return Ok(Vec::new());
+    };
+    let pred: OxNamedNode = pred.clone().into();
+    let mut triples = Vec::new();
+    for node in nodes {
+        if let Ok(subject) = <CachedRdfData as Rdf>::term_as_subject(node) {
+            let values = store.objects_for(node, &pred)?.into_iter();
+            triples.extend(values.map(|value| OxTriple::new(subject.clone(), pred.clone(), value).into()));
+        }
+    }
+    step(store, &triples, &RdfVocab::rdf_reifies().into(), true)
 }
 
 /// Fetches the data needed to follow `path` from `nodes`, one batch of queries

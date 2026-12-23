@@ -52,6 +52,10 @@ pub enum ASTComponent {
     },
     Node(Object),
     SomeValue(Object),
+    ReifierShape {
+        shape: Object,
+        reification_required: bool,
+    },
     HasValue(Value),
     In(Vec<Value>),
     /// The classes of which a value node is one, or a subclass of one.
@@ -154,6 +158,10 @@ impl Display for ASTComponent {
             ),
             ASTComponent::Node(obj) => write!(f, "node({obj})"),
             ASTComponent::SomeValue(obj) => write!(f, "someValue({obj})"),
+            ASTComponent::ReifierShape {
+                shape,
+                reification_required,
+            } => write!(f, "reifierShape({shape}, required: {reification_required})"),
             ASTComponent::HasValue(v) => write!(f, "hasValue({v})"),
             ASTComponent::In(v) => {
                 let str = joined(v);
@@ -247,6 +255,7 @@ impl From<ASTComponent> for IriS {
             ASTComponent::Closed { .. } => ShaclVocab::sh_closed(),
             ASTComponent::Node(_) => ShaclVocab::sh_node(),
             ASTComponent::SomeValue(_) => ShaclVocab::sh_some_value(),
+            ASTComponent::ReifierShape { .. } => ShaclVocab::sh_reifier_shape(),
             ASTComponent::HasValue(_) => ShaclVocab::sh_has_value(),
             ASTComponent::In(_) => ShaclVocab::sh_in(),
             ASTComponent::RootClass(_) => ShaclVocab::sh_root_class(),

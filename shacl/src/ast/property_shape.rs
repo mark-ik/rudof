@@ -1,7 +1,6 @@
 use crate::ast::ASTTarget;
 use crate::ast::error::ASTError;
 use crate::ast::node_expr::ASTNodeExpr;
-use crate::ast::reifier_info::ReifierInfo;
 use crate::ast::{ASTComponent, ASTSchema, closed_info};
 use crate::ir::OrderValue;
 use crate::types::{ClosedInfo, ConstraintIdx, MessageMap, Overrides, Severity, ShapeOverrides};
@@ -17,7 +16,6 @@ pub struct ASTPropertyShape {
     targets: Vec<ASTTarget>,
     property_shapes: Vec<Object>,
     overrides: ShapeOverrides<ASTNodeExpr>,
-    reifier_info: Option<ReifierInfo>,
     closed: bool,
     // ignored_properties: Vec<IriRef>,
     message: Option<MessageMap>,
@@ -50,7 +48,6 @@ impl ASTPropertyShape {
             description: None,
             order: None,
             group: None,
-            reifier_info: None,
             default_value: None,
             values: None,
         }
@@ -77,16 +74,6 @@ impl ASTPropertyShape {
     #[must_use]
     pub fn with_group(mut self, group: Option<Object>) -> Self {
         self.group = group;
-        self
-    }
-
-    pub fn reifier_info(&self) -> Option<&ReifierInfo> {
-        self.reifier_info.as_ref()
-    }
-
-    #[must_use]
-    pub fn with_reifier_shape(mut self, reifier_info: Option<ReifierInfo>) -> Self {
-        self.reifier_info = reifier_info;
         self
     }
 
@@ -251,9 +238,6 @@ impl Display for ASTPropertyShape {
         }
         for property in self.property_shapes.iter() {
             writeln!(f, "\tProperty {property}")?
-        }
-        for reifier in self.reifier_info.iter() {
-            writeln!(f, "\tReifierInfo {reifier}")?
         }
         for message in self.message.iter() {
             writeln!(f, "\tMessage {message}")?

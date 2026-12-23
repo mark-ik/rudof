@@ -47,7 +47,6 @@ pub(crate) fn property_shape<RDF: FocusRDF + 'static>(
                     .optional()
                     .flat_map(move |desc| Ok(ps.clone().with_description(desc)))
             })
-            .then(|ps| reifier_shape().flat_map(move |r_shape| Ok(ps.clone().with_reifier_shape(r_shape))))
             .then({
                 let budget = budget.clone();
                 move |ps| targets(budget.clone()).flat_map(move |ts| Ok(ps.clone().with_targets(ts)))
@@ -69,11 +68,13 @@ pub(crate) fn property_shape<RDF: FocusRDF + 'static>(
             .then(move |ps| {
                 let budget = budget.clone();
                 property(budget.clone())
-                    .and(components(budget))
-                    .flat_map(move |(prop_shapes, cs)| {
+                    .and(components(budget.clone()))
+                    .and(reifier_shape(budget))
+                    .flat_map(move |((prop_shapes, cs), reifier_shapes)| {
                         let mut ps = ps.clone();
                         ps.extend_property_shapes(prop_shapes);
                         ps.extend_constraints(cs);
+                        ps.extend_constraints(reifier_shapes);
                         Ok(ps)
                     })
             })

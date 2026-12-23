@@ -3,7 +3,8 @@ use crate::ir::components::{
     And, BasicSparql, Class, Closed, Datatype, Deactivated, Disjoint, Equals, Expression, HasValue, In, LanguageIn,
     LessThan, LessThanOrEquals, MaxCount, MaxExclusive, MaxInclusive, MaxLength, MaxListLength, MemberShape, MinCount,
     MinExclusive, MinInclusive, MinLength, MinListLength, Node, NodeByExpression, Nodekind, Not, Or, Pattern,
-    QualifiedValueShape, RootClass, SingleLine, SomeValue, SubsetOf, UniqueLang, UniqueMembers, UniqueValuesFor, Xone,
+    QualifiedValueShape, ReifierShape, RootClass, SingleLine, SomeValue, SubsetOf, UniqueLang, UniqueMembers,
+    UniqueValuesFor, Xone,
 };
 use crate::ir::dg::{DependencyGraph, PosNeg};
 use crate::ir::error::IRError;
@@ -53,6 +54,7 @@ pub enum IRComponent {
     Xone(Xone),
     Node(Node),
     SomeValue(SomeValue),
+    ReifierShape(ReifierShape),
     HasValue(HasValue),
     In(In),
     RootClass(RootClass),
@@ -134,6 +136,13 @@ impl IRComponent {
             ASTComponent::SomeValue(obj) => {
                 let idx = ir.register_shape(&obj, None, ast)?;
                 IRComponent::SomeValue(SomeValue::new(idx))
+            },
+            ASTComponent::ReifierShape {
+                shape,
+                reification_required,
+            } => {
+                let idx = ir.register_shape(&shape, None, ast)?;
+                IRComponent::ReifierShape(ReifierShape::new(idx, reification_required))
             },
             ASTComponent::HasValue(val) => {
                 let term = convert_value(val)?;
@@ -294,6 +303,13 @@ impl IRComponent {
             IRComponent::Xone(xone) => register_shapes(xone.shapes(), ShaclVocab::sh_xone(), id, graph, shape_map),
             IRComponent::Node(n) => register_shape(n.shape(), ShaclVocab::sh_node(), id, graph, shape_map),
             IRComponent::SomeValue(sv) => register_shape(sv.shape(), ShaclVocab::sh_some_value(), id, graph, shape_map),
+            IRComponent::ReifierShape(rs) => {
+                register_shape(rs.shape(), ShaclVocab::sh_reifier_shape(), id, graph, shape_map)?;
+                if !rs.reification_required() {
+                    return Ok(());
+                }
+                register_boolean(true, ShaclVocab::sh_reification_required(), id, graph)
+            },
             IRComponent::HasValue(hv) => match hv.value() {
                 Object::Iri(iri) => register_iri(iri, ShaclVocab::sh_has_value(), id, graph),
                 Object::Literal(lit) => register_literal(lit, ShaclVocab::sh_has_value(), id, graph),
@@ -464,6 +480,7 @@ impl IRComponent {
             IRComponent::Node(node) => add_shape_edges(idx, node.shape(), dg, posneg, ir, cache),
             IRComponent::MemberShape(members) => add_shape_edges(idx, members.shape(), dg, posneg, ir, cache),
             IRComponent::SomeValue(some) => add_shape_edges(idx, some.shape(), dg, posneg, ir, cache),
+            IRComponent::ReifierShape(reifiers) => add_shape_edges(idx, reifiers.shape(), dg, posneg, ir, cache),
             IRComponent::QualifiedValueShape(qvs) => {
                 // With sh:qualifiedMaxCount, a value node that conforms can make it fail, as in sh:xone
                 let shape_posneg = if qvs.qualified_max_count().is_some() {
@@ -666,6 +683,7 @@ impl From<&IRComponent> for IriS {
             IRComponent::Xone(_) => ShaclVocab::sh_xone_constraint_component(),
             IRComponent::Node(_) => ShaclVocab::sh_node_constraint_component(),
             IRComponent::SomeValue(_) => ShaclVocab::sh_some_value_constraint_component(),
+            IRComponent::ReifierShape(_) => ShaclVocab::sh_reifier_shape_constraint_component(),
             IRComponent::HasValue(_) => ShaclVocab::sh_has_value_constraint_component(),
             IRComponent::In(_) => ShaclVocab::sh_in_constraint_component(),
             IRComponent::RootClass(_) => ShaclVocab::sh_root_class_constraint_component(),
@@ -717,6 +735,7 @@ impl Display for IRComponent {
             IRComponent::Xone(xone) => write!(f, " {xone}"),
             IRComponent::Node(n) => write!(f, " {n}"),
             IRComponent::SomeValue(sv) => write!(f, " {sv}"),
+            IRComponent::ReifierShape(rs) => write!(f, " {rs}"),
             IRComponent::HasValue(v) => write!(f, " HasValue({v})"),
             IRComponent::In(vs) => write!(f, " {vs}"),
             IRComponent::RootClass(rc) => write!(f, " {rc}"),

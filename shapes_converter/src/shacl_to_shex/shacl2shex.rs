@@ -360,6 +360,7 @@ impl Shacl2ShEx {
                 )),
             },
             IRComponent::SomeValue(_) => Err(Shacl2ShExError::not_implemented("sh:someValue")),
+            IRComponent::ReifierShape(_) => Err(Shacl2ShExError::not_implemented("sh:reifierShape")),
             IRComponent::HasValue(_) => Err(Shacl2ShExError::not_implemented("sh:hasValue")),
             IRComponent::In(_) => Err(Shacl2ShExError::not_implemented("sh:in")),
             IRComponent::RootClass(_) => Err(Shacl2ShExError::not_implemented("sh:rootClass")),

@@ -81,7 +81,8 @@ mod tests {
                 sh:equals ( :p :q ) ; sh:disjoint [ sh:inversePath :p ] ; sh:lessThan :q, ( :q :r ) ;
                 sh:lessThanOrEquals [ sh:alternativePath ( :q :r ) ] ; sh:singleLine true ;
                 sh:memberShape :T, :U ; sh:minListLength 0 ; sh:maxListLength 2 ; sh:uniqueMembers false ;
-                sh:someValue :T ; sh:rootClass :C, ( :D :E ) ; sh:uniqueValuesFor :p, ( :q :r ) .
+                sh:someValue :T ; sh:rootClass :C, ( :D :E ) ; sh:uniqueValuesFor :p, ( :q :r ) ;
+                sh:reifierShape :T, :U ; sh:reificationRequired true .
             :T a sh:NodeShape . :U a sh:NodeShape .
         "#;
         let mut before = property_shape(shapes).components().clone();

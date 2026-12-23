@@ -1,6 +1,7 @@
 //! What SHACL 1.2 changes or adds, where the W3C suite has no test for it.
 
 mod closed;
+mod reifier_shape;
 
 use crate::error::ValidationError;
 use crate::ir::IRSchema;

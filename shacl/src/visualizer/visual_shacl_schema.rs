@@ -1,3 +1,4 @@
+use crate::ir::components::ReifierShape;
 use crate::ir::{IRComponent, IRNodeExpr, IRPropertyShape, IRSchema, IRShape, IRTarget, OrderValue, ShapeLabelIdx};
 use crate::types::{NodeKind, Target};
 use crate::visualizer::shacl_visualization_config::{LOGICAL_STEREOTYPE, SHAPE_STEREOTYPE};
@@ -247,6 +248,10 @@ impl Builder<'_> {
                     target: self.shape_box(*members.shape()),
                     qualified: Some("list members".to_owned()),
                 }),
+                IRComponent::ReifierShape(reifiers) => arrows.push(Arrow {
+                    target: self.shape_box(*reifiers.shape()),
+                    qualified: Some(reifiers_text(reifiers).to_owned()),
+                }),
                 IRComponent::QualifiedValueShape(q) => {
                     let min = q.qualified_min_count().unwrap_or(0);
                     let max = q.qualified_max_count().map_or("*".to_owned(), |max| max.to_string());
@@ -335,6 +340,9 @@ impl Builder<'_> {
             },
             IRComponent::SomeValue(some) => self.decorated_arrow(owner, *some.shape(), "some value"),
             IRComponent::MemberShape(members) => self.decorated_arrow(owner, *members.shape(), "list members"),
+            IRComponent::ReifierShape(reifiers) => {
+                self.decorated_arrow(owner, *reifiers.shape(), reifiers_text(reifiers))
+            },
             IRComponent::Class(_) | IRComponent::Datatype(_) | IRComponent::NodeKind(_) => {
                 let name = match component {
                     IRComponent::Class(_) => "class",
@@ -419,6 +427,14 @@ impl Builder<'_> {
                 format!("{name}={}", values.join(" "))
             })
             .collect()
+    }
+}
+
+fn reifiers_text(reifiers: &ReifierShape) -> &'static str {
+    if reifiers.reification_required() {
+        "reifiers, at least one"
+    } else {
+        "reifiers"
     }
 }
 
@@ -740,17 +756,22 @@ prefix rdf:    <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
     }
 
     #[test]
-    fn the_shape_of_list_members_or_of_some_value_is_a_decorated_arrow() {
+    fn the_shape_of_list_members_of_some_value_or_of_reifiers_is_a_decorated_arrow() {
         let diagram = diagram_of(
             r#"
 :S a sh:NodeShape ; sh:memberShape :T ; sh:uniqueMembers true ;
-  sh:property [ sh:path :p ; sh:someValue :T ; sh:rootClass ( :C :D ) ] .
+  sh:property [ sh:path :p ; sh:someValue :T ; sh:rootClass ( :C :D ) ] ;
+  sh:property [ sh:path :q ; sh:reifierShape :T ; sh:reificationRequired true ] ;
+  sh:property [ sh:path :r ; sh:reifierShape :T ] .
 :T a sh:NodeShape .
 "#,
         );
         assert_eq!(
             box_titled(&diagram, ":S").compartments(),
-            ["uniqueMembers=true".to_owned(), ":p : * rootClass=:C OR :D".to_owned()]
+            [
+                "uniqueMembers=true".to_owned(),
+                ":p : * rootClass=:C OR :D\n:q : *\n:r : *".to_owned()
+            ]
         );
         let mut arrows: Vec<_> = diagram
             .connectors()
@@ -761,7 +782,9 @@ prefix rdf:    <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
             arrows,
             [
                 (None, Some("list members"), ":T".to_owned()),
-                (Some(":p"), Some("some value"), ":T".to_owned())
+                (Some(":p"), Some("some value"), ":T".to_owned()),
+                (Some(":q"), Some("reifiers, at least one"), ":T".to_owned()),
+                (Some(":r"), Some("reifiers"), ":T".to_owned())
             ]
         );
     }

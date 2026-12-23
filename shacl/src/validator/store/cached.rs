@@ -152,14 +152,14 @@ impl CachedRdfData {
     }
 
     /// Fetches, for each of `objects`, the subjects of each of `preds` (`?s p o`).
-    /// Pairs already cached are skipped, and so are blank nodes.
+    /// Pairs already cached are skipped, and so are blank nodes and triples that have one.
     pub fn prefetch_incoming(&self, objects: &[OxTerm], preds: &[OxNamedNode]) -> Result<(), RdfDataError> {
         if preds.is_empty() {
             return Ok(());
         }
         let todo: Vec<OxTerm> = {
             let incoming = self.incoming.read().unwrap_or_else(|e| e.into_inner());
-            unique(objects.iter().filter(|o| !matches!(o, OxTerm::BlankNode(_))).cloned())
+            unique(objects.iter().filter(|o| !has_blank_node(o)).cloned())
                 .into_iter()
                 .filter(|o| preds.iter().any(|p| !incoming.contains_key(&(o.clone(), p.clone()))))
                 .collect()
@@ -369,6 +369,15 @@ impl<T: PartialEq> PartialEq<T> for AnyOr<T> {
 impl<T: PartialEq> Matcher<T> for AnyOr<T> {
     fn value(&self) -> Option<&T> {
         self.0.as_ref()
+    }
+}
+
+/// Whether `term` is or has a blank node, which another query cannot name.
+fn has_blank_node(term: &OxTerm) -> bool {
+    match term {
+        OxTerm::BlankNode(_) => true,
+        OxTerm::Triple(triple) => matches!(triple.subject, OxSubject::BlankNode(_)) || has_blank_node(&triple.object),
+        _ => false,
     }
 }
 

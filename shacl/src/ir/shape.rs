@@ -1,4 +1,5 @@
 use crate::ast::{ASTSchema, ASTShape};
+use crate::ir::IRNodeExpr;
 use crate::ir::IRTarget;
 use crate::ir::component::IRComponent;
 use crate::ir::dg::{DependencyGraph, PosNeg};
@@ -7,7 +8,6 @@ use crate::ir::node_shape::IRNodeShape;
 use crate::ir::property_shape::IRPropertyShape;
 use crate::ir::schema::IRSchema;
 use crate::ir::shape_label_idx::ShapeLabelIdx;
-use crate::ir::{IRNodeExpr, ReifierInfo};
 use crate::types::{MessageMap, Severity, ShapeOverrides};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
@@ -34,13 +34,6 @@ impl IRShape {
         match self {
             IRShape::NodeShape(ns) => ns.deactivated(),
             IRShape::PropertyShape(ps) => ps.deactivated(),
-        }
-    }
-
-    pub fn reifier_info(&self) -> Option<&ReifierInfo> {
-        match self {
-            IRShape::NodeShape(_) => None,
-            IRShape::PropertyShape(ps) => ps.reifier_info(),
         }
     }
 

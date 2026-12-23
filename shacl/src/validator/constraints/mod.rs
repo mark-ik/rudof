@@ -12,7 +12,8 @@ use crate::error::ValidationError;
 use crate::ir::components::{
     And, Datatype, Deactivated, Disjoint, Equals, Expression, HasValue, In, LanguageIn, LessThan, LessThanOrEquals,
     MaxCount, MaxListLength, MemberShape, MinCount, MinListLength, Node, NodeByExpression, Nodekind, Not, Or,
-    QualifiedValueShape, RootClass, SingleLine, SomeValue, SubsetOf, UniqueLang, UniqueMembers, UniqueValuesFor, Xone,
+    QualifiedValueShape, ReifierShape, RootClass, SingleLine, SomeValue, SubsetOf, UniqueLang, UniqueMembers,
+    UniqueValuesFor, Xone,
 };
 use crate::ir::{IRComponent, IRSchema, IRShape};
 use crate::types::MessageMap;
@@ -147,6 +148,7 @@ impl_validators_via_validate!(In);
 impl_validators_via_validate!(HasValue);
 impl_validators_via_validate!(Node);
 impl_validators_via_validate!(SomeValue);
+impl_validators_via_validate!(ReifierShape);
 impl_validators_via_validate!(RootClass);
 impl_validators_via_validate!(UniqueValuesFor);
 impl_validators_via_validate!(MemberShape);
@@ -225,6 +227,7 @@ impl<'a, S: NeighsRDF + Debug + 'static> ValidatorDeref<'a, dyn NativeValidator<
             IRComponent::Xone(inner) => inner,
             IRComponent::Node(inner) => inner,
             IRComponent::SomeValue(inner) => inner,
+            IRComponent::ReifierShape(inner) => inner,
             IRComponent::HasValue(inner) => inner,
             IRComponent::In(inner) => inner,
             IRComponent::RootClass(inner) => inner,
@@ -275,6 +278,7 @@ impl<'a, S: QueryRDF + NeighsRDF + Debug + 'static> ValidatorDeref<'a, dyn Basic
             IRComponent::Xone(inner) => inner,
             IRComponent::Node(inner) => inner,
             IRComponent::SomeValue(inner) => inner,
+            IRComponent::ReifierShape(inner) => inner,
             IRComponent::HasValue(inner) => inner,
             IRComponent::In(inner) => inner,
             IRComponent::RootClass(inner) => inner,

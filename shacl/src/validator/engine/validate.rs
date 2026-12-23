@@ -1,16 +1,15 @@
 use crate::error::ValidationError;
-use crate::ir::{IRComponent, IRNodeExpr, IRSchema, IRShape, ReifierInfo, ShapeLabelIdx, node_expr_is_true};
-use crate::types::{ConstraintIdx, MessageMap, Overrides};
+use crate::ir::{IRComponent, IRNodeExpr, IRSchema, IRShape, ShapeLabelIdx, node_expr_is_true};
+use crate::types::{ConstraintIdx, Overrides};
 use crate::validator::engine::Engine;
 use crate::validator::engine::focus_nodes_ops::FocusNodesOps;
 use crate::validator::engine::value_nodes_ops::ValueNodesOps;
 use crate::validator::nodes::{FocusNodes, ValueNodes};
 use crate::validator::recursion::cut_outcome;
-use crate::validator::report::{Evidence, ValidationOutcome, ValidationResult};
+use crate::validator::report::{Evidence, ValidationOutcome};
 use crate::validator::subgraph::SubgraphTracker;
 use rudof_rdf::rdf_core::term::Object;
-use rudof_rdf::rdf_core::vocabs::ShaclVocab;
-use rudof_rdf::rdf_core::{NeighsRDF, Rdf, SHACLPath};
+use rudof_rdf::rdf_core::{NeighsRDF, Rdf};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 
@@ -260,9 +259,7 @@ impl IRShape {
         // invocations for the same pair return the cached outcome, correctly producing
         // one violation entry per path that led to the offending node.
         //
-        // A nested call can itself reassign the *reported* focus node further down
-        // (most notably a reifier-shape check, whose violations correctly report the
-        // reifier node as their focus, not the node whose property is being reified).
+        // A nested call reports the nodes that it reaches further down as focus nodes.
         // So the outcome returned by `shape.validate` can't be safely re-bucketed below
         // by matching each violation's own `focus_node()` against `orig` — instead we
         // attribute the *entire* returned outcome to `orig`, since that's exactly the
@@ -282,21 +279,6 @@ impl IRShape {
                     check_max_results(self, &mut held, &nested, runner)?;
                     outcome.extend(nested);
                 }
-            }
-        }
-
-        if let Some(reifier_info) = self.reifier_info() {
-            let reification_by_focus = validate_reifiers(
-                self,
-                store,
-                runner,
-                source_shape,
-                reifier_info,
-                &uncached_focus_nodes,
-                shapes_graph,
-            )?;
-            for (node_object, reif_outcome) in reification_by_focus {
-                nested_by_focus.entry(node_object).or_default().extend(reif_outcome);
             }
         }
 
@@ -513,67 +495,4 @@ where
         Some(e) => Err(e),
         None => Ok(active),
     }
-}
-
-/// Validates the reifier(s) of each of `focus_nodes`' relevant triples,
-/// keyed by that *outer* focus node rather than by the reifier node itself.
-/// The inner [`ValidationResult`]s/[`Evidence`]s correctly report the
-/// reifier node as their own SHACL focus node (per spec), but the caller
-/// (`IRShape::validate`) buckets outcomes by the focus nodes it knows about
-/// — the outer ones — so this mapping is what lets a reifier-shape
-/// violation flip the outer node's conformance instead of being dropped.
-fn validate_reifiers<RDF: NeighsRDF + Debug>(
-    shape: &IRShape,
-    store: &RDF,
-    runner: &mut dyn Engine<RDF>,
-    source_shape: Option<&IRShape>,
-    reifier_info: &ReifierInfo,
-    focus_nodes: &FocusNodes<RDF>,
-    shapes_graph: &IRSchema,
-) -> Result<HashMap<Object, ValidationOutcome>, ValidationError> {
-    let mut by_focus: HashMap<Object, ValidationOutcome> = HashMap::new();
-
-    for node in focus_nodes.iter() {
-        let node_object = RDF::term_as_object(node)?;
-        let outcome = by_focus.entry(node_object).or_default();
-
-        for reifier_shape in reifier_info.reifier_shape() {
-            let pred = reifier_info.predicate();
-            let pred_iri: RDF::IRI = pred.clone().into();
-            // A literal is the subject of no triple, so it has no reifiers
-            let Ok(subject) = RDF::term_as_subject(node) else {
-                continue;
-            };
-            let triples = store
-                .triples_with_subject_predicate(&subject, &pred_iri)
-                .map_err(ValidationError::new_graph_error::<RDF>)?;
-
-            for triple in triples {
-                let reifier_subjects = store
-                    .reifiers_of_triple(&triple)
-                    .map_err(ValidationError::new_graph_error::<RDF>)?
-                    .collect::<Vec<_>>();
-                if reifier_subjects.is_empty() && reifier_info.reification_required() {
-                    let vr_single = ValidationResult::new(
-                        shape.id().clone(),
-                        Object::iri(ShaclVocab::sh_reifier_shape_constraint_component()),
-                        shape.severity().clone(),
-                    )
-                    .with_message(MessageMap::from(
-                        "Reification required but no reifier found for triple {triple} with predicate {pred}",
-                    ))
-                    .with_path(Some(SHACLPath::iri(pred.clone())))
-                    .with_source(source_shape.map(IRShape::id).cloned());
-                    outcome.push_violation(vr_single);
-                    continue;
-                }
-                let reifier_shape = shapes_graph.get_shape_from_idx_e(reifier_shape)?;
-                for reifier in &reifier_subjects {
-                    let reifier = FocusNodes::single(RDF::subject_as_term(reifier));
-                    outcome.extend(reifier_shape.validate(store, runner, Some(&reifier), Some(shape), shapes_graph)?);
-                }
-            }
-        }
-    }
-    Ok(by_focus)
 }
