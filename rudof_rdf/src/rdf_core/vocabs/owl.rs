@@ -12,3 +12,4 @@ vocab_term!(OwlVocab, OWL, "");
 vocab_term!(OwlVocab, OWL_ONTOLOGY, "Ontology");
 
 vocab_term!(OwlVocab, OWL_IMPORTS, "imports");
+vocab_term!(OwlVocab, OWL_VERSION_IRI, "versionIRI");

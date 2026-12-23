@@ -1,4 +1,4 @@
-use super::basic::{prefixes_at, query_at};
+use super::basic::query_at;
 use crate::ast::ASTComponent;
 #[cfg(feature = "sparql-constraints")]
 use crate::ir::components::BasicSparql;
@@ -6,6 +6,7 @@ use crate::ir::components::SparqlInvocation;
 use crate::rdf::error::ShaclParserError;
 use crate::rdf::parsers::constraint::{Constraint, one_value_as, overrides_of};
 use crate::rdf::parsers::non_shape::message;
+use crate::rdf::parsers::prefixes::{declaring_graphs, prefixes_of};
 use crate::rdf::parsers::utils::term_is_true;
 use crate::types::MessageMap;
 use oxrdf::Variable;
@@ -14,7 +15,7 @@ use rudof_iri::{IriS, iri};
 use rudof_rdf::rdf_core::parser::rdf_node_parser::RDFNodeParse;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::ParseBudget;
 use rudof_rdf::rdf_core::term::{Object, Triple};
-use rudof_rdf::rdf_core::vocabs::{OwlVocab, RdfVocab, ShaclVocab};
+use rudof_rdf::rdf_core::vocabs::{RdfVocab, ShaclVocab};
 use rudof_rdf::rdf_core::{FocusRDF, RDFError};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -275,7 +276,7 @@ fn validators<RDF: FocusRDF>(
         };
         let query = query_at(rdf, &query_predicate)?;
         let message = message().parse_focused(rdf)?;
-        let prefixes = prefixes_at(rdf, &node)?;
+        let prefixes = Some(prefixes_of(rdf, &node)?).filter(|prefixes| !prefixes.is_empty());
         validators.push(Validator {
             ask,
             query,
@@ -363,14 +364,14 @@ fn definition_triples<RDF: FocusRDF>(
     rdf: &RDF,
     mut pending: Vec<RDF::Subject>,
 ) -> Result<Vec<DefinitionTriple>, ShaclParserError> {
-    let links = [
-        iri!("http://www.w3.org/ns/shacl#parameter"),
+    let validators = [
         iri!("http://www.w3.org/ns/shacl#validator"),
         iri!("http://www.w3.org/ns/shacl#nodeValidator"),
         iri!("http://www.w3.org/ns/shacl#propertyValidator"),
-        ShaclVocab::sh_prefixes(),
+    ];
+    let links = [
+        iri!("http://www.w3.org/ns/shacl#parameter"),
         ShaclVocab::sh_declare(),
-        OwlVocab::owl_imports(),
         RdfVocab::rdf_type(),
         iri!("http://www.w3.org/2000/01/rdf-schema#subClassOf"),
     ];
@@ -384,7 +385,12 @@ fn definition_triples<RDF: FocusRDF>(
             let (source, predicate, term) = triple.into_components();
             let predicate: IriS = predicate.into();
             let value = RDF::term_as_object(&term)?;
-            if (links.contains(&predicate) || matches!(value, Object::BlankNode(_)))
+            let is_validator = validators.contains(&predicate);
+            if is_validator {
+                let graphs = declaring_graphs(rdf, &term)?;
+                pending.extend(graphs.iter().filter_map(|graph| RDF::term_as_subject(graph).ok()));
+            }
+            if (is_validator || links.contains(&predicate) || matches!(value, Object::BlankNode(_)))
                 && let Ok(target) = RDF::term_as_subject(&term)
             {
                 pending.push(target);

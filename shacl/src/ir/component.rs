@@ -9,6 +9,7 @@ use crate::ir::components::{
 use crate::ir::dg::{DependencyGraph, PosNeg};
 use crate::ir::error::IRError;
 use crate::ir::node_expr::IRNodeExpr;
+use crate::ir::node_expr_register::add_prefixes;
 use crate::ir::schema::IRSchema;
 use crate::ir::shape::IRShape;
 use crate::ir::shape_label_idx::ShapeLabelIdx;
@@ -405,9 +406,7 @@ impl IRComponent {
                 }
 
                 if let Some(prefixes) = sparql.prefixes() {
-                    prefixes
-                        .iter()
-                        .try_for_each(|(_, iri)| register_iri(iri, ShaclVocab::sh_prefixes(), &bn_obj, graph))?;
+                    add_prefixes(graph, RDF::term_as_subject(&bn_term)?, prefixes)?;
                 }
 
                 // Register sh:sparql bnode

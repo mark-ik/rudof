@@ -1,14 +1,13 @@
 //! The node expressions of SHACL-SPARQL: `sh:select` and `sh:sparqlExpr`.
 
 use crate::ast::ASTNodeExpr;
-use crate::rdf::parsers::collect_prefixes;
 use crate::rdf::parsers::node_expr::{Neighs, single};
+use crate::rdf::parsers::prefixes::prefixes_of;
 use prefixmap::PrefixMap;
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::utils::term_to_string;
 use rudof_rdf::rdf_core::vocabs::ShaclVocab;
 use rudof_rdf::rdf_core::{FocusRDF, RDFError};
-use std::collections::HashSet;
 
 pub(crate) fn select<RDF: FocusRDF>(
     neighs: &Neighs<RDF>,
@@ -47,12 +46,8 @@ fn sparql_text<RDF: FocusRDF>(neighs: &Neighs<RDF>, property: &IriS) -> Result<O
         .transpose()
 }
 
-/// The prefixes that the single value of `sh:prefixes` declares, if any.
-fn prefixes<RDF: FocusRDF>(neighs: &Neighs<RDF>, rdf: &mut RDF, term: &RDF::Term) -> Result<PrefixMap, RDFError> {
-    let mut prefixes = PrefixMap::new();
-    if let Some(node) = single::<RDF>(neighs, &ShaclVocab::sh_prefixes())? {
-        collect_prefixes(rdf, &node, &mut prefixes, &mut HashSet::new());
-        rdf.set_focus(term);
-    }
-    Ok(prefixes)
+/// The prefixes for the query of the expression `term`, which can have one value for `sh:prefixes`.
+fn prefixes<RDF: FocusRDF>(neighs: &Neighs<RDF>, rdf: &RDF, term: &RDF::Term) -> Result<PrefixMap, RDFError> {
+    single::<RDF>(neighs, &ShaclVocab::sh_prefixes())?;
+    prefixes_of(rdf, term)
 }

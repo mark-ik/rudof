@@ -7,7 +7,7 @@ use prefixmap::{IriRef, PrefixMap};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::term::literal::ConcreteLiteral;
-use rudof_rdf::rdf_core::vocabs::{ShaclNodeExprVocab, ShaclVocab};
+use rudof_rdf::rdf_core::vocabs::{ShaclNodeExprVocab, ShaclVocab, XsdVocab};
 use rudof_rdf::rdf_core::{BuildRDF, SHACLPath};
 use std::collections::HashMap;
 
@@ -131,42 +131,52 @@ impl<'a, RDF: BuildRDF> NodeExprRegister<'a, RDF> {
         self.arc(property, head)
     }
 
-    /// Writes the `sh:prefixes` of a SPARQL expression as `sh:declare` entries, if it has any.
+    /// Writes the prefixes of a SPARQL expression.
     pub(crate) fn prefixes(&mut self, prefixes: &PrefixMap) -> Result<(), IRError> {
-        if prefixes.is_empty() {
-            return Ok(());
-        }
-
-        let holder: RDF::Subject = self
-            .graph
-            .add_bnode()
-            .map_err(|e| IRError::from_rdf_err::<RDF>("add an sh:prefixes blank node", e))?
-            .into();
-        let any_uri = IriRef::iri(IriS::new_unchecked("http://www.w3.org/2001/XMLSchema#anyURI"));
-        for (prefix, namespace) in prefixes.iter() {
-            let declare: RDF::Subject = self
-                .graph
-                .add_bnode()
-                .map_err(|e| IRError::from_rdf_err::<RDF>("add an sh:declare blank node", e))?
-                .into();
-            let prefix: RDF::Literal = prefix.to_owned().into();
-            let namespace = Object::Literal(ConcreteLiteral::lit_datatype(namespace.as_str(), &any_uri));
-            self.graph
-                .add_triple(declare.clone(), ShaclVocab::sh_prefix(), prefix)
-                .map_err(IRError::add_triple::<RDF>)?;
-            self.graph
-                .add_triple(
-                    declare.clone(),
-                    ShaclVocab::sh_namespace(),
-                    RDF::object_as_term(&namespace),
-                )
-                .map_err(IRError::add_triple::<RDF>)?;
-            let declare: RDF::Term = declare.into();
-            self.graph
-                .add_triple(holder.clone(), ShaclVocab::sh_declare(), declare)
-                .map_err(IRError::add_triple::<RDF>)?;
-        }
-        let holder: RDF::Term = holder.into();
-        self.arc(ShaclVocab::sh_prefixes(), holder)
+        add_prefixes(self.graph, self.subject.clone(), prefixes)
     }
+}
+
+/// Writes the prefixes for the query that `node` holds as `sh:declare` entries of its `sh:prefixes`,
+/// if it has any.
+pub(crate) fn add_prefixes<RDF: BuildRDF>(
+    graph: &mut RDF,
+    node: RDF::Subject,
+    prefixes: &PrefixMap,
+) -> Result<(), IRError> {
+    if prefixes.is_empty() {
+        return Ok(());
+    }
+
+    let holder: RDF::Subject = graph
+        .add_bnode()
+        .map_err(|e| IRError::from_rdf_err::<RDF>("add an sh:prefixes blank node", e))?
+        .into();
+    let any_uri = IriRef::iri(XsdVocab::xsd_any_uri());
+    for (prefix, namespace) in prefixes.iter() {
+        let declare: RDF::Subject = graph
+            .add_bnode()
+            .map_err(|e| IRError::from_rdf_err::<RDF>("add an sh:declare blank node", e))?
+            .into();
+        let prefix: RDF::Literal = prefix.to_owned().into();
+        let namespace = Object::Literal(ConcreteLiteral::lit_datatype(namespace.as_str(), &any_uri));
+        graph
+            .add_triple(declare.clone(), ShaclVocab::sh_prefix(), prefix)
+            .map_err(IRError::add_triple::<RDF>)?;
+        graph
+            .add_triple(
+                declare.clone(),
+                ShaclVocab::sh_namespace(),
+                RDF::object_as_term(&namespace),
+            )
+            .map_err(IRError::add_triple::<RDF>)?;
+        let declare: RDF::Term = declare.into();
+        graph
+            .add_triple(holder.clone(), ShaclVocab::sh_declare(), declare)
+            .map_err(IRError::add_triple::<RDF>)?;
+    }
+    let holder: RDF::Term = holder.into();
+    graph
+        .add_triple(node, ShaclVocab::sh_prefixes(), holder)
+        .map_err(IRError::add_triple::<RDF>)
 }

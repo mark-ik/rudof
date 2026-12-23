@@ -5,6 +5,8 @@ mod condition;
 mod derived;
 mod explicit_target;
 mod functions;
+#[cfg(feature = "sparql-constraints")]
+mod prefixes;
 mod reifier_shape;
 #[cfg(feature = "sparql-constraints")]
 mod sparql_functions;
