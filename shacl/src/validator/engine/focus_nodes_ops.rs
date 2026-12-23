@@ -1,14 +1,14 @@
 use crate::ast::error::ASTError;
 use crate::error::{IRError, ValidationError};
 use crate::ir::node_exprs::NodesMatching;
-use crate::ir::{IRNodeExpr, IRSchema, IRShape, IRTarget};
+use crate::ir::{IRNodeExpr, IRSchema, IRShape, IRTarget, Scope};
 use crate::types::Target;
 use crate::validator::engine::Engine;
 use crate::validator::nodes::FocusNodes;
 use rudof_rdf::rdf_core::term::{Object, Triple};
-use rudof_rdf::rdf_core::vocabs::{RdfVocab, ShaclVocab};
+use rudof_rdf::rdf_core::vocabs::ShaclVocab;
 use rudof_rdf::rdf_core::{NeighsRDF, Rdf};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt::Debug;
 use std::sync::Arc;
 
@@ -30,7 +30,11 @@ impl<RDF: NeighsRDF + Debug> FocusNodesOps<RDF> for IRShape {
     ) -> Result<FocusNodes<RDF>, ValidationError> {
         let mut nodes = Vec::new();
         for target in self.targets() {
-            nodes.extend(target_nodes(target, store, runner, shapes_graph)?.iter().cloned());
+            nodes.extend(
+                target_nodes(self.id(), target, store, runner, shapes_graph)?
+                    .iter()
+                    .cloned(),
+            );
         }
         if named_shapes(store, runner)?.contains(self.id()) {
             let shape = RDF::object_as_term(self.id());
@@ -64,15 +68,16 @@ pub(crate) fn named_shapes<RDF: NeighsRDF>(
     Ok(named)
 }
 
-/// The nodes `target` declares as a target from `store`.
+/// The nodes `target` declares as a target of `shape` from `store`.
 fn target_nodes<RDF: NeighsRDF + Debug>(
+    shape: &Object,
     target: &IRTarget,
     store: &RDF,
     runner: &mut dyn Engine<RDF>,
     shapes_graph: &IRSchema,
 ) -> Result<FocusNodes<RDF>, ValidationError> {
     match target {
-        Target::Node(e) => target_node_expr(e, store, runner, shapes_graph),
+        Target::Node(e) => target_node_expr(shape, e, store, runner, shapes_graph),
         Target::Class(c) => runner.target_class(store, c),
         Target::SubjectsOf(p) => runner.target_subject_of(store, p),
         Target::ObjectsOf(p) => runner.target_object_of(store, p),
@@ -98,18 +103,16 @@ fn target_where<RDF: NeighsRDF + Debug>(
         .get_idx(shape)
         .ok_or_else(|| IRError::from(ASTError::from(shape.clone())))?;
 
-    let focus = RDF::object_as_term(&Object::iri(RdfVocab::rdf_nil()));
     runner.node_expr_state().steps = 0;
-    let nodes = NodesMatching::new(idx).evaluate(store, &focus, &HashMap::new(), runner, shapes_graph)?;
+    let nodes = NodesMatching::new(idx).evaluate(store, None, &Scope::default(), runner, shapes_graph)?;
 
     Ok(FocusNodes::from_iter(nodes))
 }
 
-/// Evaluates a `sh:targetNode` node expression, whose output nodes are the target.
-///
-/// A target is declared before there is any focus node, so an expression that reads one
-/// has nothing to read, and is reported instead of being given an arbitrary node.
+/// Evaluates a `sh:targetNode` node expression of `shape`, whose output nodes are the target. As it
+/// says where the focus nodes come from, its own focus node is the shape.
 fn target_node_expr<RDF: NeighsRDF + Debug>(
+    shape: &Object,
     expr: &IRNodeExpr,
     store: &RDF,
     runner: &mut dyn Engine<RDF>,
@@ -119,17 +122,11 @@ fn target_node_expr<RDF: NeighsRDF + Debug>(
     if let Some(node) = expr.as_constant() {
         return runner.target_node(store, &node);
     }
-    if expr.reads_focus() {
-        return Err(ValidationError::TargetNodeExprReadsFocus(expr.to_string()));
-    }
-
-    // Never read, as the expression does not read the focus node
-    let focus = RDF::object_as_term(&Object::iri(RdfVocab::rdf_nil()));
-    let scope = HashMap::new();
 
     // The expression is evaluated once, outside of any other one
     runner.node_expr_state().steps = 0;
-    let nodes = expr.evaluate(store, &focus, &scope, runner, shapes_graph)?;
+    let shape = RDF::object_as_term(shape);
+    let nodes = expr.evaluate(store, Some(&shape), &Scope::default(), runner, shapes_graph)?;
 
     Ok(FocusNodes::from_iter(nodes))
 }

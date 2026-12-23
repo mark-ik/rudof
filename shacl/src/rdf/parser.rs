@@ -3,7 +3,7 @@ use crate::rdf::State;
 use crate::rdf::error::ShaclParserError;
 use crate::rdf::parameters::parameters;
 use crate::rdf::parsers::constraint::one_value;
-use crate::rdf::parsers::node_expr::node_expr_from_term;
+use crate::rdf::parsers::node_expr::{functions, node_expr_from_term};
 use crate::rdf::parsers::sparql::custom::CustomComponents;
 use crate::rdf::parsers::{list_with_budget, node_shape, parse_rules, property_shape};
 use crate::rdf::type_properties::type_properties;
@@ -36,6 +36,7 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
 
         // A path, node expression or list shared by many shapes is parsed for each of them, so they share one budget
         let budget: Arc<ParseBudget> = Arc::default();
+        let functions = functions(self.rdf_parser.rdf_mut(), &budget)?;
         let mut custom = CustomComponents::parse(self.rdf_parser.rdf_mut())?;
         let rules = parse_rules(self.rdf_parser.rdf_mut(), &budget)?;
         let mut candidates = self.shapes_candidates(&budget, &mut custom)?;
@@ -63,6 +64,7 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
             .with_shapes(self.shapes.clone()) // TODO - Maybe avoid the shapes clone
             .with_custom_component_definitions(custom.into_definitions())
             .with_type_properties(type_properties(self.rdf_parser.rdf())?)
+            .with_functions(functions)
             .with_rules(rules.rules))
     }
 

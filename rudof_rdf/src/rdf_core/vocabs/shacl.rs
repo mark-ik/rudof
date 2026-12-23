@@ -165,6 +165,22 @@ vocab_term!(ShaclVocab, SH_SPARQL_ASK_VALIDATOR, "SPARQLAskValidator");
 vocab_term!(ShaclVocab, SH_SPARQL_SELECT_VALIDATOR, "SPARQLSelectValidator");
 vocab_term!(ShaclVocab, SH_LABEL_TEMPLATE, "labelTemplate");
 
+// Custom node expressions (SHACL 1.2)
+vocab_term!(ShaclVocab, SH_BODY_EXPRESSION, "bodyExpression");
+vocab_term!(ShaclVocab, SH_KEY_PARAMETER, "keyParameter");
+vocab_term!(ShaclVocab, SH_LIST_PARAMETER_EXPRESSION, "ListParameterExpression");
+vocab_term!(
+    ShaclVocab,
+    SH_LIST_PARAMETER_EXPRESSION_FUNCTION,
+    "ListParameterExpressionFunction"
+);
+vocab_term!(ShaclVocab, SH_NAMED_PARAMETER_EXPRESSION, "NamedParameterExpression");
+vocab_term!(
+    ShaclVocab,
+    SH_NAMED_PARAMETER_EXPRESSION_FUNCTION,
+    "NamedParameterExpressionFunction"
+);
+
 // SHACL Paths
 vocab_term!(ShaclVocab, SH_ALTERNATIVE_PATH, "alternativePath");
 vocab_term!(ShaclVocab, SH_ZERO_OR_ONE_PATH, "zeroOrOnePath");

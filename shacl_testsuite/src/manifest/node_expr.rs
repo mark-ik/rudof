@@ -1,11 +1,11 @@
 use crate::TestSuiteError;
 use crate::manifest::{Manifest, ManifestEntry, ManifestGraph};
-use oxrdf::{NamedNode, NamedOrBlankNode, Term};
+use oxrdf::{NamedOrBlankNode, Term};
 use rudof_rdf::rdf_core::term::Triple;
 use rudof_rdf::rdf_core::vocabs::{RdfsVocab, ShaclTestVocab, TestManifestVocab};
 use rudof_rdf::rdf_core::{Any, NeighsRDF};
 use shacl::ast::ASTNodeExpr;
-use shacl::ir::{IRNodeExpr, IRSchema};
+use shacl::ir::{IRNodeExpr, IRSchema, Scope};
 use shacl::rdf::ShaclParser;
 use shacl::validator::RecursionSemantics;
 use shacl::validator::engine::NativeEngine;
@@ -14,6 +14,15 @@ use std::collections::HashMap;
 /// A manifest for `sht:EvalNodeExpr` tests
 pub type NodeExprManifest = Manifest<NodeExprTest>;
 
+/// What the evaluation of a node expression produces
+#[derive(Debug)]
+pub enum NodeExprResult {
+    /// The output nodes
+    Nodes(Vec<Term>),
+    /// An evaluation failure, with its reason if it is known
+    Failure(Option<String>),
+}
+
 /// One `sht:EvalNodeExpr` test case
 pub struct NodeExprTest {
     pub label: String,
@@ -21,7 +30,26 @@ pub struct NodeExprTest {
     pub fnode: Option<Term>,
     pub scope: HashMap<String, Term>,
     pub ignore_order: bool,
-    pub expected: Vec<Term>,
+    pub expected: NodeExprResult,
+}
+
+impl NodeExprTest {
+    /// Whether `actual` is the result that the test expects
+    pub fn accepts(&self, actual: &NodeExprResult) -> bool {
+        match (&self.expected, actual) {
+            (NodeExprResult::Nodes(expected), NodeExprResult::Nodes(actual)) if self.ignore_order => {
+                let sorted = |nodes: &[Term]| {
+                    let mut nodes = nodes.iter().map(ToString::to_string).collect::<Vec<_>>();
+                    nodes.sort();
+                    nodes
+                };
+                sorted(expected) == sorted(actual)
+            },
+            (NodeExprResult::Nodes(expected), NodeExprResult::Nodes(actual)) => expected == actual,
+            (NodeExprResult::Failure(_), NodeExprResult::Failure(_)) => true,
+            _ => false,
+        }
+    }
 }
 
 impl ManifestEntry for NodeExprTest {
@@ -52,8 +80,9 @@ impl ManifestEntry for NodeExprTest {
         }
 
         let expected = match manifest.value(&entry, &TestManifestVocab::mf_result().into())? {
-            None => Vec::new(),
-            Some(res) => manifest.list(res)?,
+            None => NodeExprResult::Nodes(Vec::new()),
+            Some(res) if res == Term::NamedNode(ShaclTestVocab::sht_failure().into()) => NodeExprResult::Failure(None),
+            Some(res) => NodeExprResult::Nodes(manifest.list(res)?),
         };
 
         Ok(Self {
@@ -68,8 +97,9 @@ impl ManifestEntry for NodeExprTest {
 }
 
 impl NodeExprManifest {
-    /// Parses, compiles and evaluates test's node expressions
-    pub fn evaluate(&self, test: &NodeExprTest) -> Result<Vec<Term>, TestSuiteError> {
+    /// Parses, compiles and evaluates test's node expressions. Only a failure of the evaluation
+    /// itself is a result, not one to parse or compile the expression.
+    pub fn evaluate(&self, test: &NodeExprTest) -> Result<NodeExprResult, TestSuiteError> {
         let store = self.graph().store();
         let mut parser = ShaclParser::new(store.clone());
         let ast = parser.parse()?;
@@ -77,17 +107,14 @@ impl NodeExprManifest {
         let mut ir = IRSchema::compile(&ast)?;
         let expr: IRNodeExpr = IRNodeExpr::compile(&expr, &ast, &mut ir)?;
 
-        let focus = test
-            .fnode
-            .clone()
-            .unwrap_or_else(|| Term::NamedNode(NamedNode::new_unchecked("urn:x-rudof:no-focus-node")));
-
         let mut engine = NativeEngine::new(RecursionSemantics::default());
+        let scope = Scope::Variables(test.scope.clone());
 
-        let values = expr
-            .evaluate(store, &focus, &test.scope, &mut engine, &ir)
-            .map_err(|e| TestSuiteError::Validation(e.to_string()))?;
-
-        Ok(values)
+        Ok(
+            match expr.evaluate(store, test.fnode.as_ref(), &scope, &mut engine, &ir) {
+                Ok(nodes) => NodeExprResult::Nodes(nodes),
+                Err(error) => NodeExprResult::Failure(Some(error.to_string())),
+            },
+        )
     }
 }

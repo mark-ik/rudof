@@ -10,20 +10,10 @@ pub fn node_expr_runner(path: String) -> Result<(), TestSuiteError> {
     for test in tests {
         let actual = manifest.evaluate(&test)?;
 
-        let equals = if test.ignore_order {
-            let mut actual = actual.iter().map(ToString::to_string).collect::<Vec<_>>();
-            let mut expected = test.expected.iter().map(ToString::to_string).collect::<Vec<_>>();
-            actual.sort();
-            expected.sort();
-            actual == expected
-        } else {
-            actual == test.expected
-        };
-
-        if !equals {
+        if !test.accepts(&actual) {
             println!("❌ {}", test.label);
-            println!("Expected output nodes:\n{:#?}", test.expected);
-            println!("Actual output nodes:\n{actual:#?}");
+            println!("Expected:\n{:#?}", test.expected);
+            println!("Actual:\n{actual:#?}");
             return Err(TestSuiteError::NotEquals);
         }
     }

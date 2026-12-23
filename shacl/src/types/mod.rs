@@ -1,4 +1,5 @@
 mod closed_info;
+mod function;
 mod message_interpolation;
 mod message_map;
 mod node_kind;
@@ -10,6 +11,7 @@ mod type_properties;
 mod value;
 
 pub use closed_info::{ClosedInfo, ClosedValue};
+pub use function::{ArgKey, Arguments, Function, FunctionKind, FunctionParameter, Functions};
 pub use message_interpolation::{interpolate_message, object_to_message_value};
 pub use message_map::MessageMap;
 pub use node_kind::NodeKind;

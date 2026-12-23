@@ -3,21 +3,24 @@ use crate::error::{IRError, NodeExprEvalError};
 use crate::ir::dg::{DependencyGraph, PosNeg};
 use crate::ir::node_expr_register::{NodeExprRegister, Shapes};
 use crate::ir::node_exprs::{
-    Concat, ConformsToShape, Count, Distinct, Empty, Exists, Filter, FindFirst, FlatMap, IfExpression, InstancesOf,
-    Intersection, Iri, Limit, List, Literal, MatchAll, Max, Min, NodesMatching, Offset, OrderBy, PathValues, Remove,
-    Select, SparqlExpr, Sum, TripleTerm, Var,
+    Arg, Call, Concat, ConformsToShape, Count, Distinct, Empty, Exists, Filter, FindFirst, FlatMap, IfExpression,
+    InstancesOf, Intersection, Iri, Limit, List, Literal, MatchAll, Max, Min, NodesMatching, Offset, OrderBy,
+    PathValues, Remove, Select, SparqlExpr, Sum, TripleTerm, Var,
 };
-use crate::ir::{IRSchema, ShapeLabelIdx, add_shape_edge, convert_iri_ref};
+use crate::ir::{IRSchema, Scope, ShapeLabelIdx, add_shape_edge, convert_iri_ref};
 use crate::validator::engine::Engine;
 use rudof_rdf::rdf_core::term::{IriOrBlankNode, Object};
 use rudof_rdf::rdf_core::vocabs::{ShaclNodeExprVocab, ShaclVocab};
 use rudof_rdf::rdf_core::{BuildRDF, NeighsRDF};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt::{Debug, Display, Formatter};
 use std::ops::Deref;
 
 /// Expressions evaluated for one focus node.
 const MAX_EVAL_STEPS: usize = 1_000_000;
+
+/// Expressions evaluated inside one another. On wasm, the stack cannot grow.
+const MAX_EVAL_DEPTH: usize = if cfg!(target_family = "wasm") { 256 } else { 4_096 };
 
 /// The node a shape-taking node expression refers its shape by, as a shape id.
 fn shape_id(node: IriOrBlankNode) -> Object {
@@ -67,6 +70,10 @@ pub enum IRNodeExpr {
     InstancesOf(InstancesOf),
     NodesMatching(NodesMatching),
     ConformsToShape(ConformsToShape),
+
+    // Custom expressions
+    Arg(Arg),
+    Call(Call),
 
     // SHACL-SPARQL expressions
     Select(Select),
@@ -186,7 +193,15 @@ impl IRNodeExpr {
             },
             ASTNodeExpr::Select { query, prefixes } => Self::Select(Select::new(query, prefixes)),
             ASTNodeExpr::SparqlExpr { expr, prefixes } => Self::SparqlExpr(SparqlExpr::new(expr, prefixes)),
-            ASTNodeExpr::InstancesOf(instances) => Self::InstancesOf(InstancesOf::new(convert_iri_ref(instances)?)),
+            ASTNodeExpr::InstancesOf(classes) => {
+                let c = IRNodeExpr::compile(classes.as_ref(), ast, ir)?;
+                Self::InstancesOf(InstancesOf::new(c))
+            },
+            ASTNodeExpr::Arg(key) => Self::Arg(Arg::new(key)),
+            ASTNodeExpr::Call { function, arguments } => {
+                let arguments = arguments.try_map(|argument| IRNodeExpr::compile(argument, ast, ir))?;
+                Self::Call(Call::new(function, arguments))
+            },
             ASTNodeExpr::NodesMatching(node) => {
                 let idx = ir.register_shape(&shape_id(node), None, ast)?;
                 Self::NodesMatching(NodesMatching::new(idx))
@@ -297,7 +312,9 @@ impl IRNodeExpr {
                 register.string(ShaclVocab::sh_sparql_expr(), se.expr())?;
                 register.prefixes(se.prefixes())
             },
-            IRNodeExpr::InstancesOf(io) => register.iri(ShaclNodeExprVocab::shnex_instances_of(), io.iri()),
+            IRNodeExpr::InstancesOf(io) => register.expr(ShaclNodeExprVocab::shnex_instances_of(), io.classes()),
+            IRNodeExpr::Arg(arg) => register.arg_key(ShaclNodeExprVocab::shnex_arg(), arg.key()),
+            IRNodeExpr::Call(call) => register.arguments(call.function(), call.arguments()),
             IRNodeExpr::NodesMatching(nm) => register.shape(ShaclNodeExprVocab::shnex_nodes_matching(), nm.shape()),
             IRNodeExpr::ConformsToShape(cts) => {
                 register.expr_list(ShaclNodeExprVocab::shnex_conforms_to_shape(), [cts.node(), cts.shape()])
@@ -317,7 +334,7 @@ impl IRNodeExpr {
     }
 
     /// The expressions this one is built from, in no particular order.
-    fn nested(&self) -> Vec<&IRNodeExpr> {
+    pub(crate) fn nested(&self) -> Vec<&IRNodeExpr> {
         match self {
             IRNodeExpr::Iri(_)
             | IRNodeExpr::Literal(_)
@@ -325,7 +342,7 @@ impl IRNodeExpr {
             | IRNodeExpr::Empty(_)
             | IRNodeExpr::Var(_)
             | IRNodeExpr::List(_)
-            | IRNodeExpr::InstancesOf(_)
+            | IRNodeExpr::Arg(_)
             | IRNodeExpr::NodesMatching(_)
             | IRNodeExpr::Select(_)
             | IRNodeExpr::SparqlExpr(_) => Vec::new(),
@@ -353,12 +370,14 @@ impl IRNodeExpr {
             IRNodeExpr::Min(m) => vec![m.min()],
             IRNodeExpr::Max(m) => vec![m.max()],
             IRNodeExpr::Sum(s) => vec![s.sum()],
+            IRNodeExpr::InstancesOf(io) => vec![io.classes()],
             IRNodeExpr::ConformsToShape(cts) => vec![cts.node(), cts.shape()],
+            IRNodeExpr::Call(call) => call.arguments().iter().collect(),
         }
     }
 
     /// The shape the expression refers to, when it is known before the expression is evaluated.
-    fn referred_shape(&self) -> Option<ShapeLabelIdx> {
+    pub(crate) fn referred_shape(&self) -> Option<ShapeLabelIdx> {
         match self {
             IRNodeExpr::Filter(f) => Some(*f.filter_shape()),
             IRNodeExpr::FindFirst(ff) => Some(*ff.find_first()),
@@ -381,6 +400,13 @@ impl IRNodeExpr {
             if let Some(shape) = self.referred_shape() {
                 add_shape_edge(idx, shape, dg, posneg.change(), ir, cache);
             }
+            if let IRNodeExpr::Call(call) = self
+                && let Some(function) = ir.function(call.function())
+            {
+                for shape in function.shapes() {
+                    add_shape_edge(idx, *shape, dg, posneg.change(), ir, cache);
+                }
+            }
 
             for nested in self.nested() {
                 nested.add_edges(idx, dg, posneg, ir, cache);
@@ -396,11 +422,14 @@ impl IRNodeExpr {
             | IRNodeExpr::TripleTerm(_)
             | IRNodeExpr::Empty(_)
             | IRNodeExpr::List(_)
-            | IRNodeExpr::InstancesOf(_)
             | IRNodeExpr::NodesMatching(_) => false,
             // The focus node, or a variable of the scope, which SPARQL expressions bind as $this
-            // and as variables
-            IRNodeExpr::Var(_) | IRNodeExpr::Select(_) | IRNodeExpr::SparqlExpr(_) => true,
+            // and as variables. The body of a function can read it, and so can the argument of one
+            IRNodeExpr::Var(_)
+            | IRNodeExpr::Select(_)
+            | IRNodeExpr::SparqlExpr(_)
+            | IRNodeExpr::Call(_)
+            | IRNodeExpr::Arg(_) => true,
             IRNodeExpr::PathValues(pv) => pv.focus_nodes().is_none_or(Self::reads_focus),
             IRNodeExpr::Exists(e) => e.exists().reads_focus(),
             IRNodeExpr::IfExpression(ie) => [Some(ie.if_condition()), ie.then(), ie.else_expression()]
@@ -417,6 +446,7 @@ impl IRNodeExpr {
             IRNodeExpr::Min(m) => m.min().reads_focus(),
             IRNodeExpr::Max(m) => m.max().reads_focus(),
             IRNodeExpr::Sum(s) => s.sum().reads_focus(),
+            IRNodeExpr::InstancesOf(io) => io.classes().reads_focus(),
             IRNodeExpr::ConformsToShape(cts) => cts.node().reads_focus() || cts.shape().reads_focus(),
             // These take each of their nodes as the focus node of their shape or inner expression
             IRNodeExpr::Filter(f) => f.nodes().reads_focus(),
@@ -427,15 +457,45 @@ impl IRNodeExpr {
         }
     }
 
+    /// Evaluates the expression for `focus`, which is only `None` outside of validation. The output
+    /// nodes can repeat, and their order matters.
     pub fn evaluate<Rdf: NeighsRDF + Debug>(
         &self,
         store: &Rdf,
-        focus: &Rdf::Term,
-        scope: &HashMap<String, Rdf::Term>,
+        focus: Option<&Rdf::Term>,
+        scope: &Scope<'_, Rdf::Term>,
         runner: &mut dyn Engine<Rdf>,
         ir: &IRSchema,
     ) -> Result<Vec<Rdf::Term>, IRError> {
-        let out = match self {
+        // A function can call itself without an end, and so can a shape that an expression refers to
+        let state = runner.node_expr_state();
+        if state.depth >= MAX_EVAL_DEPTH {
+            return Err(NodeExprEvalError::TooDeep(MAX_EVAL_DEPTH).into());
+        }
+        state.depth += 1;
+        let out = crate::with_stack(|| self.evaluate_level(store, focus, scope, runner, ir));
+
+        // The data can fan an expression out exponentially, as nested shnex:flatMap over
+        // nodes with two values each does, so the work for one focus node is capped
+        let state = runner.node_expr_state();
+        state.depth -= 1;
+        state.steps += 1;
+        if out.is_ok() && state.steps > MAX_EVAL_STEPS {
+            return Err(NodeExprEvalError::TooManySteps(MAX_EVAL_STEPS).into());
+        }
+
+        out
+    }
+
+    fn evaluate_level<Rdf: NeighsRDF + Debug>(
+        &self,
+        store: &Rdf,
+        focus: Option<&Rdf::Term>,
+        scope: &Scope<'_, Rdf::Term>,
+        runner: &mut dyn Engine<Rdf>,
+        ir: &IRSchema,
+    ) -> Result<Vec<Rdf::Term>, IRError> {
+        match self {
             IRNodeExpr::Iri(i) => i.evaluate(store, focus, scope, runner, ir),
             IRNodeExpr::Literal(l) => l.evaluate(store, focus, scope, runner, ir),
             IRNodeExpr::TripleTerm(t) => t.evaluate(store, focus, scope, runner, ir),
@@ -464,18 +524,10 @@ impl IRNodeExpr {
             IRNodeExpr::NodesMatching(nm) => nm.evaluate(store, focus, scope, runner, ir),
             IRNodeExpr::ConformsToShape(cts) => cts.evaluate(store, focus, scope, runner, ir),
             IRNodeExpr::Select(sel) => sel.evaluate(store, focus, scope, runner, ir),
+            IRNodeExpr::Arg(arg) => arg.evaluate(store, focus, scope, runner, ir),
+            IRNodeExpr::Call(call) => call.evaluate(store, focus, scope, runner, ir),
             IRNodeExpr::SparqlExpr(se) => se.evaluate(store, focus, scope, runner, ir),
-        }?;
-
-        // The data can fan an expression out exponentially, as nested shnex:flatMap over
-        // nodes with two values each does, so the work for one focus node is capped
-        let state = runner.node_expr_state();
-        state.steps += 1;
-        if state.steps > MAX_EVAL_STEPS {
-            return Err(NodeExprEvalError::TooManySteps(MAX_EVAL_STEPS).into());
         }
-
-        Ok(out)
     }
 }
 
@@ -509,6 +561,8 @@ impl Display for IRNodeExpr {
             IRNodeExpr::InstancesOf(io) => write!(f, "{io}"),
             IRNodeExpr::NodesMatching(nm) => write!(f, "{nm}"),
             IRNodeExpr::ConformsToShape(cts) => write!(f, "{cts}"),
+            IRNodeExpr::Arg(arg) => write!(f, "{arg}"),
+            IRNodeExpr::Call(call) => write!(f, "{call}"),
             IRNodeExpr::Select(sel) => write!(f, "{sel}"),
             IRNodeExpr::SparqlExpr(se) => write!(f, "{se}"),
         }

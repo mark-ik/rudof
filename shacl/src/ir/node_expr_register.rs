@@ -2,6 +2,7 @@ use crate::ir::error::IRError;
 use crate::ir::node_expr::IRNodeExpr;
 use crate::ir::shape::IRShape;
 use crate::ir::shape_label_idx::ShapeLabelIdx;
+use crate::types::{ArgKey, Arguments};
 use prefixmap::{IriRef, PrefixMap};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
@@ -37,6 +38,28 @@ impl<'a, RDF: BuildRDF> NodeExprRegister<'a, RDF> {
         self.graph
             .add_triple(self.subject.clone(), property, value)
             .map_err(IRError::add_triple::<RDF>)
+    }
+
+    /// Writes the key of a `shnex:arg`.
+    pub(crate) fn arg_key(&mut self, property: IriS, key: &ArgKey) -> Result<(), IRError> {
+        match key {
+            ArgKey::Index(index) => {
+                let literal: RDF::Literal = (*index as i128).into();
+                self.arc(property, literal.into())
+            },
+            ArgKey::Parameter(path) => self.iri(property, path),
+        }
+    }
+
+    /// Writes the arguments of a call of `function`.
+    pub(crate) fn arguments(&mut self, function: &IriS, arguments: &Arguments<IRNodeExpr>) -> Result<(), IRError> {
+        match arguments {
+            Arguments::List(arguments) => self.expr_list(function.clone(), arguments),
+            Arguments::Named(arguments) => {
+                let mut arguments = arguments.iter();
+                arguments.try_for_each(|(path, argument)| self.expr(path.clone(), argument))
+            },
+        }
     }
 
     pub(crate) fn iri(&mut self, property: IriS, value: &IriS) -> Result<(), IRError> {

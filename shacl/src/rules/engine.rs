@@ -1,6 +1,6 @@
 //! The execution of a rule set.
 
-use crate::ir::{IRNodeExpr, IRRule, IRRuleKind, IRSchema, IRShape, RecursionSemantics, node_expr_is_true};
+use crate::ir::{IRNodeExpr, IRRule, IRRuleKind, IRSchema, IRShape, RecursionSemantics, Scope, node_expr_is_true};
 use crate::rules::RulesError;
 use crate::validator::engine::Engine;
 use crate::validator::engine::NativeEngine;
@@ -13,7 +13,7 @@ use rudof_rdf::rdf_core::SHACLPath;
 use rudof_rdf::rdf_core::vocabs::{RdfVocab, RdfVocabulary, ShaclVocab};
 use rudof_rdf::rdf_impl::OxigraphInMemory;
 use rust_decimal::Decimal;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 /// The number of iterations over the rules of a layer after which the execution fails.
 pub const MAX_ITERATIONS: usize = 1_000;
@@ -335,7 +335,7 @@ impl<'a> Snapshot<'a> {
         };
         Engine::<OxigraphInMemory>::node_expr_state(engine).steps = 0;
         let values = expr
-            .evaluate(&self.graph, node, &HashMap::new(), engine, ir)
+            .evaluate(&self.graph, Some(node), &Scope::default(), engine, ir)
             .map_err(|e| e.to_string())?;
         Ok(node_expr_is_true::<OxigraphInMemory>(&values))
     }
@@ -348,11 +348,8 @@ impl<'a> Snapshot<'a> {
         engine: &mut NativeEngine,
         rule: &str,
     ) -> Result<Vec<Term>, RulesError> {
-        // A global rule has no focus node, which an expression that reads it does not find
-        let no_focus = Term::NamedNode(NamedNode::new_unchecked(RdfVocab::RDF_NIL));
-        let focus = focus.unwrap_or(&no_focus);
         Engine::<OxigraphInMemory>::node_expr_state(engine).steps = 0;
-        expr.evaluate(&self.graph, focus, &HashMap::new(), engine, ir)
+        expr.evaluate(&self.graph, focus, &Scope::default(), engine, ir)
             .map_err(|e| RulesError::NodeExpr {
                 rule: rule.to_owned(),
                 msg: e.to_string(),

@@ -435,24 +435,6 @@ test = "shacl12::urn:x-shacl-test:/node-expr/shnex/failure-nested-propagates"
 test = "shacl12::urn:x-shacl-test:/node-expr/shnex/failure-pathValues-two-focusNodes"
 
 [[ignored]]
-test = "shacl12::urn:x-shacl-test:/node-expr/shnex/instancesOf-base-class"
-
-[[ignored]]
-test = "shacl12::urn:x-shacl-test:/node-expr/shnex/instancesOf-empty"
-
-[[ignored]]
-test = "shacl12::urn:x-shacl-test:/node-expr/shnex/instancesOf-expression"
-
-[[ignored]]
-test = "shacl12::urn:x-shacl-test:/node-expr/shnex/instancesOf-no-instances"
-
-[[ignored]]
-test = "shacl12::urn:x-shacl-test:/node-expr/shnex/instancesOf-sub-class"
-
-[[ignored]]
-test = "shacl12::urn:x-shacl-test:/node-expr/shnex/instancesOf-two-classes"
-
-[[ignored]]
 test = "shacl12::urn:x-shacl-test:/sparql/functions/blankNodeArgument-001"
 
 [[ignored]]
@@ -478,7 +460,3 @@ test = "shacl12::urn:x-shacl-test:/sparql/node/prefixes-004"
 
 [[ignored]]
 test = "shacl12::urn:x-shacl-test:/sparql/pre-binding/unsupported-sparql-006"
-
-[[ignored]]
-test = "shacl12::urn:x-shacl-test:/sparql/targets/targetNode-select-001"
-reason = "needs a real reason - see: cargo test -p shacl --test shacl_testsuite -- 'shacl12::urn:x-shacl-test:/sparql/targets/targetNode-select-001'"

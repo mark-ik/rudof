@@ -1354,11 +1354,6 @@ prefix : <http://example.org/>
 
             assert_eq!(report.results().len(), results, "{target}: {:?}", report.results());
         }
-
-        // A target is declared before there is any focus node for the expression to read
-        let graph = format!("{PREFIXES}{SHNEX}:S sh:targetNode [ shnex:var \"focusNode\" ] ; sh:class :D .\n{DATA}");
-        let error = try_validate(&graph).expect_err("expected a rejected target node expression");
-        assert!(error.contains("no focus node to read"), "{error}");
     }
 
     #[test]

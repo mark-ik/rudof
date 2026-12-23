@@ -1,3 +1,5 @@
+mod arg;
+mod call;
 mod concat;
 mod conforms_to_shape;
 mod count;
@@ -27,6 +29,8 @@ mod sum;
 mod triple_term;
 mod var;
 
+pub use arg::Arg;
+pub use call::Call;
 pub use concat::Concat;
 pub use conforms_to_shape::ConformsToShape;
 pub use count::Count;
@@ -55,3 +59,12 @@ pub use sparql::{Select, SparqlExpr};
 pub use sum::Sum;
 pub use triple_term::TripleTerm;
 pub use var::Var;
+
+use crate::error::NodeExprEvalError;
+use std::fmt::Display;
+
+/// The focus node, which `expr` is applied to. An evaluation outside of validation may not have one.
+fn focus_nodes<T: Clone>(focus: Option<&T>, expr: &impl Display) -> Result<Vec<T>, NodeExprEvalError> {
+    let focus = focus.ok_or_else(|| NodeExprEvalError::MissingFNode(expr.to_string()))?;
+    Ok(vec![focus.clone()])
+}

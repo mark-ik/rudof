@@ -1,5 +1,5 @@
 use crate::error::ValidationError;
-use crate::ir::{IRComponent, IRNodeExpr, IRSchema, IRShape, ShapeLabelIdx, node_expr_is_true};
+use crate::ir::{IRComponent, IRNodeExpr, IRSchema, IRShape, Scope, ShapeLabelIdx, node_expr_is_true};
 use crate::types::{ConstraintIdx, Overrides};
 use crate::validator::constraints::failed_checks;
 use crate::validator::engine::Engine;
@@ -490,7 +490,6 @@ where
     // The shape may be validated for the shnex:nodesMatching of an expression being evaluated,
     // whose step count is put back after the ones counted here
     let outer_steps = runner.node_expr_state().steps;
-    let scope = HashMap::new();
     let mut active = HashSet::new();
     let mut failed = None;
     for node in focus_nodes {
@@ -499,7 +498,7 @@ where
             || {
                 deactivated.iter().try_fold(false, |off, expr| {
                     runner.node_expr_state().steps = 0;
-                    let values = expr.evaluate(store, node, &scope, runner, shapes_graph)?;
+                    let values = expr.evaluate(store, Some(node), &Scope::default(), runner, shapes_graph)?;
                     Ok(off || node_expr_is_true::<RDF>(&values))
                 })
             },

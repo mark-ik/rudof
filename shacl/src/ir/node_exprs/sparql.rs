@@ -1,12 +1,11 @@
 use crate::error::IRError;
-use crate::ir::IRSchema;
 use crate::ir::error::NodeExprEvalError;
+use crate::ir::{IRSchema, Scope};
 use crate::validator::constraints::inject_values_into_where;
 use crate::validator::engine::Engine;
 use prefixmap::PrefixMap;
 use rudof_rdf::rdf_core::NeighsRDF;
 use rudof_rdf::rdf_core::term::Object;
-use std::collections::HashMap;
 use std::fmt::{Debug, Display, Formatter};
 
 /// `sh:select`: the bindings of the only variable a SPARQL SELECT query projects.
@@ -32,16 +31,16 @@ impl Select {
     pub fn evaluate<Rdf: NeighsRDF + Debug>(
         &self,
         store: &Rdf,
-        focus: &Rdf::Term,
-        scope: &HashMap<String, Rdf::Term>,
+        focus: Option<&Rdf::Term>,
+        scope: &Scope<'_, Rdf::Term>,
         runner: &mut dyn Engine<Rdf>,
         _: &IRSchema,
     ) -> Result<Vec<Rdf::Term>, IRError> {
         let header = prefix_header(&self.prefixes);
-        let bindings = bindings::<Rdf>(focus, scope)?;
+        let bindings = bindings(focus, scope)?;
         if has_blank_node::<Rdf>(&bindings)? {
             let query = format!("{header}{}", self.query);
-            return Ok(runner.select_values_prebound(store, &query, &bindings)?);
+            return Ok(runner.select_values_prebound(store, &query, &borrowed(&bindings))?);
         }
         let query = format!(
             "{header}{}",
@@ -80,16 +79,16 @@ impl SparqlExpr {
     pub fn evaluate<Rdf: NeighsRDF + Debug>(
         &self,
         store: &Rdf,
-        focus: &Rdf::Term,
-        scope: &HashMap<String, Rdf::Term>,
+        focus: Option<&Rdf::Term>,
+        scope: &Scope<'_, Rdf::Term>,
         runner: &mut dyn Engine<Rdf>,
         _: &IRSchema,
     ) -> Result<Vec<Rdf::Term>, IRError> {
         let header = prefix_header(&self.prefixes);
-        let bindings = bindings::<Rdf>(focus, scope)?;
+        let bindings = bindings(focus, scope)?;
         if has_blank_node::<Rdf>(&bindings)? {
             let query = format!("{header}SELECT ({} AS ?result) WHERE {{ }}", self.expr);
-            return Ok(runner.select_values_prebound(store, &query, &bindings)?);
+            return Ok(runner.select_values_prebound(store, &query, &borrowed(&bindings))?);
         }
         let query = format!(
             "{header}SELECT ({} AS ?result) WHERE {{ {} }}",
@@ -113,24 +112,18 @@ fn prefix_header(prefixes: &PrefixMap) -> String {
         .collect()
 }
 
-/// `$this` bound to the focus node, and each scope variable bound to its value.
-fn bindings<'a, Rdf: NeighsRDF>(
-    focus: &'a Rdf::Term,
-    scope: &'a HashMap<String, Rdf::Term>,
-) -> Result<Vec<(&'a str, &'a Rdf::Term)>, IRError> {
-    if scope.contains_key("this") {
-        return Err(NodeExprEvalError::SparqlThisInScope.into());
-    }
-    let mut bindings = vec![("this", focus)];
-    // Sorted, so the query text does not depend on the order of the map
-    let mut vars: Vec<_> = scope.iter().map(|(name, term)| (name.as_str(), term)).collect();
-    vars.sort_by(|a, b| a.0.cmp(b.0));
-    bindings.extend(vars);
-    Ok(bindings)
+/// `$this` bound to the focus node, if there is one, and each variable of the scope to its value.
+fn bindings<'a, T>(focus: Option<&'a T>, scope: &'a Scope<'_, T>) -> Result<Vec<(String, &'a T)>, NodeExprEvalError> {
+    let this = focus.map(|focus| ("this".to_owned(), focus));
+    Ok(this.into_iter().chain(scope.variables()?).collect())
+}
+
+fn borrowed<'a, T>(bindings: &'a [(String, &'a T)]) -> Vec<(&'a str, &'a T)> {
+    bindings.iter().map(|(name, term)| (name.as_str(), *term)).collect()
 }
 
 /// SPARQL has no syntax for a given blank node, so a VALUES clause cannot bind one.
-fn has_blank_node<Rdf: NeighsRDF>(bindings: &[(&str, &Rdf::Term)]) -> Result<bool, IRError> {
+fn has_blank_node<Rdf: NeighsRDF>(bindings: &[(String, &Rdf::Term)]) -> Result<bool, IRError> {
     for (_, term) in bindings {
         if matches!(Rdf::term_as_object(term)?, Object::BlankNode(_)) {
             return Ok(true);
@@ -140,7 +133,7 @@ fn has_blank_node<Rdf: NeighsRDF>(bindings: &[(&str, &Rdf::Term)]) -> Result<boo
 }
 
 /// A VALUES clause that binds each variable of `bindings` to its term.
-fn values_clause<T: Display>(bindings: &[(&str, &T)]) -> String {
+fn values_clause<T: Display>(bindings: &[(String, &T)]) -> String {
     let names = bindings
         .iter()
         .map(|(n, _)| format!("?{n}"))

@@ -1,3 +1,4 @@
+mod call;
 mod concat;
 mod conforms_to_shape;
 mod count;
@@ -8,6 +9,7 @@ mod expr;
 mod filter_shape;
 mod find_first;
 mod flat_map;
+mod functions;
 mod if_expression;
 mod instances_of;
 mod intersection;
@@ -26,6 +28,7 @@ mod sum;
 mod var;
 
 pub(crate) use expr::{NodeExprsPropertyParser, node_expr_from_term};
+pub(crate) use functions::functions;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 

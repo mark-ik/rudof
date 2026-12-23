@@ -4,7 +4,7 @@ use crate::ir::dg::{DependencyGraph, PosNeg, ShapeRecursionKind};
 use crate::ir::error::IRError;
 use crate::ir::shape::IRShape;
 use crate::ir::shape_label_idx::ShapeLabelIdx;
-use crate::ir::{IRRules, RecursionSemantics};
+use crate::ir::{IRFunction, IRRules, RecursionSemantics};
 use crate::rdf::ShaclParser;
 use crate::types::TypeProperties;
 use prefixmap::PrefixMap;
@@ -13,7 +13,7 @@ use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::vocabs::{RdfVocab, RdfVocabulary, ShaclVocab, XsdVocab};
 use rudof_rdf::rdf_core::{BuildRDF, RDFFormat};
 use rudof_rdf::rdf_impl::{OxigraphInMemory, ReaderMode};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::{Display, Formatter};
 use std::io::{Cursor, Read};
 use tracing::warn;
@@ -32,6 +32,7 @@ pub struct IRSchema {
     shape_label_counter: usize,
     custom_component_definitions: Vec<(Object, IriS, Object)>,
     type_properties: TypeProperties,
+    functions: BTreeMap<IriS, IRFunction>,
     rules: IRRules,
 }
 
@@ -47,6 +48,7 @@ impl IRSchema {
             shape_label_counter: 0,
             custom_component_definitions: Vec::new(),
             type_properties: TypeProperties::default(),
+            functions: BTreeMap::new(),
             rules: IRRules::default(),
         }
     }
@@ -113,7 +115,11 @@ impl IRSchema {
         self.shapes.get(idx)
     }
 
-    /// Returns the `ShapeLabelIdx` for the given shape reference `Object`, if it exists.
+    /// The function `id` that the shapes graph defines for its node expressions.
+    pub fn function(&self, id: &IriS) -> Option<&IRFunction> {
+        self.functions.get(id)
+    }
+
     /// The SHACL inference rules of the shapes graph.
     pub fn rules(&self) -> &IRRules {
         &self.rules
@@ -124,6 +130,7 @@ impl IRSchema {
         &self.type_properties
     }
 
+    /// Returns the `ShapeLabelIdx` for the given shape reference `Object`, if it exists.
     pub fn get_idx(&self, sref: &Object) -> Option<&ShapeLabelIdx> {
         self.labels_idx_map.get(sref)
     }
@@ -263,7 +270,8 @@ impl IRSchema {
         for (id, shape) in ast.iter() {
             schema_ir.register_shape(id, Some(shape), ast)?;
         }
-        // Compiling a rule can register the shapes its node expressions refer to
+        // Compiling a function or a rule can register the shapes its node expressions refer to
+        schema_ir.functions = IRFunction::compile_all(ast, &mut schema_ir)?;
         schema_ir.rules = IRRules::compile(ast, &mut schema_ir);
 
         schema_ir.build_dependency_graph();
@@ -390,6 +398,10 @@ impl IRSchema {
             graph
                 .add_triple(class, predicate, object)
                 .map_err(|err| IRError::from_rdf_err::<RDF>("class", err))?;
+        }
+
+        for (id, function) in &self.functions {
+            function.register(id, &mut graph, &self.shapes)?;
         }
 
         self.labels_idx_map.iter().try_for_each(|(_, idx)| {

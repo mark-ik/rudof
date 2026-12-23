@@ -1,8 +1,7 @@
 use crate::error::IRError;
-use crate::ir::IRSchema;
+use crate::ir::{IRSchema, Scope};
 use crate::validator::engine::Engine;
 use rudof_rdf::rdf_core::NeighsRDF;
-use std::collections::HashMap;
 use std::fmt::{Debug, Display, Formatter};
 
 #[derive(Debug, Clone, Default)]
@@ -18,8 +17,8 @@ impl Empty {
     pub fn evaluate<Rdf: NeighsRDF + Debug>(
         &self,
         _: &Rdf,
-        _: &Rdf::Term,
-        _: &HashMap<String, Rdf::Term>,
+        _: Option<&Rdf::Term>,
+        _: &Scope<'_, Rdf::Term>,
         _: &mut dyn Engine<Rdf>,
         _: &IRSchema,
     ) -> Result<Vec<Rdf::Term>, IRError> {

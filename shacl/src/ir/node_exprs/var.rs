@@ -1,9 +1,9 @@
 use crate::error::IRError;
-use crate::ir::IRSchema;
 use crate::ir::error::NodeExprEvalError;
+use crate::ir::node_exprs::focus_nodes;
+use crate::ir::{IRSchema, Scope};
 use crate::validator::engine::Engine;
 use rudof_rdf::rdf_core::NeighsRDF;
-use std::collections::HashMap;
 use std::fmt::{Debug, Display, Formatter};
 
 #[derive(Debug, Clone)]
@@ -25,8 +25,8 @@ impl Var {
     pub fn evaluate<Rdf: NeighsRDF + Debug>(
         &self,
         _: &Rdf,
-        focus: &Rdf::Term,
-        scope: &HashMap<String, Rdf::Term>,
+        focus: Option<&Rdf::Term>,
+        scope: &Scope<'_, Rdf::Term>,
         _: &mut dyn Engine<Rdf>,
         _: &IRSchema,
     ) -> Result<Vec<Rdf::Term>, IRError> {
@@ -34,13 +34,13 @@ impl Var {
             return Err(NodeExprEvalError::EmptyVar(self.clone()).into());
         }
         if self.var == "focusNode" {
-            return Ok(vec![focus.clone()]);
+            return Ok(focus_nodes(focus, self)?);
         }
 
-        Ok(match scope.get(&self.var) {
-            None => Vec::new(),
-            Some(item) => vec![item.clone()],
-        })
+        let Scope::Variables(variables) = scope else {
+            return Ok(Vec::new());
+        };
+        Ok(variables.get(&self.var).cloned().into_iter().collect())
     }
 }
 

@@ -1,6 +1,7 @@
+use crate::ast::node_expr::ASTNodeExpr;
 use crate::ast::rule::ASTRules;
 use crate::ast::shape::ASTShape;
-use crate::types::TypeProperties;
+use crate::types::{Functions, TypeProperties};
 use prefixmap::PrefixMap;
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
@@ -17,6 +18,7 @@ pub struct ASTSchema {
     base: Option<IriS>,
     custom_component_definitions: Vec<(Object, IriS, Object)>,
     type_properties: TypeProperties,
+    functions: Functions<ASTNodeExpr>,
     rules: ASTRules,
 }
 
@@ -28,6 +30,7 @@ impl ASTSchema {
             base: None,
             custom_component_definitions: Vec::new(),
             type_properties: TypeProperties::default(),
+            functions: Functions::new(),
             rules: ASTRules::default(),
         }
     }
@@ -64,6 +67,17 @@ impl ASTSchema {
 
     pub(crate) fn type_properties(&self) -> &TypeProperties {
         &self.type_properties
+    }
+
+    #[must_use]
+    pub fn with_functions(mut self, functions: Functions<ASTNodeExpr>) -> Self {
+        self.functions = functions;
+        self
+    }
+
+    /// The functions that the shapes graph defines for its node expressions.
+    pub fn functions(&self) -> &Functions<ASTNodeExpr> {
+        &self.functions
     }
 
     #[must_use]

@@ -44,3 +44,6 @@ vocab_term!(ShaclNodeExprVocab, SHNEX_NODES_MATCHING, "nodesMatching");
 vocab_term!(ShaclNodeExprVocab, SHNEX_CONFORMS_TO_SHAPE, "conformsToShape");
 
 vocab_term!(ShaclNodeExprVocab, SHNEX_NODES, "nodes");
+
+// Custom Node Expressions
+vocab_term!(ShaclNodeExprVocab, SHNEX_ARG, "arg");

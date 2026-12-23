@@ -46,17 +46,7 @@ fn node_expr_outcome_inner(path: &Path) -> Result<TestOutcome, TestSuiteError> {
     for test in tests {
         let actual = manifest.evaluate(&test)?;
 
-        let equals = if test.ignore_order {
-            let mut actual = actual.iter().map(ToString::to_string).collect::<Vec<_>>();
-            let mut expected = test.expected.iter().map(ToString::to_string).collect::<Vec<_>>();
-            actual.sort();
-            expected.sort();
-            actual == expected
-        } else {
-            actual == test.expected
-        };
-
-        if !equals {
+        if !test.accepts(&actual) {
             return Ok(TestOutcome::Failed(format!(
                 "{}: expected {:#?}, got {:#?}",
                 test.label, test.expected, actual

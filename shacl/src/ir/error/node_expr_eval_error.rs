@@ -1,4 +1,5 @@
 use crate::ir::node_exprs::{IfExpression, Var};
+use rudof_iri::IriS;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -15,14 +16,27 @@ pub enum NodeExprEvalError {
     #[error("The focus node expression for ({0}) must evaluate to exactly one node, but got {1}")]
     MultipleFocusNodes(String, usize),
 
-    #[error("The {arg} argument of {expr} must evaluate to at most one node, but got {found}")]
-    MultipleArgumentNodes { expr: String, arg: String, found: usize },
+    /// `index` is the place of the argument, from 0.
+    #[error("Each argument of {expr} must evaluate to at most one node, but the one at {index} got {found}")]
+    MultipleArgumentNodes { expr: String, index: usize, found: usize },
+
+    #[error("The body of a list parameter function must evaluate to at most one node, but for {0} it got {1}")]
+    MultipleOutputNodes(String, usize),
+
+    #[error("The shapes graph does not define the function {0}")]
+    UnknownFunction(IriS),
+
+    #[error("The classes of {0} must be IRIs, but one is {1}")]
+    ClassNotIri(String, String),
 
     #[error("Expected a numeric literal, but got: {0}")]
     NotNumeric(String),
 
     #[error("Evaluating the node expression for one focus node took more than {0} steps")]
     TooManySteps(usize),
+
+    #[error("Evaluating the node expression evaluated others inside one another, more than {0} levels deep")]
+    TooDeep(usize),
 
     #[error("{0} depends on itself through sh:deactivated")]
     CyclicNodesMatching(String),
@@ -32,6 +46,9 @@ pub enum NodeExprEvalError {
 
     #[error("A SPARQL node expression cannot run on a scope with a variable named this")]
     SparqlThisInScope,
+
+    #[error("A SPARQL node expression cannot run on a scope with {0}, which is not the name of a SPARQL variable")]
+    SparqlVariableName(String),
 
     #[error("SPARQL node expressions need a data graph that answers SPARQL queries")]
     SparqlUnsupported,

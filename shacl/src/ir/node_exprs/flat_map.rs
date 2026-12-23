@@ -1,9 +1,9 @@
 use crate::error::IRError;
-use crate::ir::IRSchema;
 use crate::ir::node_expr::IRNodeExpr;
+use crate::ir::node_exprs::focus_nodes;
+use crate::ir::{IRSchema, Scope};
 use crate::validator::engine::Engine;
 use rudof_rdf::rdf_core::NeighsRDF;
-use std::collections::HashMap;
 use std::fmt::{Debug, Display, Formatter};
 
 #[derive(Debug, Clone)]
@@ -39,19 +39,19 @@ impl FlatMap {
     pub fn evaluate<Rdf: NeighsRDF + Debug>(
         &self,
         store: &Rdf,
-        focus: &Rdf::Term,
-        scope: &HashMap<String, Rdf::Term>,
+        focus: Option<&Rdf::Term>,
+        scope: &Scope<'_, Rdf::Term>,
         runner: &mut dyn Engine<Rdf>,
         ir: &IRSchema,
     ) -> Result<Vec<Rdf::Term>, IRError> {
         let nodes = match self.nodes.as_ref() {
             Some(nodes) => nodes.evaluate(store, focus, scope, runner, ir)?,
-            None => vec![focus.clone()],
+            None => focus_nodes(focus, self)?,
         };
 
         let mut out = Vec::new();
         for node in nodes {
-            out.extend(self.flat_map.evaluate(store, &node, scope, runner, ir)?);
+            out.extend(self.flat_map.evaluate(store, Some(&node), scope, runner, ir)?);
         }
 
         Ok(out)

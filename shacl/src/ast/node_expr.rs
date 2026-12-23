@@ -1,4 +1,6 @@
+use crate::types::{ArgKey, Arguments};
 use prefixmap::{IriRef, PrefixMap};
+use rudof_iri::IriS;
 use rudof_rdf::rdf_core::SHACLPath;
 use rudof_rdf::rdf_core::term::literal::ConcreteLiteral;
 use rudof_rdf::rdf_core::term::{IriOrBlankNode, Object};
@@ -74,11 +76,20 @@ pub enum ASTNodeExpr {
     Sum(Box<ASTNodeExpr>),
 
     // Miscellaneous expressions
-    InstancesOf(IriRef),
+    InstancesOf(Box<ASTNodeExpr>),
     NodesMatching(IriOrBlankNode),
     ConformsToShape {
         node: Box<ASTNodeExpr>,
         shape: Box<ASTNodeExpr>,
+    },
+
+    // Custom expressions
+    /// `shnex:arg`: an argument of the custom function whose body has this expression.
+    Arg(ArgKey),
+    /// A call of a function that the shapes graph defines.
+    Call {
+        function: IriS,
+        arguments: Arguments<ASTNodeExpr>,
     },
 
     // SHACL-SPARQL expressions
@@ -158,6 +169,8 @@ impl Display for ASTNodeExpr {
             ASTNodeExpr::InstancesOf(i) => write!(f, "instancesOf({i})"),
             ASTNodeExpr::NodesMatching(n) => write!(f, "nodesMatching({n})"),
             ASTNodeExpr::ConformsToShape { node, shape } => write!(f, "conformsToShape({node}, {shape})"),
+            ASTNodeExpr::Arg(key) => write!(f, "arg({key})"),
+            ASTNodeExpr::Call { function, arguments } => write!(f, "{function}{arguments}"),
             ASTNodeExpr::Select { query, .. } => write!(f, "select({query})"),
             ASTNodeExpr::SparqlExpr { expr, .. } => write!(f, "sparqlExpr({expr})"),
         }
