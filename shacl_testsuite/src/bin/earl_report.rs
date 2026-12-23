@@ -3,6 +3,7 @@
 //! ```sh
 //! cargo run -p shacl_testsuite --bin earl_report -- \
 //!   --suite shacl/tests/data-shapes/data-shapes-test-suite \
+//!   --edition 1.0 \
 //!   --out shacl_testsuite/reports/rudof-shacl-earl.ttl
 //! ```
 
@@ -18,8 +19,9 @@ mod run {
     use rudof_rdf::rdf_core::term::Object;
     use rudof_rdf::rdf_core::term::literal::ConcreteLiteral;
     use rudof_rdf::rdf_impl::OxigraphInMemory;
+    use shacl::validator::{ShaclConfig, ShaclEdition};
     use shacl_testsuite::manifest::ManifestWalker;
-    use shacl_testsuite::runner::{TestOutcome, run_outcome};
+    use shacl_testsuite::runner::{TestOutcome, run_outcome_with};
     use std::fs;
     use std::path::PathBuf;
 
@@ -37,6 +39,10 @@ mod run {
         /// Where to write the Turtle EARL report
         #[arg(long)]
         out: PathBuf,
+
+        /// The edition of SHACL that the suite tests, 1.0 or 1.2
+        #[arg(long, default_value_t)]
+        edition: ShaclEdition,
     }
 
     pub fn main() -> anyhow::Result<()> {
@@ -56,10 +62,11 @@ mod run {
                 .with_release(Release::new(env!("CARGO_PKG_VERSION"))),
         );
 
+        let config = ShaclConfig::default().with_edition(args.edition);
         let (mut passed, mut failed) = (0_usize, 0_usize);
 
         for entry in &entries {
-            let result = match run_outcome(&entry.path) {
+            let result = match run_outcome_with(&entry.path, &config) {
                 TestOutcome::Passed => {
                     passed += 1;
                     TestResult::passed()

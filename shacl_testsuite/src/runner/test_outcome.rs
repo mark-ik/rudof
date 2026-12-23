@@ -1,7 +1,7 @@
 use crate::TestSuiteError;
 use crate::manifest::{NodeExprManifest, ValidateManifest};
 use crate::runner::validate::mismatch;
-use shacl::validator::ShaclValidationMode;
+use shacl::validator::{ShaclConfig, ShaclValidationMode};
 use std::path::Path;
 
 pub enum TestOutcome {
@@ -11,16 +11,21 @@ pub enum TestOutcome {
 
 /// Runs every `sht:Validate` entry of the manifest at `path` under both validation modes
 pub fn run_outcome(path: &Path) -> TestOutcome {
-    run_outcome_inner(path).unwrap_or_else(|e| TestOutcome::Failed(e.to_string()))
+    run_outcome_with(path, &ShaclConfig::default())
 }
 
-fn run_outcome_inner(path: &Path) -> Result<TestOutcome, TestSuiteError> {
+/// [`run_outcome`] with a configuration, such as the edition of SHACL that the suite tests
+pub fn run_outcome_with(path: &Path, config: &ShaclConfig) -> TestOutcome {
+    run_outcome_inner(path, config).unwrap_or_else(|e| TestOutcome::Failed(e.to_string()))
+}
+
+fn run_outcome_inner(path: &Path, config: &ShaclConfig) -> Result<TestOutcome, TestSuiteError> {
     let mut manifest = ValidateManifest::new(path)?;
     let tests = manifest.collect_tests()?;
 
     for test in tests {
         for mode in [ShaclValidationMode::Native, ShaclValidationMode::Sparql] {
-            if let Some(message) = mismatch(&test, &mode)? {
+            if let Some(message) = mismatch(&test, &mode, config)? {
                 return Ok(TestOutcome::Failed(message));
             }
         }

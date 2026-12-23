@@ -4,6 +4,8 @@ use crate::ir::{IRComponent, IRSchema, IRShape};
 #[cfg(feature = "sparql-constraints")]
 use crate::types::{MessageMap, object_to_message_value};
 #[cfg(feature = "sparql-constraints")]
+use crate::validator::ShaclEdition;
+#[cfg(feature = "sparql-constraints")]
 use crate::validator::constraints::BasicSparqlValidator;
 use crate::validator::constraints::NativeValidator;
 #[cfg(feature = "sparql-constraints")]
@@ -43,18 +45,21 @@ impl<RDF: NeighsRDF + Debug + 'static> NativeValidator<RDF> for BasicSparql {
 
 #[cfg(feature = "sparql-constraints")]
 impl BasicSparql {
+    /// Checks what every edition refuses: the one that validation follows is not known yet, and
+    /// SHACL 1.0 refuses all that 1.2 does.
     pub(crate) fn check_syntax(&self, path: Option<&SHACLPath>) -> Result<(), ValidationError> {
-        self.query_for(path, false).map(drop)
+        self.query_for(path, false, ShaclEdition::V1_2).map(drop)
     }
 
     pub(crate) fn check_declaration(&self, is_property: bool) -> Result<(), ValidationError> {
-        self.query_for(None, is_property).map(drop)
+        self.query_for(None, is_property, ShaclEdition::V1_2).map(drop)
     }
 
     fn query_for(
         &self,
         maybe_path: Option<&SHACLPath>,
         property_declaration: bool,
+        edition: ShaclEdition,
     ) -> Result<PreboundQuery, ValidationError> {
         let prefix_header = self
             .prefixes()
@@ -75,6 +80,7 @@ impl BasicSparql {
             &parameters,
             maybe_path,
             property_declaration,
+            edition,
         )?;
         if query.is_ask() != invocation.is_some_and(|i| i.ask) {
             return Err(ValidationError::QueryError(
@@ -92,7 +98,7 @@ impl<RDF: QueryRDF + NeighsRDF + Debug + 'static> BasicSparqlValidator<RDF> for 
         component: &IRComponent,
         shape: &IRShape,
         store: &RDF,
-        _: &mut dyn Engine<RDF>,
+        engine: &mut dyn Engine<RDF>,
         value_nodes: &ValueNodes<RDF>,
         _: Option<&IRShape>,
         maybe_path: Option<&SHACLPath>,
@@ -103,7 +109,7 @@ impl<RDF: QueryRDF + NeighsRDF + Debug + 'static> BasicSparqlValidator<RDF> for 
         }
 
         let invocation = self.invocation();
-        let query = self.query_for(maybe_path, false)?;
+        let query = self.query_for(maybe_path, false, engine.edition_rules().edition)?;
         let constraint_component = Object::Iri(
             invocation
                 .map(|i| i.component.clone())

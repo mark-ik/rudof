@@ -83,7 +83,7 @@ impl NodeByExpression {
                         node_shape.validate(store, engine, Some(&focus_nodes), Some(shape), shapes_graph)?
                     };
 
-                    if inner_outcome.conforms() {
+                    if engine.conforms(&inner_outcome) {
                         let ev = Evidence::new(fnode_obj.clone(), component_obj.clone())
                             .with_path(maybe_path.cloned())
                             .with_value(Some(node_obj.clone()))

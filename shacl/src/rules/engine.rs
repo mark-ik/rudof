@@ -310,7 +310,7 @@ impl<'a> Snapshot<'a> {
                         ir,
                     )
                     .map_err(|e| err(e.to_string()))?;
-                if !outcome.conforms() {
+                if !Engine::<OxigraphInMemory>::conforms(engine, &outcome) {
                     conforms = false;
                     break;
                 }

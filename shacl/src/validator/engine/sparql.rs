@@ -1,11 +1,11 @@
 use crate::error::{NodeExprEvalError, ValidationError};
 use crate::ir::{IRComponent, IRSchema, IRShape, ShapeLabelIdx};
-use crate::validator::RecursionSemantics;
 use crate::validator::cache::SharedTyping;
 use crate::validator::constraints::{BasicSparqlValidator, ShaclComponent, ValidatorDeref, object_as_sparql};
 use crate::validator::engine::{Engine, NodeExprState, Retention, select};
 use crate::validator::nodes::{FocusNodes, ValueNodes};
 use crate::validator::report::ValidationOutcome;
+use crate::validator::{EditionRules, RecursionSemantics};
 use indoc::formatdoc;
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::query::QueryRDF;
@@ -23,6 +23,7 @@ pub struct SparqlEngine {
     chain: HashSet<(Object, ShapeLabelIdx)>,
     node_exprs: NodeExprState,
     retention: Retention,
+    edition_rules: EditionRules,
 }
 
 impl SparqlEngine {
@@ -33,6 +34,7 @@ impl SparqlEngine {
             chain: HashSet::new(),
             node_exprs: NodeExprState::default(),
             retention: Retention::default(),
+            edition_rules: EditionRules::default(),
         }
     }
 }
@@ -181,6 +183,14 @@ impl<S: QueryRDF + NeighsRDF + Debug + 'static> Engine<S> for SparqlEngine {
         &mut self.node_exprs
     }
 
+    fn edition_rules(&self) -> EditionRules {
+        self.edition_rules.clone()
+    }
+
+    fn set_edition_rules(&mut self, rules: EditionRules) {
+        self.edition_rules = rules;
+    }
+
     fn retention(&self) -> Retention {
         self.retention
     }
@@ -196,6 +206,7 @@ impl<S: QueryRDF + NeighsRDF + Debug + 'static> Engine<S> for SparqlEngine {
             chain: HashSet::new(),
             node_exprs: NodeExprState::default(),
             retention: self.retention,
+            edition_rules: self.edition_rules.clone(),
         })
     }
 }

@@ -37,7 +37,7 @@ impl<S: NeighsRDF + Debug> Validator<S> for QualifiedValueShape {
                 let focus_nodes = FocusNodes::single(node.clone());
                 let qv_shape = shapes_graph.get_shape_from_idx_e(self.shape())?;
                 let inner_results = qv_shape.validate(store, engine, Some(&focus_nodes), Some(shape), shapes_graph)?;
-                let mut is_valid = inner_results.conforms();
+                let mut is_valid = engine.conforms(&inner_results);
 
                 if !self.siblings().is_empty() && is_valid {
                     // If there are siblings, check that none of them validate
@@ -45,7 +45,7 @@ impl<S: NeighsRDF + Debug> Validator<S> for QualifiedValueShape {
                         let sibling_shape = shapes_graph.get_shape_from_idx_e(sibling)?;
                         let sibling_results =
                             sibling_shape.validate(store, engine, Some(&focus_nodes), Some(shape), shapes_graph)?;
-                        if sibling_results.conforms() {
+                        if engine.conforms(&sibling_results) {
                             is_valid = false;
                             break;
                         }

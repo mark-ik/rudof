@@ -631,16 +631,7 @@ test = "shacl12::urn:x-shacl-test:/sparql/node/sparql-001"
 reason = "needs a real reason - see: cargo test -p shacl --test shacl_testsuite -- 'shacl12::urn:x-shacl-test:/sparql/node/sparql-001'"
 
 [[ignored]]
-test = "shacl12::urn:x-shacl-test:/sparql/pre-binding/pre-binding-009"
-
-[[ignored]]
 test = "shacl12::urn:x-shacl-test:/sparql/pre-binding/unsupported-sparql-006"
-
-[[ignored]]
-test = "shacl12::urn:x-shacl-test:/sparql/scope-interactions/admission-hidden-prebound-subquery-draft/admission-hidden-prebound-subquery-draft"
-
-[[ignored]]
-test = "shacl12::urn:x-shacl-test:/sparql/scope-interactions/admission-local-values-draft/admission-local-values-draft"
 
 [[ignored]]
 test = "shacl12::urn:x-shacl-test:/sparql/targets/targetNode-select-001"

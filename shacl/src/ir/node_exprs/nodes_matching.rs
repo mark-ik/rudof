@@ -1,9 +1,9 @@
 use crate::error::{IRError, NodeExprEvalError};
-use crate::ir::{IRSchema, ShapeLabelIdx};
+use crate::ir::{IRSchema, IRShape, ShapeLabelIdx};
 use crate::validator::engine::{Engine, Validate};
 use crate::validator::nodes::FocusNodes;
 use rudof_rdf::rdf_core::NeighsRDF;
-use rudof_rdf::rdf_core::term::Triple;
+use rudof_rdf::rdf_core::term::{Object, Triple};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::fmt::{Debug, Display, Formatter};
@@ -48,17 +48,14 @@ impl NodesMatching {
         // run, and asking for them again while finding them means the shape deactivates itself
         if let Entry::Vacant(entry) = runner.node_expr_state().matching.entry(self.shape) {
             entry.insert(None);
-            let outcome = shape.validate(store, runner, Some(&targets), None, ir);
+            let non_conforming = non_conforming(shape, store, runner, &targets, ir);
             let matching = &mut runner.node_expr_state().matching;
-            match outcome {
-                Ok(outcome) => {
-                    let non_conforming = outcome.violations().iter().map(|v| v.focus_node().clone()).collect();
-                    matching.insert(self.shape, Some(non_conforming))
-                },
+            match non_conforming {
+                Ok(non_conforming) => matching.insert(self.shape, Some(non_conforming)),
                 // Left as `None`, the entry would make a later evaluation report a cycle
                 Err(e) => {
                     matching.remove(&self.shape);
-                    return Err(e.into());
+                    return Err(e);
                 },
             };
         }
@@ -72,6 +69,25 @@ impl NodesMatching {
             .cloned()
             .collect())
     }
+}
+
+/// The nodes of `targets` that do not conform to `shape`. They are validated one by one, since the
+/// results of nested shapes can be about other nodes.
+fn non_conforming<Rdf: NeighsRDF + Debug>(
+    shape: &IRShape,
+    store: &Rdf,
+    runner: &mut dyn Engine<Rdf>,
+    targets: &FocusNodes<Rdf>,
+    ir: &IRSchema,
+) -> Result<HashSet<Object>, IRError> {
+    let mut nodes = HashSet::new();
+    for node in targets.iter() {
+        let outcome = shape.validate(store, runner, Some(&FocusNodes::single(node.clone())), None, ir)?;
+        if !runner.conforms(&outcome) {
+            nodes.insert(Rdf::term_as_object(node)?);
+        }
+    }
+    Ok(nodes)
 }
 
 impl Display for NodesMatching {

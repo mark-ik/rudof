@@ -1,6 +1,5 @@
 use crate::error::ValidationError;
 use crate::ir::{IRComponent, IRSchema, IRShape, ShapeLabelIdx};
-use crate::validator::RecursionSemantics;
 use crate::validator::cache::SharedTyping;
 use crate::validator::constraints::{NativeValidator, ShaclComponent, ValidatorDeref};
 use crate::validator::engine::{Engine, NodeExprState, Retention};
@@ -8,6 +7,7 @@ use crate::validator::index::ClassIndex;
 use crate::validator::nodes::{FocusNodes, ValueNodes};
 use crate::validator::report::ValidationOutcome;
 use crate::validator::subgraph::SubgraphTracker;
+use crate::validator::{EditionRules, RecursionSemantics};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::{Object, Term, Triple};
 use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
@@ -33,6 +33,7 @@ pub struct NativeEngine {
     chain: HashSet<(Object, ShapeLabelIdx)>,
     node_exprs: NodeExprState,
     retention: Retention,
+    edition_rules: EditionRules,
     /// Shared across forks, as they validate parts of the same run.
     subgraph_tracker: Option<SubgraphTracker>,
 }
@@ -46,6 +47,7 @@ impl NativeEngine {
             chain: HashSet::new(),
             node_exprs: NodeExprState::default(),
             retention: Retention::default(),
+            edition_rules: EditionRules::default(),
             subgraph_tracker: None,
         }
     }
@@ -141,6 +143,7 @@ impl<RDF: NeighsRDF + Debug + 'static> Engine<RDF> for NativeEngine {
             chain: HashSet::new(),
             node_exprs: NodeExprState::default(),
             retention: self.retention,
+            edition_rules: self.edition_rules.clone(),
             subgraph_tracker: self.subgraph_tracker.clone(),
         })
     }
@@ -221,6 +224,14 @@ impl<RDF: NeighsRDF + Debug + 'static> Engine<RDF> for NativeEngine {
         &mut self.node_exprs
     }
 
+    fn edition_rules(&self) -> EditionRules {
+        self.edition_rules.clone()
+    }
+
+    fn set_edition_rules(&mut self, rules: EditionRules) {
+        self.edition_rules = rules;
+    }
+
     fn retention(&self) -> Retention {
         self.retention
     }
@@ -265,6 +276,7 @@ impl<RDF: NeighsRDF + QueryRDF + Debug + 'static> Engine<RDF> for NativeEngine {
             chain: HashSet::new(),
             node_exprs: NodeExprState::default(),
             retention: self.retention,
+            edition_rules: self.edition_rules.clone(),
             subgraph_tracker: self.subgraph_tracker.clone(),
         })
     }
@@ -356,6 +368,14 @@ impl<RDF: NeighsRDF + QueryRDF + Debug + 'static> Engine<RDF> for NativeEngine {
 
     fn node_expr_state(&mut self) -> &mut NodeExprState {
         &mut self.node_exprs
+    }
+
+    fn edition_rules(&self) -> EditionRules {
+        self.edition_rules.clone()
+    }
+
+    fn set_edition_rules(&mut self, rules: EditionRules) {
+        self.edition_rules = rules;
     }
 
     fn retention(&self) -> Retention {

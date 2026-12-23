@@ -115,6 +115,8 @@ pub trait ShaclProcessor<S: NeighsRDF + Debug + Send + Sync> {
             max_results: config.max_results(),
             store_evidences: config.store_evidences(),
         });
+        let rules = config.edition_rules();
+        master_runner.set_edition_rules(rules.clone());
         self.before_validation(shapes_graph, master_runner.as_mut(), config)?;
 
         // Installed after `before_validation`, so data fetched in advance is
@@ -152,10 +154,13 @@ pub trait ShaclProcessor<S: NeighsRDF + Debug + Send + Sync> {
             pm.merge(store_pm);
         }
 
-        let conforms = all_outcome.conforms();
+        let conforms = rules.disallows.conforms(&all_outcome);
         let (violations, evidences) = all_outcome.into_parts();
 
-        let mut report = ValidationReport::new().with_conforms(conforms).with_prefixmap(pm);
+        let mut report = ValidationReport::new()
+            .with_conforms(conforms)
+            .with_conformance_disallows(rules.disallows.reported())
+            .with_prefixmap(pm);
         if config.store_errors() {
             report = report.with_results(violations);
         }

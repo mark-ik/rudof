@@ -4,7 +4,7 @@ use crate::ir::{IRSchema, ShapeLabelIdx};
 use crate::validator::engine::{Engine, Validate};
 use crate::validator::nodes::FocusNodes;
 use rudof_rdf::rdf_core::NeighsRDF;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::{Debug, Display, Formatter};
 
 #[derive(Debug, Clone)]
@@ -41,17 +41,19 @@ impl Filter {
     ) -> Result<Vec<Rdf::Term>, IRError> {
         let nodes = self.nodes.evaluate(store, focus, scope, runner, ir)?;
 
-        let targets = FocusNodes::from_iter(nodes.iter().cloned());
         let filter_shape = ir.get_shape_from_idx_e(&self.filter_shape)?;
-        let outcome = filter_shape.validate(store, runner, Some(&targets), None, ir)?;
 
-        let non_conforming = outcome
-            .violations()
-            .iter()
-            .map(|v| Rdf::Term::from(v.focus_node().clone()))
-            .collect::<HashSet<_>>();
+        let mut conforming = Vec::new();
+        for node in nodes {
+            // One by one, since the results of nested shapes can be about other nodes
+            let target = FocusNodes::single(node.clone());
+            let outcome = filter_shape.validate(store, runner, Some(&target), None, ir)?;
+            if runner.conforms(&outcome) {
+                conforming.push(node);
+            }
+        }
 
-        Ok(nodes.into_iter().filter(|n| !non_conforming.contains(n)).collect())
+        Ok(conforming)
     }
 }
 

@@ -2,6 +2,7 @@ use crate::types::Severity;
 use prefixmap::PrefixMap;
 use rudof_rdf::rdf_core::vocabs::ShaclVocab;
 use rudof_rdf::rdf_core::{BuildRDF, FocusRDF, Rdf};
+use std::collections::HashSet;
 use std::fmt::{Display, Formatter};
 
 mod evidence;
@@ -13,12 +14,15 @@ use crate::error::ValidationError;
 pub use evidence::{Evidence, EvidenceKind};
 pub use outcome::ValidationOutcome;
 pub use result::ValidationResult;
+use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
+use rudof_rdf::rdf_core::term::literal::ConcreteLiteral;
 pub use sorting::ValidationReportSorting;
 
 #[derive(Debug, Clone)]
 pub struct ValidationReport {
     conforms: bool,
+    conformance_disallows: Vec<IriS>,
     results: Vec<ValidationResult>,
     evidences: Vec<Evidence>,
     nodes_pm: PrefixMap,
@@ -29,6 +33,7 @@ impl ValidationReport {
     pub fn new() -> Self {
         Self {
             conforms: true,
+            conformance_disallows: Vec::new(),
             results: Vec::new(),
             evidences: Vec::new(),
             nodes_pm: PrefixMap::new(),
@@ -43,6 +48,13 @@ impl ValidationReport {
     #[must_use]
     pub fn with_conforms(mut self, conforms: bool) -> Self {
         self.conforms = conforms;
+        self
+    }
+
+    /// Sets the severities that `sh:conformanceDisallows` lists, none for the default set.
+    #[must_use]
+    pub fn with_conformance_disallows(mut self, severities: Vec<IriS>) -> Self {
+        self.conformance_disallows = severities;
         self
     }
 
@@ -117,6 +129,11 @@ impl ValidationReport {
         self.conforms
     }
 
+    /// The severities that keep the data from conforming, if they are not the default ones.
+    pub fn conformance_disallows(&self) -> &[IriS] {
+        &self.conformance_disallows
+    }
+
     pub fn get_count_of(&self, severity: &Severity) -> usize {
         self.results.iter().filter(|r| r.severity() == severity).count()
     }
@@ -130,7 +147,24 @@ impl ValidationReport {
             results.push(ValidationResult::parse(store, &result)?);
         }
 
-        let mut report = Self::new().with_conforms(results.is_empty()).with_results(results);
+        // A report can conform and have results, if their severities are allowed
+        let conforms = match store.object_for(&subject, &ShaclVocab::sh_conforms().into())? {
+            Some(Object::Literal(ConcreteLiteral::BooleanLiteral(conforms))) => conforms,
+            _ => results.is_empty(),
+        };
+        let mut disallows = Vec::new();
+        for severity in store.objects_for(&subject, &ShaclVocab::sh_conformance_disallows().into())? {
+            let name = severity.to_string();
+            match S::term_as_object(&severity)? {
+                Object::Iri(iri) => disallows.push(iri),
+                _ => return Err(ValidationError::CastError(name, "IRI".to_owned())),
+            }
+        }
+
+        let mut report = Self::new()
+            .with_conforms(conforms)
+            .with_conformance_disallows(disallows)
+            .with_results(results);
 
         if let Some(pm) = store.prefixmap() {
             report = report.with_prefixmap(pm);
@@ -153,30 +187,31 @@ impl ValidationReport {
         let conforms: RDF::IRI = ShaclVocab::sh_conforms().into();
         let result: RDF::IRI = ShaclVocab::sh_result().into();
 
-        if self.conforms {
-            let true_term: RDF::Term = Object::boolean(true).into();
-            writer
-                .add_triple(report_node.clone(), conforms, true_term)
-                .map_err(error_mapper::<RDF>("Error adding conforms to bnode"))?;
-        } else {
-            let false_term: RDF::Term = Object::boolean(false).into();
-            writer
-                .add_triple(report_node.clone(), conforms, false_term)
-                .map_err(error_mapper::<RDF>("Error adding conforms to bnode"))?;
+        let conforms_term: RDF::Term = Object::boolean(self.conforms).into();
+        writer
+            .add_triple(report_node.clone(), conforms, conforms_term)
+            .map_err(error_mapper::<RDF>("Error adding conforms to bnode"))?;
 
-            for vr in self.results.iter() {
-                let result_node = writer
-                    .add_bnode()
-                    .map_err(error_mapper::<RDF>("Error creating bnode"))?;
-                let result_node_term: RDF::Term = result_node.into();
-                writer
-                    .add_triple(report_node.clone(), result.clone(), result_node_term.clone())
-                    .map_err(error_mapper::<RDF>("Error adding result to bnode"))?;
+        for severity in &self.conformance_disallows {
+            let disallows: RDF::IRI = ShaclVocab::sh_conformance_disallows().into();
+            let severity: RDF::Term = Object::Iri(severity.clone()).into();
+            writer
+                .add_triple(report_node.clone(), disallows, severity)
+                .map_err(error_mapper::<RDF>("Error adding conformanceDisallows to bnode"))?;
+        }
 
-                let result_node_subject: RDF::Subject = RDF::Subject::try_from(result_node_term)
-                    .map_err(|_| ValidationError::CastError("term".to_owned(), "subject".to_owned()))?;
-                vr.to_rdf(writer, result_node_subject)?;
-            }
+        for vr in self.results.iter() {
+            let result_node = writer
+                .add_bnode()
+                .map_err(error_mapper::<RDF>("Error creating bnode"))?;
+            let result_node_term: RDF::Term = result_node.into();
+            writer
+                .add_triple(report_node.clone(), result.clone(), result_node_term.clone())
+                .map_err(error_mapper::<RDF>("Error adding result to bnode"))?;
+
+            let result_node_subject: RDF::Subject = RDF::Subject::try_from(result_node_term)
+                .map_err(|_| ValidationError::CastError("term".to_owned(), "subject".to_owned()))?;
+            vr.to_rdf(writer, result_node_subject)?;
         }
 
         Ok(())
@@ -191,7 +226,9 @@ impl Default for ValidationReport {
 
 impl PartialEq for ValidationReport {
     fn eq(&self, other: &Self) -> bool {
+        let disallows = |report: &Self| report.conformance_disallows.iter().cloned().collect::<HashSet<_>>();
         self.conforms == other.conforms
+            && disallows(self) == disallows(other)
             && self.results.len() == other.results.len()
             && self.results.iter().all(|r| other.results.contains(r))
     }

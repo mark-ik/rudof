@@ -16,10 +16,10 @@ use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
 use std::collections::{HashMap, HashSet};
 
 use crate::error::{NodeExprEvalError, ValidationError};
-use crate::validator::RecursionSemantics;
 use crate::validator::nodes::{FocusNodes, ValueNodes};
 use crate::validator::report::ValidationOutcome;
 use crate::validator::subgraph::SubgraphTracker;
+use crate::validator::{EditionRules, RecursionSemantics};
 pub use native::NativeEngine;
 #[cfg(feature = "sparql-constraints")]
 use rudof_rdf::rdf_core::query::{QueryRDF, QuerySolutions};
@@ -124,6 +124,19 @@ pub trait Engine<S: NeighsRDF>: Send {
 
     /// Sets [`Self::retention`], which an engine that does not keep it ignores.
     fn set_retention(&mut self, _retention: Retention) {}
+
+    /// The rules to follow where the editions of SHACL disagree.
+    fn edition_rules(&self) -> EditionRules {
+        EditionRules::default()
+    }
+
+    /// Sets [`Self::edition_rules`], which an engine that does not keep them ignores.
+    fn set_edition_rules(&mut self, _rules: EditionRules) {}
+
+    /// Whether a focus node with the results of `outcome` conforms to the shape.
+    fn conforms(&self, outcome: &ValidationOutcome) -> bool {
+        self.edition_rules().disallows.conforms(outcome)
+    }
 
     /// The tracker told which `(focus node, shape)` pair is being validated, to
     /// tell the valid and invalid subgraphs apart, if any.

@@ -17,10 +17,11 @@
 #[cfg(not(target_family = "wasm"))]
 mod run {
     use libtest_mimic::{Arguments, Failed, Trial};
+    use shacl::validator::{ShaclConfig, ShaclEdition};
     use shacl_testsuite::TestSuiteError;
     use shacl_testsuite::ignored::{IgnoredEntry, IgnoredList};
     use shacl_testsuite::manifest::{ManifestTestEntry, ManifestWalker};
-    use shacl_testsuite::runner::{TestOutcome, infer_outcome, node_expr_outcome, run_outcome};
+    use shacl_testsuite::runner::{TestOutcome, infer_outcome, node_expr_outcome, run_outcome_with};
     use std::path::{Path, PathBuf};
 
     const IGNORED_TOML: &str = "tests/ignored.toml";
@@ -37,9 +38,11 @@ mod run {
         name: String,
         kind: Kind,
         path: PathBuf,
+        /// The edition of SHACL that the suite tests
+        edition: ShaclEdition,
     }
 
-    fn suite_entries(suite: &str, root: &str) -> Result<Vec<Entry>, TestSuiteError> {
+    fn suite_entries(suite: &str, root: &str, edition: ShaclEdition) -> Result<Vec<Entry>, TestSuiteError> {
         let walker = ManifestWalker::new(root);
         let mut out = Vec::new();
 
@@ -48,6 +51,7 @@ mod run {
                 name: format!("{suite}::{}", e.entry),
                 kind,
                 path: e.path,
+                edition,
             }
         };
 
@@ -74,15 +78,23 @@ mod run {
     }
 
     fn all_entries() -> Result<Vec<Entry>, TestSuiteError> {
-        let mut out = suite_entries("data-shapes", "tests/data-shapes/data-shapes-test-suite")?;
-        out.extend(suite_entries("shacl12", "tests/data-shapes/shacl12-test-suite")?);
-        out.extend(suite_entries("rudof", "tests/rudof-test-suite")?);
+        let mut out = suite_entries(
+            "data-shapes",
+            "tests/data-shapes/data-shapes-test-suite",
+            ShaclEdition::V1_0,
+        )?;
+        out.extend(suite_entries(
+            "shacl12",
+            "tests/data-shapes/shacl12-test-suite",
+            ShaclEdition::V1_2,
+        )?);
+        out.extend(suite_entries("rudof", "tests/rudof-test-suite", ShaclEdition::V1_2)?);
         Ok(out)
     }
 
     fn run_entry(entry: &Entry) -> TestOutcome {
         match entry.kind {
-            Kind::Validate => run_outcome(&entry.path),
+            Kind::Validate => run_outcome_with(&entry.path, &ShaclConfig::default().with_edition(entry.edition)),
             Kind::NodeExpr => node_expr_outcome(&entry.path),
             Kind::Infer => infer_outcome(&entry.path),
         }

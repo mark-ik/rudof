@@ -46,7 +46,7 @@ impl FindFirst {
             let target = FocusNodes::single(node.clone());
             let outcome = find_first.validate(store, runner, Some(&target), None, ir)?;
 
-            if outcome.conforms() {
+            if runner.conforms(&outcome) {
                 return Ok(vec![node]);
             }
         }

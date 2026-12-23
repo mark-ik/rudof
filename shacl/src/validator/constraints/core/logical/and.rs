@@ -35,7 +35,7 @@ impl<S: NeighsRDF + Debug> Validator<S> for And {
                     let and_shape = shapes_graph.get_shape_from_idx_e(idx)?;
                     let inner_results =
                         and_shape.validate(store, engine, Some(&focus_nodes), Some(shape), shapes_graph)?;
-                    if !inner_results.conforms() {
+                    if !engine.conforms(&inner_results) {
                         conforms = false;
                         details = inner_results
                             .violations()

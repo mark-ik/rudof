@@ -25,6 +25,7 @@ Write an EARL report for a test suite:
 ```sh
 cargo run -p shacl_testsuite --bin earl_report -- \
   --suite shacl/tests/data-shapes/data-shapes-test-suite \
+  --edition 1.0 \
   --out shacl_testsuite/reports/rudof-shacl-earl.ttl
 ```
 
@@ -32,6 +33,7 @@ cargo run -p shacl_testsuite --bin earl_report -- \
 | --- | --- |
 | `--suite <PATH>` | The root folder of the test suite. |
 | `--out <PATH>` | The Turtle file for the EARL report. |
+| `--edition <EDITION>` | The edition of SHACL that the suite tests, `1.0` or `1.2` (the default). |
 
 ## Internals
 
@@ -39,7 +41,7 @@ cargo run -p shacl_testsuite --bin earl_report -- \
 | --- | --- |
 | `manifest::Manifest`, `ManifestWalker` | Read the manifests and walk the test entries. |
 | `TestInstance` | One test entry. |
-| `runner::run_outcome`, `TestOutcome` | Run one test and give its result. |
+| `runner::run_outcome`, `run_outcome_with`, `TestOutcome` | Run one test and give its result. |
 | `TestSuiteError` | The error type. |
 
 The `earl_report` binary uses [`rudof_earl`](https://crates.io/crates/rudof_earl) to build the report.

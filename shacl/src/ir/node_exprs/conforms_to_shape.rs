@@ -58,7 +58,7 @@ impl ConformsToShape {
         let outcome = shape.validate(store, runner, Some(&target), None, ir)?;
 
         Ok(vec![Rdf::object_as_term(&Object::Literal(
-            ConcreteLiteral::BooleanLiteral(outcome.conforms()),
+            ConcreteLiteral::BooleanLiteral(runner.conforms(&outcome)),
         ))])
     }
 

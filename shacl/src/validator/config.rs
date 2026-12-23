@@ -1,4 +1,5 @@
-use crate::validator::{FetchStrategy, RecursionSemantics};
+use crate::types::Severity;
+use crate::validator::{ConformanceDisallows, EditionRules, FetchStrategy, RecursionSemantics, ShaclEdition};
 use crate::visualizer::ShaclVisualizationConfig;
 use rudof_config::TomlConfig;
 use rudof_rdf::rdf_core::RdfDataConfig;
@@ -11,6 +12,16 @@ use serde::{Deserialize, Serialize};
 pub struct ShaclConfig {
     #[serde(rename = "rdf", skip_serializing)]
     pub(crate) data: RdfDataConfig,
+
+    /// The edition of SHACL to follow where 1.0 and 1.2 disagree (default:
+    /// `1.2`). See [`ShaclEdition`].
+    #[serde(rename = "edition")]
+    pub(crate) edition: ShaclEdition,
+
+    /// The severities that keep the data from conforming (default: those of
+    /// the edition). See [`ConformanceDisallows`].
+    #[serde(rename = "conformance_disallows", skip_serializing_if = "Option::is_none")]
+    pub(crate) conformance_disallows: Option<Vec<Severity>>,
 
     /// Whether the final `ValidationReport` retains violations (default: true,
     /// today's behavior). The cache always computes them internally regardless
@@ -86,6 +97,8 @@ impl ShaclConfig {
     pub fn new() -> Self {
         Self {
             data: Self::default_data_config(),
+            edition: Self::default_edition(),
+            conformance_disallows: Self::default_conformance_disallows(),
             store_errors: Self::default_store_errors(),
             store_evidences: Self::default_store_evidences(),
             evidence_shapes_only: Self::default_evidence_shapes_only(),
@@ -104,6 +117,18 @@ impl ShaclConfig {
     #[must_use]
     pub fn with_rdf_data(mut self, data: RdfDataConfig) -> Self {
         self.data = data;
+        self
+    }
+
+    #[must_use]
+    pub fn with_edition(mut self, edition: ShaclEdition) -> Self {
+        self.edition = edition;
+        self
+    }
+
+    #[must_use]
+    pub fn with_conformance_disallows(mut self, severities: Option<Vec<Severity>>) -> Self {
+        self.conformance_disallows = severities;
         self
     }
 
@@ -194,6 +219,25 @@ impl ShaclConfig {
         &self.data
     }
 
+    pub fn edition(&self) -> ShaclEdition {
+        self.edition
+    }
+
+    pub fn conformance_disallows(&self) -> Option<&[Severity]> {
+        self.conformance_disallows.as_deref()
+    }
+
+    /// The rules that [`Self::edition`] and [`Self::conformance_disallows`] select.
+    pub fn edition_rules(&self) -> EditionRules {
+        match &self.conformance_disallows {
+            Some(severities) => EditionRules {
+                edition: self.edition,
+                disallows: ConformanceDisallows::from(severities.clone()),
+            },
+            None => EditionRules::of(self.edition),
+        }
+    }
+
     pub fn store_errors(&self) -> bool {
         self.store_errors
     }
@@ -252,6 +296,8 @@ impl ShaclConfig {
 #[rustfmt::skip]
 impl ShaclConfig {
     #[inline] fn default_data_config() -> RdfDataConfig { RdfDataConfig::default() }
+    #[inline] fn default_edition() -> ShaclEdition { ShaclEdition::default() }
+    #[inline] fn default_conformance_disallows() -> Option<Vec<Severity>> { None }
     #[inline] fn default_store_errors() -> bool { true }
     #[inline] fn default_store_evidences() -> bool { false }
     #[inline] fn default_evidence_shapes_only() -> bool { false }
@@ -300,6 +346,22 @@ mod tests {
         assert_eq!(
             c.visualization().shape_style().background_color(),
             rudof_viz::Color::Yellow
+        );
+    }
+
+    #[test]
+    fn toml_configures_the_edition() {
+        use crate::validator::{ConformanceDisallows, EditionRules, ShaclEdition};
+        let c: ShaclConfig = toml::from_str(r#"edition = "1.0""#).unwrap();
+        assert_eq!(c.edition(), ShaclEdition::V1_0);
+        assert_eq!(c.edition_rules(), EditionRules::of(ShaclEdition::V1_0));
+        assert_eq!(ShaclConfig::default().edition_rules().edition, ShaclEdition::V1_2);
+        assert!(toml::from_str::<ShaclConfig>(r#"edition = "1.1""#).is_err());
+
+        let c: ShaclConfig = toml::from_str(r#"conformance_disallows = ["Violation"]"#).unwrap();
+        assert_eq!(
+            c.edition_rules().disallows,
+            ConformanceDisallows::from(vec![crate::types::Severity::Violation])
         );
     }
 

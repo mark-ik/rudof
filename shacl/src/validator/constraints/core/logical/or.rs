@@ -36,7 +36,7 @@ impl<S: NeighsRDF + Debug> Validator<S> for Or {
                     let or_shape = shapes_graph.get_shape_from_idx_e(idx)?;
                     let inner_results =
                         or_shape.validate(store, engine, Some(&focus_nodes), Some(shape), shapes_graph)?;
-                    if inner_results.conforms() {
+                    if engine.conforms(&inner_results) {
                         conforms = true;
                         break;
                     }

@@ -60,7 +60,8 @@ impl ValidationOutcome {
         self.evidences.extend(other.evidences);
     }
 
-    /// A `(node, shape)` pair conforms iff it produced no violations.
+    /// Whether there is no result at all. Whether the node conforms to the shape also depends on
+    /// their severities: see [`crate::validator::ConformanceDisallows::conforms`].
     pub fn conforms(&self) -> bool {
         self.violations.is_empty()
     }

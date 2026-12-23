@@ -54,7 +54,7 @@ impl MatchAll {
         let outcome = match_all.validate(store, runner, Some(&targets), None, ir)?;
 
         Ok(vec![Rdf::object_as_term(&Object::Literal(
-            ConcreteLiteral::BooleanLiteral(outcome.conforms()),
+            ConcreteLiteral::BooleanLiteral(runner.conforms(&outcome)),
         ))])
     }
 }

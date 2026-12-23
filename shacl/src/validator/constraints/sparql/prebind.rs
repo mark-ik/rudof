@@ -1,5 +1,7 @@
-//! Apply SHACL 1.0 Appendix A to parsed SPARQL, including nested graph patterns.
+//! Pre-binding of variables in parsed SPARQL, including nested graph patterns: Appendix A of
+//! SHACL 1.0 and of SHACL-SPARQL 1.2, whose restrictions on the queries differ.
 use crate::error::ValidationError;
+use crate::validator::ShaclEdition;
 use oxrdf::{BlankNode, NamedNode, Term, Variable};
 use rudof_rdf::rdf_core::SHACLPath;
 use spargebra::algebra::{
@@ -27,6 +29,7 @@ impl PreboundQuery {
         parameters: &[&str],
         path: Option<&SHACLPath>,
         property_declaration: bool,
+        edition: ShaclEdition,
     ) -> Result<Self, ValidationError> {
         let mut template = SparqlParser::new()
             .parse_query(text)
@@ -47,6 +50,7 @@ impl PreboundQuery {
             required: &required,
             select_query: !ask,
             property_declaration,
+            edition,
             path: path.as_ref(),
             collect_variables: Some(&variables),
             ..Default::default()
@@ -152,6 +156,7 @@ struct Rewrite<'a> {
     required: &'a [&'a str],
     select_query: bool,
     property_declaration: bool,
+    edition: ShaclEdition,
     table: Option<&'a GraphPattern>,
     path: Option<&'a PropertyPathExpression>,
     collect_variables: Option<&'a RefCell<HashSet<Variable>>>,
@@ -170,6 +175,10 @@ impl Rewrite<'_> {
             "currentShape" => self.current_shape.set(true),
             _ => {},
         }
+    }
+
+    fn potentially_prebound(&self, variable: &Variable) -> bool {
+        self.required.contains(&variable.as_str()) || ["shapesGraph", "currentShape"].contains(&variable.as_str())
     }
 
     fn walk(&self, pattern: &mut GraphPattern, outer: bool) -> Result<(), ValidationError> {
@@ -248,8 +257,20 @@ impl Rewrite<'_> {
                 }
                 false
             },
-            Minus { .. } | Service { .. } | Values { .. } => {
-                return Err(invalid("MINUS, SERVICE and VALUES are excluded by SHACL"));
+            Minus { .. } | Service { .. } => {
+                return Err(invalid("MINUS and SERVICE are excluded by SHACL"));
+            },
+            Values { variables, .. } => {
+                if self.edition == ShaclEdition::V1_0 {
+                    return Err(invalid("VALUES is excluded by SHACL 1.0"));
+                }
+                for variable in variables {
+                    self.note(variable);
+                    if self.potentially_prebound(variable) {
+                        return Err(invalid("VALUES mentions a potentially pre-bound variable"));
+                    }
+                }
+                false
             },
             Filter { expr, inner } => {
                 expression(expr)?;
@@ -262,9 +283,7 @@ impl Rewrite<'_> {
                 expression: expr,
             } => {
                 self.note(variable);
-                if self.required.contains(&variable.as_str())
-                    || ["shapesGraph", "currentShape"].contains(&variable.as_str())
-                {
+                if self.potentially_prebound(variable) {
                     return Err(invalid("AS rebinds a potentially pre-bound variable"));
                 }
                 expression(expr)?;
@@ -276,12 +295,15 @@ impl Rewrite<'_> {
                     if self.select_query && !variables.iter().any(|v| v.as_str() == "this") {
                         return Err(invalid("SELECT must project the variable this"));
                     }
-                } else if self
-                    .required
-                    .iter()
-                    .any(|name| !variables.iter().any(|v| v.as_str() == *name))
+                } else if self.edition == ShaclEdition::V1_0
+                    && self
+                        .required
+                        .iter()
+                        .any(|name| !variables.iter().any(|v| v.as_str() == *name))
                 {
-                    return Err(invalid("a subquery omits a potentially pre-bound variable"));
+                    return Err(invalid(
+                        "SHACL 1.0 excludes a subquery that omits a potentially pre-bound variable",
+                    ));
                 }
                 visit(inner)?;
                 false
@@ -400,7 +422,7 @@ mod tests {
             BIND(false AS ?__rudof_shacl_match_0)
             FILTER(!BOUND(?__rudof_shacl_match_1))
         }";
-        let query = PreboundQuery::parse(source, &[], None, false).unwrap();
+        let query = PreboundQuery::parse(source, &[], None, false, ShaclEdition::V1_0).unwrap();
         let function = NamedNode::new_unchecked("urn:shacl-test:term");
         let bindings = [
             ("this", BlankNode::new_unchecked("focus").into()),
@@ -422,7 +444,45 @@ mod tests {
 
     #[test]
     fn wildcard_without_the_focus_variable_is_rejected() {
-        assert!(PreboundQuery::parse("SELECT * WHERE { [] <urn:p> <urn:o> }", &[], None, false).is_err());
-        assert!(PreboundQuery::parse("ASK { FILTER(isLiteral($value)) }", &[], None, false).is_ok());
+        assert!(accepted("SELECT * WHERE { [] <urn:p> <urn:o> }").is_empty());
+        assert_eq!(accepted("ASK { FILTER(isLiteral($value)) }"), ["1.0", "1.2"]);
+    }
+
+    /// The editions that accept `query` for a constraint component with the parameter `lang`.
+    fn accepted(query: &str) -> Vec<String> {
+        [ShaclEdition::V1_0, ShaclEdition::V1_2]
+            .into_iter()
+            .filter(|edition| PreboundQuery::parse(query, &["lang"], None, false, *edition).is_ok())
+            .map(|edition| edition.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn only_shacl_1_2_accepts_values_and_a_subquery_that_hides_a_variable() {
+        assert_eq!(
+            accepted("SELECT $this ?v WHERE { VALUES ?v { 1 } $this <urn:p> ?v }"),
+            ["1.2"]
+        );
+        assert_eq!(
+            accepted("SELECT $this ?v WHERE { $this <urn:p> ?v { SELECT ?v WHERE { $this <urn:p> ?v } } }"),
+            ["1.2"]
+        );
+        assert_eq!(
+            accepted("SELECT $this WHERE { { SELECT $this $lang WHERE { $this <urn:p> $lang } } }"),
+            ["1.0", "1.2"]
+        );
+    }
+
+    #[test]
+    fn both_editions_refuse_to_rebind_a_variable() {
+        for query in [
+            "SELECT $this WHERE { VALUES $this { <urn:a> } }",
+            "SELECT $this WHERE { VALUES (?v $lang) { (1 'en') } $this <urn:p> ?v }",
+            "SELECT $this WHERE { $this <urn:p> ?v BIND(?v AS $lang) }",
+            "SELECT $this WHERE { $this <urn:p> ?v MINUS { $this <urn:p> 1 } }",
+            "SELECT $this WHERE { SERVICE <urn:s> { $this <urn:p> ?v } }",
+        ] {
+            assert!(accepted(query).is_empty(), "{query}");
+        }
     }
 }

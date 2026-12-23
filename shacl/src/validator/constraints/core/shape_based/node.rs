@@ -39,7 +39,7 @@ impl<S: NeighsRDF + Debug> Validator<S> for Node {
                     node_shape.validate(store, engine, Some(&focus_nodes), Some(shape), shapes_graph)?
                 };
 
-                if !inner_outcome.conforms() {
+                if !engine.conforms(&inner_outcome) {
                     let msg = format!(
                         "Shape {}: value {node} does not conform to node shape {} (sh:node)",
                         shape.id(),

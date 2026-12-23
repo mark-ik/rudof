@@ -118,7 +118,7 @@ impl IRShape {
             );
             match node_outcome {
                 Ok(node_outcome) => {
-                    tracker.exit(node_outcome.conforms());
+                    tracker.exit(runner.conforms(&node_outcome));
                     outcome.extend(node_outcome);
                 },
                 Err(e) => {
@@ -340,7 +340,7 @@ impl IRShape {
             // iterate any value).
             if runner.retention().store_evidences && !self.targets().is_empty() {
                 for (node_object, node_outcome) in by_focus.iter_mut() {
-                    if node_outcome.conforms() {
+                    if runner.conforms(node_outcome) {
                         let evidence = Evidence::new_shape(node_object.clone(), self.id().clone());
                         node_outcome.push_evidence(evidence.clone());
                         new_outcome.push_evidence(evidence);
