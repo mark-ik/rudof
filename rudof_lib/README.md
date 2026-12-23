@@ -35,7 +35,7 @@ RDF data, ShEx, SHACL and SPARQL are always available. The other subsystems are 
 | `rdf-config` | yes | rdf-config documents. |
 | `qlever` | no | The QLever backend, which runs in Docker. |
 | `jspi` | no | Remote SPARQL endpoints on WebAssembly, through the JavaScript `fetch` function and JSPI. |
-| `http-client` | no | Lets a `SERVICE` clause in a query or a SHACL-SPARQL constraint on in-memory data reach remote endpoints. Native targets only. |
+| `http-client` | no | Lets a `SERVICE` clause in a query or a SPARQL inference rule on in-memory data reach remote endpoints. Native targets only. |
 
 ## Usage
 

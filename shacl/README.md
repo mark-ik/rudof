@@ -16,7 +16,7 @@ cargo add shacl
 | Feature | Default | Description |
 | --- | --- | --- |
 | `sparql` | yes | SHACL-SPARQL constraints, the `Sparql` validation mode and SPARQL inference rules. |
-| `http-client` | no | Lets a `SERVICE` clause in an in-memory SHACL-SPARQL constraint reach the remote endpoint that it names. Native targets only. |
+| `http-client` | no | Lets a `SERVICE` clause in the query of a SPARQL inference rule reach the remote endpoint that it names. A constraint with such a clause is an error. Native targets only. |
 
 ## Usage
 

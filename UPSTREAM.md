@@ -28,6 +28,44 @@ Oldest first. None has an upstream source.
 | a845b19e | SPARQL constraints run on the parsed query: variables are pre-bound as SHACL's appendix A says, restricted queries are refused, and custom constraint components (`sh:ConstraintComponent`, SELECT and ASK validators) work. A store can take an algebra query and can name blank nodes and triple terms through a term function. |
 | de6cbe12 | `tabled` with ANSI support and without its derive macros. |
 | the 0.3.50 merge | rudof's own in-memory store has the term function too (`urn:rudof:term`), so upstream's suite runner exercises the pre-binding above. `shacl::rules` is left out of a build that has `sparql-constraints` without `sparql`, whose store cannot answer SPARQL. |
+| ca050284 | `ShaclConfig` has an `edition`, 1.2 by default, for the places where the two editions of SHACL disagree, and `conformance_disallows` for the severities that make the data not conform. A report that conforms can have results. |
+| ef8a8db4 | A reifier in the shapes graph can declare the severity, message and deactivation of one constraint. |
+| 8e15ed27 | The writer of a compiled shapes graph writes its lists as lists, and literals with their datatype and language. |
+| 00841828 | A value node that could not be checked is an error of the validation. It used to be left out, as if it conformed. |
+| 16e4fef3 | `sh:class`, `sh:datatype` and `sh:nodeKind` take a list of IRIs, and `sh:TripleTerm` is a node kind. |
+| 6c0af158 | `sh:equals`, `sh:disjoint`, `sh:lessThan` and `sh:lessThanOrEquals` take a property path. Values are compared as the `<` of SPARQL does, where dates, durations and `xsd:int` were compared by their text. |
+| d1d71be8 | `sh:singleLine`, `sh:memberShape`, `sh:minListLength`, `sh:maxListLength`, `sh:uniqueMembers`, `sh:someValue`, `sh:rootClass` and `sh:uniqueValuesFor`. |
+| d323efb7 | `sh:uniqueLang` counts the text direction of a literal. |
+| 7fc65665 | `sh:closed sh:ByTypes`. A closed property shape looks at the values of its path, where it looked at its focus nodes. |
+| d98e5c44 | `sh:reifierShape` and `sh:reificationRequired` report value nodes, with the results of the reifier shape as details. |
+| 516b1439 | `sh:shape` in the data makes a node a target of that shape. |
+| e02f52b7 | `sh:condition` on a shape. |
+| 3139bd73 | A node with only one parameter, or of a subclass of `sh:NodeShape` or `sh:PropertyShape`, is found as a shape. |
+| d2fd864b | A shape with a malformed or repeated parameter is an error. The parameter used to be dropped, or one of its values picked at random. |
+| 39f7765c | Node expression functions that a shapes graph defines (`sh:bodyExpression`, `shnex:arg`), and node expressions without a focus node. An evaluation has limits for its depth and its steps. |
+| b176505a | `shnex:pathValues` includes the values that `sh:values` and `sh:defaultValue` derive. |
+| ef3c2fb6 | The functions and operators of SPARQL as node expressions (`sparql:plus` and the others). |
+| 64cf7afb | One reader for `sh:prefixes` and `sh:declare`, with imports, for every query of a shapes graph. |
+| 9097826a | The queries of node expressions run on the parsed query with pre-bound variables too, and every query can call the functions of the shapes graph. `QueryRDF` has `query_select_algebra` and `query_ask_algebra`, which take the functions, in place of the term function above. |
+| 5cf1edc8 | The first query builds the SPARQL store of an in-memory graph. Without `ensure_store` a query had no results and no error, which made the queries of inference rules useless. |
+
+The rows from ca050284 on close the gap to the SHACL 1.2 drafts, as they are in
+`w3c/data-shapes` at e79670af (November 2026).
+`shacl/tests/ignored.toml` has the one approved W3C test that fails,
+`shapesGraph-001` of SHACL 1.0, which lets a processor refuse `$shapesGraph`.
+
+## Known limits
+
+- A query cannot call a function of the shapes graph inside `GRAPH`, because a
+  function reads the default graph only.
+- A query that calls such a function with other arguments on each run, such as
+  `RAND()`, is an error.
+- A store that only takes the text of a query, such as a SPARQL endpoint, cannot
+  pre-bind a blank node or call a function of the shapes graph.
+- The `CONSTRUCT` queries of inference rules do not call functions of the shapes
+  graph, and `NOW()` can differ between two rules.
+- The writer of a compiled shapes graph does not write the reifiers of constraints
+  or the `sh:message` of a shape.
 
 ## Taking a new release
 
