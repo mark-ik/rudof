@@ -143,7 +143,10 @@ fn test_node_neighborhood_still_takes_a_node_selector() {
     let data = InputSpec::from_str(GRAPH).unwrap();
     rudof.load_data().with_data(&[data]).execute().unwrap();
 
-    for selector in ["{FOCUS :p :b}", "SPARQL \"SELECT ?focus WHERE { ?focus :p :b }\""] {
+    for selector in [
+        "{FOCUS :p :b}",
+        "SPARQL \"SELECT ?focus WHERE { ?focus ?p ?o FILTER(STRENDS(STR(?focus), '/a')) }\"",
+    ] {
         let arcs: Vec<NeighborArc> = rudof
             .node_neighborhood(selector)
             .with_mode(&NodeInspectionMode::Outgoing)
@@ -151,6 +154,7 @@ fn test_node_neighborhood_still_takes_a_node_selector() {
             .unwrap_or_else(|e| panic!("{selector} should be read as a selector: {e}"))
             .map(Result::unwrap)
             .collect();
+        assert!(!arcs.is_empty(), "{selector} selected no node");
         assert!(arcs.iter().all(|arc| arc.root == node("a")), "{selector} gave {arcs:?}");
     }
 }

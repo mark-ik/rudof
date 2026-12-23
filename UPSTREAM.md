@@ -38,7 +38,7 @@ Oldest first. None has an upstream source.
 | d323efb7 | `sh:uniqueLang` counts the text direction of a literal. |
 | 7fc65665 | `sh:closed sh:ByTypes`. A closed property shape looks at the values of its path, where it looked at its focus nodes. |
 | d98e5c44 | `sh:reifierShape` and `sh:reificationRequired` report value nodes, with the results of the reifier shape as details. |
-| 516b1439 | `sh:shape` in the data makes a node a target of that shape. |
+| 516b1439 | `sh:shape` in the data makes a node a target of that shape. Validation of an endpoint by shape sends one more query for it. |
 | e02f52b7 | `sh:condition` on a shape. |
 | 3139bd73 | A node with only one parameter, or of a subclass of `sh:NodeShape` or `sh:PropertyShape`, is found as a shape. |
 | d2fd864b | A shape with a malformed or repeated parameter is an error. The parameter used to be dropped, or one of its values picked at random. |
