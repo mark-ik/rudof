@@ -64,22 +64,54 @@ mod tests {
         }
     }
 
+    /// The writer used to write one triple for each member of a list, and literals without their datatype.
+    #[test]
+    fn lists_and_literals_survive_a_serialization_round_trip() {
+        let shapes = r#"
+            @prefix :    <http://example.org/> .
+            @prefix sh:  <http://www.w3.org/ns/shacl#> .
+
+            :S a sh:NodeShape ; sh:closed true ; sh:ignoredProperties ( :a :b ) .
+            :TestShape-property1 a sh:PropertyShape ; sh:path :p ;
+                sh:in ( 1 "one"@en "eins"@de :one ) ; sh:languageIn ( "en" "de" ) ; sh:minInclusive 1.5 ;
+                sh:or ( :S :T ) ; sh:and ( :T :S ) ; sh:xone ( :S :T :U ) .
+            :T a sh:NodeShape . :U a sh:NodeShape .
+        "#;
+        let mut before = property_shape(shapes).components().clone();
+        let mut after = property_shape(&rewritten(shapes)).components().clone();
+        before.sort_by_key(ToString::to_string);
+        after.sort_by_key(ToString::to_string);
+        assert_eq!(before, after);
+
+        let ignored = |shapes: &str| {
+            let graph = OxigraphInMemory::from_str(shapes, &RDFFormat::Turtle, None, &ReaderMode::default()).unwrap();
+            let ast = ShaclParser::new(graph).parse().unwrap();
+            match ast.get_shape(&Object::iri(iri!("http://example.org/S"))).unwrap() {
+                ASTShape::NodeShape(ns) => ns.components().clone(),
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(ignored(shapes), ignored(&rewritten(shapes)));
+    }
+
+    fn rewritten(shapes: &str) -> String {
+        let graph = OxigraphInMemory::from_str(shapes, &RDFFormat::Turtle, None, &ReaderMode::default()).unwrap();
+        let ast = ShaclParser::new(graph).parse().unwrap();
+        let ir: IRSchema = ast.try_into().map_err(|e: IRError| e.to_string()).unwrap();
+        let mut writer: ShaclWriter<OxigraphInMemory> = ShaclWriter::new();
+        writer.register(&ir).unwrap();
+        let mut serialized = Vec::new();
+        writer.serialize(&RDFFormat::Turtle, &mut serialized).unwrap();
+        String::from_utf8(serialized).unwrap()
+    }
+
     /// Composite property paths used to abort the IR writer with `unimplemented!()`,
     /// both for `sh:path` and for the SHACL 1.2 `sh:subsetOf` parameter.
     #[test]
     fn composite_paths_survive_a_serialization_round_trip() {
         let before = property_shape(SHAPES);
 
-        let graph = OxigraphInMemory::from_str(SHAPES, &RDFFormat::Turtle, None, &ReaderMode::default()).unwrap();
-        let ast = ShaclParser::new(graph).parse().unwrap();
-        let ir: IRSchema = ast.try_into().map_err(|e: IRError| e.to_string()).unwrap();
-
-        let mut writer: ShaclWriter<OxigraphInMemory> = ShaclWriter::new();
-        writer.register(&ir).unwrap();
-        let mut serialized = Vec::new();
-        writer.serialize(&RDFFormat::Turtle, &mut serialized).unwrap();
-
-        let after = property_shape(&String::from_utf8(serialized).unwrap());
+        let after = property_shape(&rewritten(SHAPES));
 
         let expected_path = SHACLPath::sequence(vec![
             SHACLPath::iri(iri!("http://example.org/a")),
