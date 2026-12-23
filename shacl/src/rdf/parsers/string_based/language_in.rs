@@ -1,5 +1,6 @@
 use crate::ast::ASTComponent;
-use crate::rdf::parsers::utils::{list_with_budget, parse_components_for_iri};
+use crate::rdf::parsers::constraint::{Constraint, constraint_per_value};
+use crate::rdf::parsers::utils::list_with_budget;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::ParseBudget;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
 use rudof_rdf::rdf_core::term::literal::Lang;
@@ -7,11 +8,10 @@ use rudof_rdf::rdf_core::vocabs::ShaclVocab;
 use rudof_rdf::rdf_core::{FocusRDF, RDFError};
 use std::sync::Arc;
 
-pub(crate) fn language_in<RDF: FocusRDF>(
-    budget: Arc<ParseBudget>,
-) -> impl RDFNodeParse<RDF, Output = Vec<ASTComponent>> {
-    parse_components_for_iri(
+pub(crate) fn language_in<RDF: FocusRDF>(budget: Arc<ParseBudget>) -> impl RDFNodeParse<RDF, Output = Vec<Constraint>> {
+    constraint_per_value(
         ShaclVocab::sh_language_in(),
+        budget.clone(),
         list_with_budget(budget).flat_map(cnv_language_in_list::<RDF>),
     )
 }

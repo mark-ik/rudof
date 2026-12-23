@@ -7,7 +7,7 @@ use crate::ir::node_expr::IRNodeExpr;
 use crate::ir::schema::IRSchema;
 use crate::ir::shape::IRShape;
 use crate::ir::shape_label_idx::ShapeLabelIdx;
-use crate::types::{ClosedInfo, MessageMap, Severity};
+use crate::types::{ClosedInfo, MessageMap, Severity, ShapeOverrides};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::BuildRDF;
 use rudof_rdf::rdf_core::term::Object;
@@ -21,6 +21,7 @@ pub struct IRNodeShape {
     components: Vec<IRComponent>,
     targets: Vec<IRTarget>,
     property_shapes: Vec<ShapeLabelIdx>,
+    overrides: ShapeOverrides<IRNodeExpr>,
     closed_info: ClosedInfo,
     deactivated: Option<IRNodeExpr>,
 
@@ -44,6 +45,7 @@ impl IRNodeShape {
             components: Vec::new(),
             targets: Vec::new(),
             property_shapes: Vec::new(),
+            overrides: ShapeOverrides::default(),
             closed_info: ClosedInfo::No,
             deactivated: None,
             message: None,
@@ -75,6 +77,12 @@ impl IRNodeShape {
     #[must_use]
     pub fn with_closed_info(mut self, closed_info: ClosedInfo) -> Self {
         self.closed_info = closed_info;
+        self
+    }
+
+    #[must_use]
+    pub fn with_overrides(mut self, overrides: ShapeOverrides<IRNodeExpr>) -> Self {
+        self.overrides = overrides;
         self
     }
 
@@ -145,6 +153,11 @@ impl IRNodeShape {
         &self.property_shapes
     }
 
+    /// What single constraints of the shape declare for themselves.
+    pub fn overrides(&self) -> &ShapeOverrides<IRNodeExpr> {
+        &self.overrides
+    }
+
     pub fn closed(&self) -> bool {
         self.closed_info.is_closed()
     }
@@ -178,6 +191,8 @@ impl IRNodeShape {
             compiled_prop_shapes.push(idx);
         }
 
+        let overrides = shape.overrides().try_map(|expr| IRNodeExpr::compile(expr, ast, ir))?;
+
         let closed_info = shape.get_closed_info(ast)?;
 
         let deactivated = shape
@@ -195,6 +210,7 @@ impl IRNodeShape {
             .with_components(compiled_components)
             .with_targets(compiled_targets)
             .with_property_shapes(compiled_prop_shapes)
+            .with_overrides(overrides)
             .with_closed_info(closed_info)
             .with_deactivated(deactivated)
             .with_severity(shape.severity().cloned())
@@ -277,6 +293,10 @@ impl IRNodeShape {
     ) {
         for component in &self.components {
             component.add_edges(idx, dg, posneg, ir, cache);
+        }
+
+        for expr in self.overrides.expressions() {
+            expr.add_edges(idx, dg, posneg, ir, cache);
         }
 
         for target in &self.targets {

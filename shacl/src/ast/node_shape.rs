@@ -2,7 +2,7 @@ use crate::ast::ASTTarget;
 use crate::ast::error::ASTError;
 use crate::ast::node_expr::ASTNodeExpr;
 use crate::ast::{ASTComponent, ASTSchema, defined_properties_for};
-use crate::types::{ClosedInfo, MessageMap, Severity};
+use crate::types::{ClosedInfo, ConstraintIdx, MessageMap, Overrides, Severity, ShapeOverrides};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
 use std::collections::HashSet;
@@ -14,6 +14,7 @@ pub struct ASTNodeShape {
     components: Vec<ASTComponent>,
     targets: Vec<ASTTarget>,
     property_shapes: Vec<Object>,
+    overrides: ShapeOverrides<ASTNodeExpr>,
     // closed: bool,
     // ignored_properties: Vec<IriRef>,
     message: Option<MessageMap>,
@@ -31,6 +32,7 @@ impl ASTNodeShape {
             components: Vec::new(),
             targets: Vec::new(),
             property_shapes: Vec::new(),
+            overrides: ShapeOverrides::default(),
             message: None,
             severity: None,
             name: None,
@@ -63,8 +65,26 @@ impl ASTNodeShape {
         self
     }
 
-    pub(crate) fn extend_components(&mut self, components: Vec<ASTComponent>) {
-        self.components.extend(components);
+    pub(crate) fn extend_constraints(
+        &mut self,
+        constraints: impl IntoIterator<Item = (ASTComponent, Option<Overrides<ASTNodeExpr>>)>,
+    ) {
+        for (component, overrides) in constraints {
+            self.overrides
+                .insert(ConstraintIdx::Component(self.components.len()), overrides);
+            self.components.push(component);
+        }
+    }
+
+    pub(crate) fn extend_property_shapes(
+        &mut self,
+        property_shapes: impl IntoIterator<Item = (Object, Option<Overrides<ASTNodeExpr>>)>,
+    ) {
+        for (shape, overrides) in property_shapes {
+            self.overrides
+                .insert(ConstraintIdx::Property(self.property_shapes.len()), overrides);
+            self.property_shapes.push(shape);
+        }
     }
 
     #[must_use]
@@ -91,6 +111,11 @@ impl ASTNodeShape {
 
     pub fn property_shapes(&self) -> &Vec<Object> {
         &self.property_shapes
+    }
+
+    /// What single constraints of the shape declare for themselves.
+    pub fn overrides(&self) -> &ShapeOverrides<ASTNodeExpr> {
+        &self.overrides
     }
 
     pub fn name(&self) -> Option<&MessageMap> {

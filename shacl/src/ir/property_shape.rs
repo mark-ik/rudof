@@ -7,7 +7,7 @@ use crate::ir::schema::IRSchema;
 use crate::ir::shape::IRShape;
 use crate::ir::shape_label_idx::ShapeLabelIdx;
 use crate::ir::{IRNodeExpr, OrderValue, ReifierInfo};
-use crate::types::{ClosedInfo, MessageMap, Severity};
+use crate::types::{ClosedInfo, MessageMap, Severity, ShapeOverrides};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::term::literal::{ConcreteLiteral, NumericLiteral};
@@ -23,6 +23,7 @@ pub struct IRPropertyShape {
     components: Vec<IRComponent>,
     targets: Vec<IRTarget>,
     property_shapes: Vec<ShapeLabelIdx>,
+    overrides: ShapeOverrides<IRNodeExpr>,
     closed_info: ClosedInfo,
     deactivated: Option<IRNodeExpr>,
     // SHACL 1.2: node expressions that add value nodes, for a predicate path only
@@ -50,6 +51,7 @@ impl IRPropertyShape {
             components: Vec::new(),
             targets: Vec::new(),
             property_shapes: Vec::new(),
+            overrides: ShapeOverrides::default(),
             closed_info,
             deactivated: None,
             values: None,
@@ -79,6 +81,12 @@ impl IRPropertyShape {
         self.property_shapes = property_shapes;
         self
     }
+    #[must_use]
+    pub fn with_overrides(mut self, overrides: ShapeOverrides<IRNodeExpr>) -> Self {
+        self.overrides = overrides;
+        self
+    }
+
     #[must_use]
     pub fn with_deactivated(mut self, deactivated: Option<IRNodeExpr>) -> Self {
         self.deactivated = deactivated;
@@ -186,6 +194,11 @@ impl IRPropertyShape {
         &self.property_shapes
     }
 
+    /// What single constraints of the shape declare for themselves.
+    pub fn overrides(&self) -> &ShapeOverrides<IRNodeExpr> {
+        &self.overrides
+    }
+
     pub fn message(&self) -> Option<&MessageMap> {
         self.message.as_ref()
     }
@@ -216,6 +229,8 @@ impl IRPropertyShape {
             let idx = ir.register_shape(prop_shape, None, ast)?;
             compiled_prop_shapes.push(idx);
         }
+
+        let overrides = shape.overrides().try_map(|expr| IRNodeExpr::compile(expr, ast, ir))?;
 
         let closed_info = shape.get_closed_info(ast)?;
 
@@ -250,6 +265,7 @@ impl IRPropertyShape {
             .with_components(compiled_components)
             .with_targets(compiled_targets)
             .with_property_shapes(compiled_prop_shapes)
+            .with_overrides(overrides)
             .with_deactivated(deactivated)
             .with_values(values)
             .with_default_value(default_value)
@@ -363,6 +379,10 @@ impl IRPropertyShape {
     ) {
         for component in &self.components {
             component.add_edges(idx, dg, posneg, ir, cache);
+        }
+
+        for expr in self.overrides.expressions() {
+            expr.add_edges(idx, dg, posneg, ir, cache);
         }
 
         for target in &self.targets {

@@ -78,6 +78,10 @@ impl ValidationOutcome {
         &self.evidences
     }
 
+    pub fn from_parts(violations: Vec<ValidationResult>, evidences: Vec<Evidence>) -> Self {
+        Self { violations, evidences }
+    }
+
     pub fn into_parts(self) -> (Vec<ValidationResult>, Vec<Evidence>) {
         (self.violations, self.evidences)
     }

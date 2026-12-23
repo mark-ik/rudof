@@ -4,7 +4,7 @@ use crate::ast::node_expr::ASTNodeExpr;
 use crate::ast::reifier_info::ReifierInfo;
 use crate::ast::{ASTComponent, ASTSchema, defined_properties_for};
 use crate::ir::OrderValue;
-use crate::types::{ClosedInfo, MessageMap, Severity};
+use crate::types::{ClosedInfo, ConstraintIdx, MessageMap, Overrides, Severity, ShapeOverrides};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::SHACLPath;
 use rudof_rdf::rdf_core::term::Object;
@@ -18,6 +18,7 @@ pub struct ASTPropertyShape {
     components: Vec<ASTComponent>,
     targets: Vec<ASTTarget>,
     property_shapes: Vec<Object>,
+    overrides: ShapeOverrides<ASTNodeExpr>,
     reifier_info: Option<ReifierInfo>,
     closed: bool,
     // ignored_properties: Vec<IriRef>,
@@ -43,6 +44,7 @@ impl ASTPropertyShape {
             components: Vec::new(),
             targets: Vec::new(),
             property_shapes: Vec::new(),
+            overrides: ShapeOverrides::default(),
             closed: false,
             message: None,
             severity: None,
@@ -114,8 +116,26 @@ impl ASTPropertyShape {
         self
     }
 
-    pub(crate) fn extend_components(&mut self, components: Vec<ASTComponent>) {
-        self.components.extend(components);
+    pub(crate) fn extend_constraints(
+        &mut self,
+        constraints: impl IntoIterator<Item = (ASTComponent, Option<Overrides<ASTNodeExpr>>)>,
+    ) {
+        for (component, overrides) in constraints {
+            self.overrides
+                .insert(ConstraintIdx::Component(self.components.len()), overrides);
+            self.components.push(component);
+        }
+    }
+
+    pub(crate) fn extend_property_shapes(
+        &mut self,
+        property_shapes: impl IntoIterator<Item = (Object, Option<Overrides<ASTNodeExpr>>)>,
+    ) {
+        for (shape, overrides) in property_shapes {
+            self.overrides
+                .insert(ConstraintIdx::Property(self.property_shapes.len()), overrides);
+            self.property_shapes.push(shape);
+        }
     }
 
     #[must_use]
@@ -193,6 +213,11 @@ impl ASTPropertyShape {
 
     pub fn property_shapes(&self) -> &Vec<Object> {
         &self.property_shapes
+    }
+
+    /// What single constraints of the shape declare for themselves.
+    pub fn overrides(&self) -> &ShapeOverrides<ASTNodeExpr> {
+        &self.overrides
     }
 
     pub fn order(&self) -> Option<&OrderValue> {

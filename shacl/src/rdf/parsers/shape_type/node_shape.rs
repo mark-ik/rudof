@@ -30,10 +30,13 @@ pub(crate) fn node_shape<RDF: FocusRDF>(budget: Arc<ParseBudget>) -> impl RDFNod
             })
             .then(move |ns| {
                 let budget = budget.clone();
-                property()
-                    .flat_map(move |ps| Ok(ns.clone().with_property_shapes(ps)))
-                    .then(move |ns_with_ps| {
-                        components(budget.clone()).flat_map(move |cs| Ok(ns_with_ps.clone().with_components(cs)))
+                property(budget.clone())
+                    .and(components(budget))
+                    .flat_map(move |(ps, cs)| {
+                        let mut ns = ns.clone();
+                        ns.extend_property_shapes(ps);
+                        ns.extend_constraints(cs);
+                        Ok(ns)
                     })
             }),
     )

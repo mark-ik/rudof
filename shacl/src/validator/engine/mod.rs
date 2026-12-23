@@ -16,6 +16,7 @@ use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
 use std::collections::{HashMap, HashSet};
 
 use crate::error::{NodeExprEvalError, ValidationError};
+use crate::types::ConstraintIdx;
 use crate::validator::nodes::{FocusNodes, ValueNodes};
 use crate::validator::report::ValidationOutcome;
 use crate::validator::subgraph::SubgraphTracker;
@@ -174,8 +175,9 @@ pub struct NodeExprState {
     pub(crate) steps: usize,
     /// The nodes failing each `shnex:nodesMatching` shape, `None` while they are found.
     pub(crate) matching: HashMap<ShapeLabelIdx, Option<HashSet<Object>>>,
-    /// Whether each shape whose `sh:deactivated` does not read the focus node is deactivated.
-    pub(crate) deactivated: HashMap<ShapeLabelIdx, bool>,
+    /// Whether each shape, or constraint of a shape, whose `sh:deactivated` does not read the focus
+    /// node is deactivated.
+    pub(crate) deactivated: HashMap<(ShapeLabelIdx, Option<ConstraintIdx>), bool>,
 }
 
 #[cfg(feature = "sparql-constraints")]

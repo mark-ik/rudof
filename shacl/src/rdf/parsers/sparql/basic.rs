@@ -1,20 +1,23 @@
 use crate::ast::ASTComponent;
+use crate::rdf::parsers::constraint::{Constraint, add_declarations, overrides_of};
 use crate::rdf::parsers::non_shape::message;
+use crate::types::Overrides;
 use prefixmap::PrefixMap;
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{
-    SingleBoolPropertyParser, SingleStringPropertyParser, ValuesPropertyParser,
+    ParseBudget, SingleBoolPropertyParser, SingleStringPropertyParser, ValuesPropertyParser,
 };
 use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
 use rudof_rdf::rdf_core::vocabs::{OwlVocab, ShaclVocab};
 use rudof_rdf::rdf_core::{FocusRDF, RDFError};
 use std::collections::HashSet;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
-struct BasicSparqlConstraintParser<RDF>(PhantomData<RDF>);
+struct BasicSparqlConstraintParser<RDF>(Arc<ParseBudget>, PhantomData<RDF>);
 
 impl<RDF: FocusRDF> RDFNodeParse<RDF> for BasicSparqlConstraintParser<RDF> {
-    type Output = Vec<ASTComponent>;
+    type Output = Vec<Constraint>;
 
     fn parse_focused(&self, rdf: &mut RDF) -> Result<Self::Output, RDFError> {
         let fshape = rdf.get_focus().ok_or(RDFError::NoFocusNodeError)?.clone();
@@ -34,13 +37,28 @@ impl<RDF: FocusRDF> RDFNodeParse<RDF> for BasicSparqlConstraintParser<RDF> {
                 .optional()
                 .parse_focused(rdf)?;
 
-            result.push(ASTComponent::BasicSparql {
+            let mut overrides = Overrides::default();
+            add_declarations(rdf, &node, &self.0, &mut overrides)?;
+            // The component holds these two, as its messages can name variables of the query
+            overrides.message = None;
+            if deactivated.is_some() {
+                overrides.deactivated.clear();
+            }
+            // The severity of the constraint itself comes before one on a reifier
+            if let Some(reified) = overrides_of(rdf, &fshape, [(ShaclVocab::sh_sparql(), node.clone())], &self.0)? {
+                overrides.severity = overrides.severity.or(reified.severity);
+                overrides.message = reified.message;
+                overrides.deactivated.extend(reified.deactivated);
+            }
+
+            let component = ASTComponent::BasicSparql {
                 source: RDF::term_as_object(&node)?,
                 prefixes: prefixes_at(rdf, &node)?,
                 deactivated,
                 select,
                 message,
-            })
+            };
+            result.push((component, Some(overrides).filter(|o| *o != Overrides::default())));
         }
 
         rdf.set_focus(&fshape);
@@ -100,6 +118,8 @@ pub(crate) fn collect_prefixes<RDF: FocusRDF>(
     }
 }
 
-pub(crate) fn basic_sparql<RDF: FocusRDF>() -> impl RDFNodeParse<RDF, Output = Vec<ASTComponent>> {
-    BasicSparqlConstraintParser(PhantomData)
+pub(crate) fn basic_sparql<RDF: FocusRDF>(
+    budget: Arc<ParseBudget>,
+) -> impl RDFNodeParse<RDF, Output = Vec<Constraint>> {
+    BasicSparqlConstraintParser(budget, PhantomData)
 }

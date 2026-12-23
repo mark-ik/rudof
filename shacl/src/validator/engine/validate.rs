@@ -1,17 +1,17 @@
 use crate::error::ValidationError;
-use crate::ir::{IRSchema, IRShape, ReifierInfo, node_expr_is_true};
-use crate::types::MessageMap;
+use crate::ir::{IRComponent, IRNodeExpr, IRSchema, IRShape, ReifierInfo, ShapeLabelIdx, node_expr_is_true};
+use crate::types::{ConstraintIdx, MessageMap, Overrides};
 use crate::validator::engine::Engine;
 use crate::validator::engine::focus_nodes_ops::FocusNodesOps;
 use crate::validator::engine::value_nodes_ops::ValueNodesOps;
-use crate::validator::nodes::FocusNodes;
+use crate::validator::nodes::{FocusNodes, ValueNodes};
 use crate::validator::recursion::cut_outcome;
 use crate::validator::report::{Evidence, ValidationOutcome, ValidationResult};
 use crate::validator::subgraph::SubgraphTracker;
 use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::vocabs::ShaclVocab;
 use rudof_rdf::rdf_core::{NeighsRDF, Rdf, SHACLPath};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 
 /// Validate RDF data using SHACL
@@ -145,14 +145,21 @@ impl IRShape {
             Some(targets) => targets,
         };
 
+        // Resolve the ShapeLabelIdx for the current shape (used for memoization)
+        let idx = shapes_graph.get_idx(self.id());
+
         // Skips validation if the shape is deactivated.
-        let focus_nodes = &get_active_focus_nodes(self, store, runner, focus_nodes, shapes_graph)?;
+        let deactivated = self.deactivated().map(std::slice::from_ref).unwrap_or_default();
+        let key = idx.map(|idx| (*idx, None));
+        let focus_nodes = &match deactivated {
+            [] => focus_nodes.clone(),
+            _ => active_focus_nodes(deactivated, key, store, runner, focus_nodes.iter(), shapes_graph)?
+                .into_iter()
+                .collect(),
+        };
         if focus_nodes.is_empty() {
             return Ok(ValidationOutcome::new());
         }
-
-        // Resolve the ShapeLabelIdx for the current shape (used for memoization)
-        let idx = shapes_graph.get_idx(self.id());
 
         // Check the cache: filter out focus nodes that have already been validated
         // and collect their cached outcome. Focus nodes that are already being
@@ -215,17 +222,23 @@ impl IRShape {
 
         // 3. Check each of the components
         let mut component_outcome = ValidationOutcome::new();
-        for component in components.iter() {
+        for (i, component) in components.iter().enumerate() {
+            let constraint = ConstraintIdx::Component(i);
+            let active = self.active_value_nodes(constraint, &value_nodes, store, runner, shapes_graph)?;
+            let value_nodes = active.as_ref().unwrap_or(&value_nodes);
+            if value_nodes.is_empty() {
+                continue;
+            }
             let outcome = runner.evaluate(
                 store,
                 self,
                 component,
-                &value_nodes,
+                value_nodes,
                 source_shape,
                 self.path(),
                 shapes_graph,
             )?;
-            let outcome = kept(outcome, runner);
+            let outcome = with_declarations(kept(outcome, runner), component, self.overrides().get(constraint), self);
             check_max_results(self, &mut held, &outcome, runner)?;
             component_outcome.extend(outcome);
         }
@@ -254,9 +267,11 @@ impl IRShape {
         // attribute the *entire* returned outcome to `orig`, since that's exactly the
         // node this loop iteration validated on this shape's behalf.
         let mut nested_by_focus: HashMap<Object, ValidationOutcome> = HashMap::new();
-        for ps in self.property_shapes().iter() {
+        for (i, ps) in self.property_shapes().iter().enumerate() {
             let shape = shapes_graph.get_shape_from_idx_e(ps)?;
-            for (orig, vn) in value_nodes.iter() {
+            let constraint = ConstraintIdx::Property(i);
+            let active = self.active_value_nodes(constraint, &value_nodes, store, runner, shapes_graph)?;
+            for (orig, vn) in active.as_ref().unwrap_or(&value_nodes).iter() {
                 let outcome = nested_by_focus.entry(RDF::term_as_object(orig)?).or_default();
                 // One call per value node, so that each one joins the recursion chain
                 for node in vn.iter() {
@@ -359,6 +374,59 @@ impl IRShape {
         check_max_results(self, &mut 0, &cached_outcome, runner)?;
         Ok(cached_outcome)
     }
+
+    /// The focus nodes of `value_nodes` that `constraint` is active for, with their value nodes, or
+    /// `None` if it is active for all of them.
+    fn active_value_nodes<RDF: NeighsRDF + Debug>(
+        &self,
+        constraint: ConstraintIdx,
+        value_nodes: &ValueNodes<RDF>,
+        store: &RDF,
+        runner: &mut dyn Engine<RDF>,
+        shapes_graph: &IRSchema,
+    ) -> Result<Option<ValueNodes<RDF>>, ValidationError> {
+        let deactivated = match self.overrides().get(constraint) {
+            Some(overrides) if !overrides.deactivated.is_empty() => &overrides.deactivated,
+            _ => return Ok(None),
+        };
+        let key = shapes_graph.get_idx(self.id()).map(|idx| (*idx, Some(constraint)));
+        let focus_nodes = value_nodes.iter().map(|(focus, _)| focus);
+        let active = active_focus_nodes(deactivated, key, store, runner, focus_nodes, shapes_graph)?;
+        let active = value_nodes.iter().filter(|(focus, _)| active.contains(*focus));
+        Ok(Some(
+            active.map(|(focus, nodes)| (focus.clone(), nodes.clone())).collect(),
+        ))
+    }
+}
+
+/// Gives the results of `component` the severity that `overrides` declares, and the messages that
+/// `overrides` or else `shape` declares.
+fn with_declarations(
+    outcome: ValidationOutcome,
+    component: &IRComponent,
+    overrides: Option<&Overrides<IRNodeExpr>>,
+    shape: &IRShape,
+) -> ValidationOutcome {
+    let severity = overrides.and_then(|o| o.severity.as_ref());
+    let message = overrides.and_then(|o| o.message.as_ref()).or(shape.message());
+    if severity.is_none() && message.is_none() {
+        return outcome;
+    }
+    // The messages of a SPARQL query, constraint or validator come first
+    let has_own_messages = matches!(component, IRComponent::BasicSparql(_));
+    let (violations, evidences) = outcome.into_parts();
+    let violations = violations.into_iter().map(|mut result| {
+        if let Some(message) = message
+            && (!has_own_messages || result.message().is_empty())
+        {
+            result = result.with_message(message.clone());
+        }
+        match severity {
+            Some(severity) => result.with_severity(severity.clone()),
+            None => result,
+        }
+    });
+    ValidationOutcome::from_parts(violations.collect(), evidences)
 }
 
 /// Drops the evidences of `outcome` unless the report keeps them, as nothing else reads them.
@@ -389,51 +457,61 @@ fn check_max_results<RDF: NeighsRDF>(
     Ok(())
 }
 
-/// Removes the focus nodes the shape is deactivated for.
-fn get_active_focus_nodes<RDF: NeighsRDF + Debug>(
-    shape: &IRShape,
+/// The nodes of `focus_nodes` for which none of `deactivated`, the values of a `sh:deactivated`, is true.
+/// `key` names the shape or constraint that has them.
+fn active_focus_nodes<'n, RDF: NeighsRDF + Debug>(
+    deactivated: &[IRNodeExpr],
+    key: Option<(ShapeLabelIdx, Option<ConstraintIdx>)>,
     store: &RDF,
     runner: &mut dyn Engine<RDF>,
-    focus_nodes: &FocusNodes<RDF>,
+    focus_nodes: impl Iterator<Item = &'n RDF::Term>,
     shapes_graph: &IRSchema,
-) -> Result<FocusNodes<RDF>, ValidationError> {
-    let Some(deactivated) = shape.deactivated() else {
-        return Ok(focus_nodes.clone());
-    };
-
+) -> Result<HashSet<RDF::Term>, ValidationError>
+where
+    RDF::Term: 'n,
+{
     // An expression that does not read the focus node, such as one over shnex:nodesMatching, which
     // lists all the nodes of the graph, has one value for the whole run, so it is evaluated once
-    let shared = shapes_graph.get_idx(shape.id()).filter(|_| !deactivated.reads_focus());
+    let shared = key.filter(|_| !deactivated.iter().any(IRNodeExpr::reads_focus));
 
-    // This shape may be validated for the shnex:nodesMatching of an expression being evaluated,
+    // The shape may be validated for the shnex:nodesMatching of an expression being evaluated,
     // whose step count is put back after the ones counted here
     let outer_steps = runner.node_expr_state().steps;
     let scope = HashMap::new();
-    let active: Result<Vec<_>, _> = focus_nodes
-        .iter()
-        .filter_map(|node| {
-            let off = if let Some(off) = shared.and_then(|idx| runner.node_expr_state().deactivated.get(idx).copied()) {
-                Ok(off)
-            } else {
-                runner.node_expr_state().steps = 0;
-                let off = deactivated
-                    .evaluate(store, node, &scope, runner, shapes_graph)
-                    .map(|values| node_expr_is_true::<RDF>(&values));
-                if let (Some(idx), Ok(off)) = (shared, &off) {
-                    runner.node_expr_state().deactivated.insert(*idx, *off);
+    let mut active = HashSet::new();
+    let mut failed = None;
+    for node in focus_nodes {
+        let known = shared.and_then(|key| runner.node_expr_state().deactivated.get(&key).copied());
+        let off = known.map_or_else(
+            || {
+                deactivated.iter().try_fold(false, |off, expr| {
+                    runner.node_expr_state().steps = 0;
+                    let values = expr.evaluate(store, node, &scope, runner, shapes_graph)?;
+                    Ok(off || node_expr_is_true::<RDF>(&values))
+                })
+            },
+            Ok,
+        );
+        match off {
+            Ok(off) => {
+                if let Some(key) = shared {
+                    runner.node_expr_state().deactivated.insert(key, off);
                 }
-                off
-            };
-            match off {
-                Ok(true) => None,
-                Ok(false) => Some(Ok(node.clone())),
-                Err(e) => Some(Err(e)),
-            }
-        })
-        .collect();
+                if !off {
+                    active.insert(node.clone());
+                }
+            },
+            Err(e) => {
+                failed = Some(e);
+                break;
+            },
+        }
+    }
     runner.node_expr_state().steps = outer_steps;
-
-    Ok(FocusNodes::from_iter(active?))
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(active),
+    }
 }
 
 /// Validates the reifier(s) of each of `focus_nodes`' relevant triples,

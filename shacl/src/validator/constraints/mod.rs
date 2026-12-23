@@ -278,10 +278,7 @@ fn apply<S: Rdf, I: IterationStrategy<S>>(
 
             let condition = evaluator(item).ok()?;
             if condition {
-                let mut msg = MessageMap::from(msg(item).as_str());
-                if let Some(m) = shape.message() {
-                    msg = msg.merge(m.to_owned(), true);
-                }
+                let msg = MessageMap::from(msg(item).as_str());
                 Some(Either::Left(
                     ValidationResult::new(focus, component_obj, shape.severity().clone())
                         .with_source(source.cloned())

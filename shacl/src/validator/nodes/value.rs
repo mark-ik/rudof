@@ -12,6 +12,10 @@ impl<RDF: Rdf> ValueNodes<RDF> {
         Self { map }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&RDF::Term, &FocusNodes<RDF>)> {
         self.map.iter()
     }

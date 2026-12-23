@@ -4,9 +4,10 @@ use crate::ir::IRSchema;
 use crate::rdf::ShaclParser;
 use crate::types::Severity;
 use crate::validator::processor::{DataValidation, ShaclProcessor};
-use crate::validator::report::ValidationReport;
+use crate::validator::report::{ValidationReport, ValidationResult};
 use crate::validator::{ShaclConfig, ShaclEdition, ShaclValidationMode};
 use rudof_iri::IriS;
+use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::vocabs::ShaclVocab;
 use rudof_rdf::rdf_core::{NeighsRDF, RDFFormat};
 use rudof_rdf::rdf_impl::{OxigraphInMemory, ReaderMode};
@@ -104,4 +105,130 @@ fn a_filter_shape_looks_at_the_node_and_not_at_the_focus_nodes_of_the_results() 
          :s :p :a . :a :q :c .";
     assert!(!conforms(graph, &ShaclConfig::default()));
     assert!(conforms(&format!("{graph} :c :r 1 ."), &ShaclConfig::default()));
+}
+
+/// The results of a graph as `focus component value severity "message"@lang…`, sorted, on which both
+/// engines have to agree. Names are local, and what a result does not have is left out. Messages that
+/// the validator makes up are left out too.
+fn results(graph: &str) -> Vec<String> {
+    let [native, sparql] = reports(graph, &ShaclConfig::default()).map(|report| {
+        let mut results: Vec<_> = report.results().iter().map(summary).collect();
+        results.sort();
+        results
+    });
+    assert_eq!(native, sparql, "{graph}");
+    native
+}
+
+fn summary(result: &ValidationResult) -> String {
+    let local = |object: &Object| {
+        let text = object.to_string();
+        text.rsplit(['#', '/']).next().unwrap().trim_end_matches('>').to_owned()
+    };
+    let mut parts = vec![local(result.focus_node()), local(result.constraint_component())];
+    parts.extend(result.value().map(local));
+    parts.push(result.severity().to_string());
+    let mut messages: Vec<_> = result.message().iter_literals().map(|m| m.to_string()).collect();
+    messages.retain(|m| m.contains("own"));
+    messages.sort();
+    parts.extend(messages);
+    parts.join(" ").replace("ConstraintComponent", "")
+}
+
+#[test]
+fn a_reifier_declares_for_one_constraint_only() {
+    let shape = |class: &str| {
+        format!(
+            ":S a sh:NodeShape ; sh:targetNode :a ; sh:severity sh:Info ; sh:message \"own shape\" ;
+                sh:class :C, :D {class} . :a :p :b ."
+        )
+    };
+    assert_eq!(
+        results(&shape(
+            "{| sh:severity sh:Warning ; sh:message \"own class\"@en, \"own Klasse\"@de |}"
+        )),
+        [
+            "a Class a Info \"own shape\"",
+            "a Class a Warning \"own Klasse\"@de \"own class\"@en"
+        ]
+    );
+    assert_eq!(
+        results(&shape("{| sh:deactivated true |}")),
+        ["a Class a Info \"own shape\""]
+    );
+    assert_eq!(results(&shape("{| sh:deactivated false |}")).len(), 2);
+}
+
+#[test]
+fn a_shape_message_replaces_the_one_that_the_validator_makes_up() {
+    for report in reports(
+        ":S a sh:NodeShape ; sh:targetNode :a ; sh:message \"own\"@en ; sh:class :C ; sh:equals :p . :a :p :b .",
+        &ShaclConfig::default(),
+    ) {
+        assert_eq!(report.results().len(), 3);
+        for result in report.results() {
+            assert_eq!(result.message().messages().len(), 1, "{}", result.message());
+        }
+    }
+}
+
+#[test]
+fn a_reifier_of_any_parameter_declares_for_the_whole_constraint() {
+    let graph = ":S a sh:NodeShape ; sh:targetNode \"b\" ;
+        sh:pattern \"A\" ; sh:flags \"i\" {| sh:severity sh:Warning |} .";
+    assert_eq!(results(graph), ["\"b\" Pattern \"b\" Warning"]);
+}
+
+#[test]
+fn a_reified_deactivation_can_read_the_focus_node() {
+    let graph = ":S a sh:NodeShape ; sh:targetNode :a, :b ;
+             sh:class :C {| sh:deactivated [ shnex:exists [ shnex:pathValues :off ] ] |} ;
+             sh:property :P {| sh:deactivated [ shnex:exists [ shnex:pathValues :off ] ] |} .
+         :P sh:path :p ; sh:minCount 1 .
+         :a :off 1 .";
+    assert_eq!(results(graph), ["b Class b Violation", "b MinCount Violation"]);
+}
+
+#[test]
+fn two_severities_for_one_constraint_are_an_error() {
+    let graph = format!(
+        "{PREFIXES} :S a sh:NodeShape ; sh:targetNode :a ;
+            sh:pattern \"b\" {{| sh:severity sh:Info |}} ; sh:flags \"i\" {{| sh:severity sh:Warning |}} ."
+    );
+    let rdf = RdfData::from_str(&graph, &RDFFormat::Turtle, None, &ReaderMode::Strict).unwrap();
+    assert!(ShaclParser::new(rdf).parse().is_err());
+}
+
+#[test]
+fn a_sparql_constraint_declares_its_own_severity_and_deactivation() {
+    let constraint = |own: &str, reified: &str| {
+        let graph = format!(
+            ":S a sh:NodeShape ; sh:targetNode :a ; sh:message \"own shape\" ;
+                sh:sparql :Q {reified} . :Q {own} sh:select \"SELECT $this {{ $this :p ?o }}\" ;
+                sh:prefixes [ sh:declare [ sh:prefix \"\" ; sh:namespace \"http://example.org/\"^^xsd:anyURI ] ] .
+             :a :p :b ."
+        );
+        let sparql = |config| {
+            reports(&graph, config)[1]
+                .results()
+                .iter()
+                .map(summary)
+                .collect::<Vec<_>>()
+        };
+        sparql(&ShaclConfig::default())
+    };
+    let severity = "{| sh:severity sh:Warning ; sh:message \"own reifier\" |}";
+    assert_eq!(constraint("", ""), ["a SPARQL a Violation \"own shape\""]);
+    assert_eq!(constraint("", severity), ["a SPARQL a Warning \"own reifier\""]);
+    assert_eq!(
+        constraint("sh:severity sh:Info ; sh:message \"own query\" ;", severity),
+        ["a SPARQL a Info \"own query\""]
+    );
+    assert!(constraint("", "{| sh:deactivated true |}").is_empty());
+    assert!(constraint("sh:deactivated true ;", "").is_empty());
+    assert!(constraint("sh:deactivated [ shnex:exists [ shnex:pathValues :p ] ] ;", "").is_empty());
+    assert_eq!(
+        constraint("sh:deactivated [ shnex:exists [ shnex:pathValues :q ] ] ;", "").len(),
+        1
+    );
 }

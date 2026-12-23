@@ -1,5 +1,6 @@
 mod cardinality;
 mod components;
+pub(crate) mod constraint;
 mod logical;
 pub(crate) mod node_expr;
 mod node_expr_based;

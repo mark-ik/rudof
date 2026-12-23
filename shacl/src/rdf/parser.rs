@@ -31,13 +31,13 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
         let pm = self.rdf_parser.prefixmap().unwrap_or_default();
 
         // A path, node expression or list shared by many shapes is parsed for each of them, so they share one budget
-        let budget = Arc::default();
+        let budget: Arc<ParseBudget> = Arc::default();
         let mut custom = CustomComponents::parse(self.rdf_parser.rdf_mut())?;
         let rules = parse_rules(self.rdf_parser.rdf_mut(), &budget)?;
         let mut candidates = self.shapes_candidates(&budget, &mut custom)?;
         candidates.extend(rules.shapes);
         let mut state: State = candidates.into();
-        let parser = shape(budget);
+        let parser = shape(budget.clone());
         while let Some(node) = state.pop_pending() {
             if !self.shapes.contains_key(&node) {
                 let focus: RDF::Term = node.clone().into();
@@ -45,10 +45,10 @@ impl<RDF: FocusRDF> ShaclParser<RDF> {
                 // rudof_rdf parses a SHACL path without a check, in about 300 KiB at the depth limit in a debug build
                 let mut shape = crate::with_stack(|| parser.parse_focused(self.rdf_parser.rdf_mut()))?;
                 let is_property = matches!(shape, ASTShape::PropertyShape(_));
-                let invocations = custom.invocations(self.rdf_parser.rdf(), &focus, is_property)?;
+                let invocations = custom.invocations(self.rdf_parser.rdf_mut(), &focus, is_property, &budget)?;
                 match &mut shape {
-                    ASTShape::NodeShape(shape) => shape.extend_components(invocations),
-                    ASTShape::PropertyShape(shape) => shape.extend_components(invocations),
+                    ASTShape::NodeShape(shape) => shape.extend_constraints(invocations),
+                    ASTShape::PropertyShape(shape) => shape.extend_constraints(invocations),
                 }
                 self.shapes.insert(node, shape);
             }

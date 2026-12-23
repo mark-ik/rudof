@@ -8,7 +8,7 @@ use crate::ir::property_shape::IRPropertyShape;
 use crate::ir::schema::IRSchema;
 use crate::ir::shape_label_idx::ShapeLabelIdx;
 use crate::ir::{IRNodeExpr, ReifierInfo};
-use crate::types::{MessageMap, Severity};
+use crate::types::{MessageMap, Severity, ShapeOverrides};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::{BuildRDF, SHACLPath};
@@ -83,6 +83,13 @@ impl IRShape {
         match self {
             IRShape::NodeShape(ns) => ns.property_shapes(),
             IRShape::PropertyShape(ps) => ps.property_shapes(),
+        }
+    }
+
+    pub fn overrides(&self) -> &ShapeOverrides<IRNodeExpr> {
+        match self {
+            IRShape::NodeShape(ns) => ns.overrides(),
+            IRShape::PropertyShape(ps) => ps.overrides(),
         }
     }
 

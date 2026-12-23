@@ -49,6 +49,10 @@ impl MessageMap {
         self
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.messages.is_empty()
+    }
+
     pub fn messages(&self) -> &HashMap<Option<Lang>, String> {
         &self.messages
     }

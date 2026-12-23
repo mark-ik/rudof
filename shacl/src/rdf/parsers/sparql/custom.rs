@@ -4,19 +4,21 @@ use crate::ast::ASTComponent;
 use crate::ir::components::BasicSparql;
 use crate::ir::components::SparqlInvocation;
 use crate::rdf::error::ShaclParserError;
+use crate::rdf::parsers::constraint::{Constraint, overrides_of};
 use crate::rdf::parsers::non_shape::message;
 use crate::types::MessageMap;
 use oxrdf::Variable;
 use prefixmap::PrefixMap;
 use rudof_iri::{IriS, iri};
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{
-    SingleBoolPropertyParser, SingleStringPropertyParser,
+    ParseBudget, SingleBoolPropertyParser, SingleStringPropertyParser,
 };
 use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
 use rudof_rdf::rdf_core::term::{Object, Triple};
 use rudof_rdf::rdf_core::vocabs::{OwlVocab, RdfVocab, ShaclVocab};
 use rudof_rdf::rdf_core::{FocusRDF, RDFError};
 use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
 type DefinitionTriple = (Object, IriS, Object);
 
@@ -155,10 +157,11 @@ impl CustomComponents {
 
     pub(crate) fn invocations<RDF: FocusRDF>(
         &self,
-        rdf: &RDF,
+        rdf: &mut RDF,
         shape: &RDF::Term,
         is_property: bool,
-    ) -> Result<Vec<ASTComponent>, RDFError> {
+        budget: &Arc<ParseBudget>,
+    ) -> Result<Vec<Constraint>, RDFError> {
         let mut result = Vec::new();
         for component in &self.components {
             let mut arguments = Vec::new();
@@ -204,10 +207,10 @@ impl CustomComponents {
                 // A one-parameter component declares a constraint for each value.
                 for value in values {
                     let parameters = BTreeMap::from([((*name).clone(), ((*path).clone(), value.clone()))]);
-                    result.push(component.invoke(validator, parameters));
+                    result.push(component.invoke(validator, parameters, rdf, shape, budget)?);
                 }
             } else {
-                result.push(component.invoke(validator, bindings));
+                result.push(component.invoke(validator, bindings, rdf, shape, budget)?);
             }
         }
         Ok(result)
@@ -219,8 +222,20 @@ impl CustomComponents {
 }
 
 impl Component {
-    fn invoke(&self, validator: &Validator, parameters: BTreeMap<String, (IriS, Option<Object>)>) -> ASTComponent {
-        ASTComponent::CustomSparql {
+    fn invoke<RDF: FocusRDF>(
+        &self,
+        validator: &Validator,
+        parameters: BTreeMap<String, (IriS, Option<Object>)>,
+        rdf: &mut RDF,
+        shape: &RDF::Term,
+        budget: &Arc<ParseBudget>,
+    ) -> Result<Constraint, RDFError> {
+        let triples: Vec<_> = parameters
+            .values()
+            .filter_map(|(path, value)| Some((path.clone(), value.clone()?.into())))
+            .collect();
+        let overrides = overrides_of(rdf, shape, triples, budget)?;
+        let component = ASTComponent::CustomSparql {
             invocation: SparqlInvocation {
                 component: self.id.clone(),
                 ask: validator.ask,
@@ -229,7 +244,8 @@ impl Component {
             query: validator.query.clone(),
             message: validator.message.clone(),
             prefixes: validator.prefixes.clone(),
-        }
+        };
+        Ok((component, overrides))
     }
 }
 

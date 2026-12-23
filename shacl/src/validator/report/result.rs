@@ -47,6 +47,12 @@ impl ValidationResult {
     }
 
     #[must_use]
+    pub fn with_severity(mut self, severity: Severity) -> Self {
+        self.severity = severity;
+        self
+    }
+
+    #[must_use]
     pub fn with_path(mut self, path: Option<SHACLPath>) -> Self {
         self.path = path;
         self

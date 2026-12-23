@@ -1,27 +1,15 @@
-use crate::ast::ASTComponent;
 use crate::types::Value;
 use prefixmap::IriRef;
 use rudof_iri::IriS;
+use rudof_rdf::rdf_core::parser::rdf_node_parser::RDFNodeParse;
 use rudof_rdf::rdf_core::parser::rdf_node_parser::constructors::{
     ApplyRdfParser, ListParser, MIN_PARSE_STEPS, PARSE_STEPS_PER_TRIPLE, ParseBudget,
 };
-use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
 use rudof_rdf::rdf_core::term::literal::ConcreteLiteral;
 use rudof_rdf::rdf_core::term::{Iri, Object, Term};
 use rudof_rdf::rdf_core::{FocusRDF, RDFError, Rdf};
 use std::fmt::Display;
 use std::sync::Arc;
-
-pub(crate) fn parse_components_for_iri<RDF, P>(
-    iri: IriS,
-    component_parser: P,
-) -> impl RDFNodeParse<RDF, Output = Vec<ASTComponent>>
-where
-    RDF: FocusRDF,
-    P: RDFNodeParse<RDF, Output = ASTComponent>,
-{
-    component_parser.map_property(iri)
-}
 
 pub(crate) fn terms_as_nodes<RDF: Rdf>(terms: Vec<RDF::Term>) -> Result<Vec<Object>, RDFError> {
     terms
