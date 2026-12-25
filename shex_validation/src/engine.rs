@@ -27,8 +27,8 @@ use shex_ast::ShapeLabelIdx;
 use shex_ast::ir::external_resolver::{DispatchOutcome, ExternalResolveCtx};
 use shex_ast::ir::preds::Preds;
 use shex_ast::ir::schema_ir::SchemaIR;
-use shex_ast::ir::sem_act::SemAct;
 use shex_ast::ir::semantic_action_context::SemanticActionContext;
+use shex_ast::ir::semantic_actions_registry::SemanticActionsRegistry;
 use shex_ast::ir::shape::Shape;
 use shex_ast::ir::shape_expr::ShapeExpr;
 use std::cell::Cell;
@@ -100,7 +100,7 @@ impl Engine {
     where
         R: NeighsRDF + QueryRDF,
     {
-        if !check_start_acts(schema.start_acts(), node, idx, schema)? {
+        if !self.check_start_acts(schema)? {
             return fail(ValidatorError::StartActFailed {
                 node: Box::new(node.clone()),
                 idx: *idx,
@@ -137,7 +137,7 @@ impl Engine {
         while let Some(atom) = self.pop_pending() {
             match atom.clone() {
                 Atom::Pos((node, idx)) => {
-                    if !check_start_acts(schema.start_acts(), &node, &idx, schema)? {
+                    if !self.check_start_acts(schema)? {
                         self.add_checked_neg(
                             atom.clone(),
                             vec![ValidatorError::StartActFailed {
@@ -887,7 +887,7 @@ impl Engine {
             },
             ShapeExpr::NodeConstraint(nc) => {
                 // TODO: In the case of a node constraint...is the context only the subject?
-                let ctx = SemanticActionContext::subject(node).with_registry(schema.semantic_actions_registry_arc());
+                let ctx = SemanticActionContext::subject(node).with_registry(self.semantic_actions(schema));
                 match nc.cond().matches(node, &ctx) {
                     Ok(_pending) => {
                         // We ignore pending nodes here, as node constraints are not expected to generate pending nodes
@@ -981,13 +981,14 @@ impl Engine {
         // A closed shape has no arcs with a predicate that no triple constraint has, not even one that is EXTRA
         let candidate_preds = shape.preds();
         let (values, reminder) = self.arcs(node, candidate_preds.clone(), rdf, given)?;
+        let actions = self.semantic_actions(schema);
         let values_ctx = values
             .iter()
             .map(|(p, v)| {
                 (
                     p.clone(),
                     v.clone(),
-                    SemanticActionContext::arc(node, p, v).with_registry(schema.semantic_actions_registry_arc()),
+                    SemanticActionContext::arc(node, p, v).with_registry(actions.clone()),
                 )
             })
             .filter(|(pred, value, ctx)| {
@@ -1015,7 +1016,7 @@ impl Engine {
             node,
             shape,
             idx,
-            schema,
+            &actions,
             typing,
             &stop,
         )
@@ -1028,15 +1029,6 @@ impl Engine {
         let iri_string = iri.as_str();
         let iri_s = iri!(iri_string);
         Pred::from(iri_s)
-    }
-
-    fn cnv_inverse_iri<S>(&self, iri: S::IRI) -> Pred
-    where
-        S: NeighsRDF,
-    {
-        let iri_string = iri.as_str();
-        let iri_s = iri!(iri_string);
-        Pred::new(iri_s, false)
     }
 
     fn cnv_object<S>(&self, term: &S::Term) -> Result<Node>
@@ -1055,7 +1047,8 @@ impl Engine {
     /// Get the neighbours of a node for a list of predicates
     /// Returns a tuple (values, remainder) where:
     /// - values is a list of pairs (pred, node) where pred.is_direct() determines direction:
-    ///   if true, node is the outgoing object; if false, node is the incoming subject
+    ///   if true, node is the outgoing object; if false, node is the incoming subject.
+    ///   They come in the order of the predicates in the schema, so the semantic actions do too
     /// - remainder is the list of outgoing predicates on the node not present in preds as direct predicates
     pub(crate) fn neighs<S>(&self, node: &Node, preds: Vec<Pred>, rdf: &S) -> Result<Neighs>
     where
@@ -1067,36 +1060,38 @@ impl Engine {
         let outgoing_iris: Vec<S::IRI> = outgoing_preds.iter().map(|p| p.iri().clone().into()).collect();
         let incoming_iris: Vec<S::IRI> = incoming_preds.iter().map(|p| p.iri().clone().into()).collect();
 
-        let mut result = Vec::new();
+        let mut outgoing = HashMap::new();
         let mut reminder_preds = Vec::new();
 
         if let Ok(subject) = S::term_as_subject(&node_term) {
-            let (outgoing_arcs, reminder) = rdf
+            let (arcs, reminder) = rdf
                 .outgoing_arcs_from_list(&subject, &outgoing_iris)
                 .map_err(|e| self.cnv_err::<S>(e))?;
-            for (pred, values) in outgoing_arcs.into_iter() {
-                for obj in values.into_iter() {
-                    let pred_s = self.cnv_iri::<S>(pred.clone());
-                    let object = self.cnv_object::<S>(&obj)?;
-                    result.push((pred_s, object))
-                }
-            }
+            outgoing = arcs;
             for r in reminder {
                 let iri_r = self.cnv_iri::<S>(r.clone());
                 reminder_preds.push(iri_r);
             }
         }
 
+        let mut incoming = HashMap::new();
         if !incoming_iris.is_empty() {
-            let incoming_arcs = rdf
+            incoming = rdf
                 .incoming_arcs_from_list(&node_term, &incoming_iris)
                 .map_err(|e| self.cnv_err::<S>(e))?;
-            for (pred, subjects) in incoming_arcs.into_iter() {
-                for subj in subjects.into_iter() {
-                    let pred_s = self.cnv_inverse_iri::<S>(pred.clone());
-                    let subject_term: S::Term = subj.into();
-                    let subject_node = self.cnv_object::<S>(&subject_term)?;
-                    result.push((pred_s, subject_node))
+        }
+
+        let mut result = Vec::new();
+        for pred in &preds {
+            let iri: S::IRI = pred.iri().clone().into();
+            if pred.is_direct() {
+                for object in outgoing.remove(&iri).into_iter().flatten() {
+                    result.push((pred.clone(), self.cnv_object::<S>(&object)?));
+                }
+            } else {
+                for subject in incoming.remove(&iri).into_iter().flatten() {
+                    let subject: S::Term = subject.into();
+                    result.push((pred.clone(), self.cnv_object::<S>(&subject)?));
                 }
             }
         }
@@ -1251,6 +1246,26 @@ impl Engine {
         }
     }
 
+    /// What runs the semantic actions of `schema`.
+    pub(crate) fn semantic_actions(&self, schema: &SchemaIR) -> Arc<SemanticActionsRegistry> {
+        self.config.semantic_actions(schema)
+    }
+
+    /// Whether the start actions of `schema` allow a validation.
+    fn check_start_acts(&self, schema: &SchemaIR) -> Result<bool> {
+        let registry = self.semantic_actions(schema);
+        let context = SemanticActionContext::new_start_act_context().with_registry(registry.clone());
+        for act in schema.start_acts() {
+            let parameter = act.code().map(String::as_str);
+            let result = registry.run_action(act.name(), parameter, &context);
+            if let Err(err) = result {
+                tracing::error!("Start action {act} failed with error: {err}");
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub fn insert_pending(&mut self, atom: &Atom) {
         self.pending.insert((*atom).clone());
     }
@@ -1300,9 +1315,9 @@ pub(crate) fn run_group_sem_acts(
     expr: &Expr,
     matched: &[Component],
     node: &Node,
-    schema: &SchemaIR,
+    actions: &Arc<SemanticActionsRegistry>,
 ) -> std::result::Result<(), ValidatorError> {
-    let context = SemanticActionContext::subject(node).with_registry(schema.semantic_actions_registry_arc());
+    let context = SemanticActionContext::subject(node).with_registry(actions.clone());
     for condition in expr.group_conditions(matched) {
         condition.matches(node, &context).map_err(ValidatorError::RbeError)?;
     }
@@ -1318,7 +1333,7 @@ pub(crate) fn check_expr_neigh(
     node: &Node,
     shape: &Shape,
     idx: &ShapeLabelIdx,
-    schema: &SchemaIR,
+    actions: &Arc<SemanticActionsRegistry>,
     typing: &RefTyping,
     stop: &dyn Fn() -> bool,
 ) -> Result<ValidationResult> {
@@ -1344,7 +1359,7 @@ pub(crate) fn check_expr_neigh(
         let found = expr.find_match(
             neighs,
             |value, idx| typing.contains(&(value.clone(), *idx)),
-            |matched| run_group_sem_acts(expr, matched, node, schema).is_ok(),
+            |matched| run_group_sem_acts(expr, matched, node, actions).is_ok(),
             stop,
         );
         if let Some(pending_values) = found {
@@ -1441,7 +1456,7 @@ pub(crate) fn check_expr_neigh(
                 if !failed_pending.is_empty() {
                     errors.push(ValidatorError::FailedPending { failed_pending })
                 } else {
-                    match run_group_sem_acts(expr, result_iter.matched_components(), node, schema) {
+                    match run_group_sem_acts(expr, result_iter.matched_components(), node, actions) {
                         Ok(()) => return passed(&pending_values),
                         Err(error) => errors.push(error),
                     }
@@ -1562,20 +1577,6 @@ fn show_result(
         },
     }
 }*/
-
-fn check_start_acts(start_acts: &[SemAct], _node: &Node, _idx: &ShapeLabelIdx, schema: &SchemaIR) -> Result<bool> {
-    let registry = schema.semantic_actions_registry();
-    let context = SemanticActionContext::new_start_act_context().with_registry(schema.semantic_actions_registry_arc());
-    for act in start_acts {
-        let parameter = act.code().map(String::as_str);
-        let result = registry.run_action(act.name(), parameter, &context);
-        if let Err(err) = result {
-            tracing::error!("Start action {act} failed with error: {err}");
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
 
 /// Returns true if `(pred, value)` satisfies at least one leaf condition in `expr`.
 ///

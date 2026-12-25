@@ -56,11 +56,17 @@ fn validate(shape: &str) -> (bool, Vec<String>) {
 }
 
 fn validate_over(data: &str, shape: &str) -> (bool, Vec<String>) {
-    let base = IriS::new_unchecked(BASE);
-    let ast = ShExParser::parse(&format!("prefix : <{BASE}>\n:S {shape}"), None, &base).expect("parse schema");
     let log = Log::default();
+    let conforms = validate_with(data, &format!(":S {shape}"), &log, &ValidatorConfig::default());
+    let ran = log.0.lock().unwrap().clone();
+    (conforms, ran)
+}
+
+/// Whether `:x` conforms to `:S` of a schema, which is compiled with `log` as the one that runs actions.
+fn validate_with(data: &str, schema: &str, log: &Log, config: &ValidatorConfig) -> bool {
+    let base = IriS::new_unchecked(BASE);
+    let ast = ShExParser::parse(&format!("prefix : <{BASE}>\n{schema}"), None, &base).expect("parse schema");
     let registry = SemanticActionsRegistry::new().with(vec![Box::new(log.clone())]);
-    let config = ValidatorConfig::default();
     let mut schema = SchemaIR::new(registry.clone());
     AST2IR::with_registry(&ResolveMethod::default(), Arc::new(registry))
         .compile(
@@ -75,13 +81,11 @@ fn validate_over(data: &str, shape: &str) -> (bool, Vec<String>) {
     let graph = OxigraphInMemory::from_str(&data, &RDFFormat::Turtle, None, &ReaderMode::Strict).expect("parse graph");
     let node = Node::parse(&format!("{BASE}x"), None).expect("parse focus");
     let label = ShapeLabel::iri(IriS::new_unchecked("http://a.example/S"));
-    let result = Validator::new(&schema, &config)
+    let result = Validator::new(&schema, config)
         .expect("validator")
         .validate_node_shape(&node, &label, &graph, &schema, &None)
         .expect("validate");
-    let conforms = result.get_info(&node, &label).expect("status").is_conformant();
-    let ran = log.0.lock().unwrap().clone();
-    (conforms, ran)
+    result.get_info(&node, &label).expect("status").is_conformant()
 }
 
 #[track_caller]
@@ -121,6 +125,52 @@ mod tests {
         ran.sort();
         ran.dedup();
         assert_eq!(ran, triples);
+    }
+
+    #[test]
+    fn actions_run_in_the_order_of_the_schema() {
+        let names = ["h", "b", "e", "a", "g", "c", "f", "d"];
+        let constraints = names.map(|name| match name {
+            "e" | "c" => format!("^:{name} . %:log{{triple%}}"),
+            _ => format!(":{name} . %:log{{triple%}}"),
+        });
+        let data = ":x :a 1 ; :b 1 ; :d 1 ; :f 1 ; :g 1 ; :h 1 . :z :c :x ; :e :x .";
+        let (conforms, ran) = validate_over(data, &format!("{{ {} }}", constraints.join(" ; ")));
+        assert!(conforms);
+        let ran: Vec<_> = ran.iter().filter_map(|it| it.split(' ').nth(1)).collect();
+        assert_eq!(ran, names);
+    }
+
+    #[test]
+    fn a_check_can_have_a_registry_of_its_own() {
+        let data = ":x :p 1 ; :q 2 .";
+        for (schema, all) in [
+            (
+                "%:log{start%} :S { :p . %:log{triple%} ; ( :q @:V ) %:log{group%} } %:log{shape%} :V [2] %:log{value%}",
+                5,
+            ),
+            (
+                "%:log{start%} :S EXTENDS @:T { :q . %:log{triple%} } %:log{shape%} :T { :p . %:log{triple%} } %:log{T%}",
+                5,
+            ),
+        ] {
+            let ran = |log: &Log| {
+                let mut ran = log.0.lock().unwrap().clone();
+                ran.sort();
+                ran.dedup();
+                ran
+            };
+            let compiled = Log::default();
+            assert!(validate_with(data, schema, &compiled, &ValidatorConfig::default()));
+            let usual = ran(&compiled);
+            assert_eq!(usual.len(), all, "{usual:?}");
+
+            let (compiled, own) = (Log::default(), Log::default());
+            let registry = SemanticActionsRegistry::new().with(vec![Box::new(own.clone())]);
+            let config = ValidatorConfig::default().with_semantic_actions(registry);
+            assert!(validate_with(data, schema, &compiled, &config));
+            assert_eq!((ran(&compiled), ran(&own)), (vec![], usual));
+        }
     }
 
     #[test]

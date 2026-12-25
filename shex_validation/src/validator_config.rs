@@ -1,7 +1,9 @@
 use rudof_config::TomlConfig;
 use rudof_rdf::rdf_core::RdfDataConfig;
 use serde::{Deserialize, Serialize};
+use shex_ast::ir::actions::semantic_actions_registry::SemanticActionsRegistry;
 use shex_ast::ir::external_resolver::{ExternalShapeResolver, ExternalShapeResolverRegistry};
+use shex_ast::ir::schema_ir::SchemaIR;
 use shex_ast::shapemap::ShapemapConfig;
 use shex_ast::{Node, ShapeLabelIdx};
 use std::fmt::{Debug, Formatter};
@@ -84,6 +86,11 @@ pub struct ValidatorConfig {
     #[serde(skip)]
     pub(crate) verdicts: Option<Verdicts>,
 
+    /// Runs the semantic actions, see [`Self::with_semantic_actions`].
+    /// Cannot be loaded from TOML.
+    #[serde(skip)]
+    pub(crate) semantic_actions: Option<Arc<SemanticActionsRegistry>>,
+
     /// Sink that receives every triple the validator reads from the data.
     /// Cannot be loaded from TOML — install it programmatically via
     /// [`Self::with_read_sink`].
@@ -147,6 +154,7 @@ impl ValidatorConfig {
             typing_observer: None,
             stop: None,
             verdicts: None,
+            semantic_actions: None,
             read_sink: None,
             valid_sink: None,
             invalid_sink: None,
@@ -241,6 +249,14 @@ impl ValidatorConfig {
         self
     }
 
+    /// `registry` runs the semantic actions, and not the one that the schema was compiled with.
+    /// So the checks of one schema can each have their own.
+    #[must_use]
+    pub fn with_semantic_actions(mut self, registry: SemanticActionsRegistry) -> Self {
+        self.semantic_actions = Some(Arc::new(registry));
+        self
+    }
+
     /// Install a sink that receives every triple the validator reads.
     #[must_use]
     pub fn with_read_sink(mut self, sink: TriplesSink) -> Self {
@@ -331,6 +347,12 @@ impl ValidatorConfig {
     /// Whether `node` conforms to the shape at `idx`, if the caller knows it.
     pub(crate) fn verdict(&self, node: &Node, idx: &ShapeLabelIdx) -> Option<bool> {
         self.verdicts.as_ref().and_then(|verdicts| (verdicts.0)(node, idx))
+    }
+
+    /// What runs the semantic actions of `schema`.
+    pub(crate) fn semantic_actions(&self, schema: &SchemaIR) -> Arc<SemanticActionsRegistry> {
+        let own = self.semantic_actions.clone();
+        own.unwrap_or_else(|| schema.semantic_actions_registry_arc())
     }
 
     pub fn read_sink(&self) -> Option<&TriplesSink> {

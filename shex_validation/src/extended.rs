@@ -26,6 +26,7 @@ use shex_ast::ir::extend_alternative::{ExtendAlternative, ScopedConstraint};
 use shex_ast::ir::preds::Preds;
 use shex_ast::ir::schema_ir::SchemaIR;
 use shex_ast::ir::semantic_action_context::SemanticActionContext;
+use shex_ast::ir::semantic_actions_registry::SemanticActionsRegistry;
 use shex_ast::ir::shape::Shape;
 use shex_ast::ir::shape_expr::ShapeExpr;
 use shex_ast::ir::shape_expr_info::ShapeExprInfo;
@@ -33,6 +34,7 @@ use shex_ast::{Expr, Node, Pred, ShapeLabelIdx};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, ValidatorError>;
 type Value = (Pred, Node, SemanticActionContext);
@@ -88,6 +90,7 @@ pub(crate) struct Extended<'a, R> {
     schema: &'a SchemaIR,
     rdf: &'a R,
     typing: &'a RefTyping,
+    actions: Arc<SemanticActionsRegistry>,
     /// An expression that is asked about the same arcs again before the answer counts as true, as in
     /// [`Engine::prove`].
     under_way: RefCell<HashMap<ShapeLabelIdx, Vec<Option<Rc<Given>>>>>,
@@ -110,6 +113,7 @@ where
             schema,
             rdf,
             typing,
+            actions: engine.semantic_actions(schema),
             under_way: RefCell::default(),
         }
     }
@@ -193,11 +197,10 @@ where
             let mut expressions = parts.iter().map(|(_, it)| it.triple_expr());
             expressions.any(|it| matches_any_leaf(it, pred, value, ctx, self.typing))
         };
-        let registry = || self.schema.semantic_actions_registry_arc();
         let (values, others): (Vec<Value>, Vec<Value>) = arcs
             .into_iter()
             .map(|(pred, value)| {
-                let ctx = SemanticActionContext::arc(self.node, &pred, &value).with_registry(registry());
+                let ctx = SemanticActionContext::arc(self.node, &pred, &value).with_registry(self.actions.clone());
                 (pred, value, ctx)
             })
             .partition(wanted);
@@ -456,7 +459,7 @@ impl<'a> Selection<'a> {
             matched[*part].push(*component);
         }
         for ((_, shape), matched) in self.parts.iter().zip(&matched) {
-            if let Err(error) = run_group_sem_acts(shape.triple_expr(), matched, check.node, check.schema) {
+            if let Err(error) = run_group_sem_acts(shape.triple_expr(), matched, check.node, &check.actions) {
                 return fail(error);
             }
         }
@@ -559,7 +562,7 @@ impl<'a> Selection<'a> {
                 check.node,
                 shape,
                 &idx,
-                check.schema,
+                &check.actions,
                 check.typing,
                 &stop,
             )?;
@@ -617,7 +620,7 @@ impl<'a> Selection<'a> {
                         check.node,
                         self.shape,
                         self.idx,
-                        check.schema,
+                        &check.actions,
                         check.typing,
                         &stop,
                     )?;
