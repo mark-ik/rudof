@@ -767,13 +767,15 @@ prefix : <http://example.org/>
 :S a sh:NodeShape ;
   sh:targetClass :Node ;
   sh:property [ sh:path :p ; sh:hasValue "01"^^xsd:long ] ;
-  sh:property [ sh:path :q ; sh:minInclusive "3"^^xsd:long ] .
+  sh:property [ sh:path :q ; sh:minInclusive "3"^^xsd:long ] ;
+  sh:property [ sh:path :r ; sh:hasValue "1"^^xsd:boolean ] ;
+  sh:property [ sh:path :s ; sh:hasValue "2026-01-01T12:00:00.0Z"^^xsd:dateTime ] .
 
-:ok a :Node ; :p "01"^^xsd:long ; :q 5 .
-:ko a :Node ; :p "1"^^xsd:long ; :q "02"^^xsd:long .
+:ok a :Node ; :p "01"^^xsd:long ; :q 5 ; :r "1"^^xsd:boolean ; :s "2026-01-01T12:00:00.0Z"^^xsd:dateTime .
+:ko a :Node ; :p "1"^^xsd:long ; :q "02"^^xsd:long ; :r true ; :s "2026-01-01T12:00:00Z"^^xsd:dateTime .
 "#;
         let report = validate_with_config(graph, &ShaclConfig::default());
-        assert_eq!(report.results().len(), 2, "{:?}", report.results());
+        assert_eq!(report.results().len(), 4, "{:?}", report.results());
         assert!(
             report
                 .results()

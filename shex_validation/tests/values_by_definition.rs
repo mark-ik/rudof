@@ -225,6 +225,75 @@ mod tests {
         ]);
     }
 
+    // "Let len = the number of unicode codepoints in lex"
+    #[test]
+    fn the_length_is_that_of_the_text() {
+        check(&[
+            (
+                "LENGTH 3",
+                &[
+                    "\"abc\"",
+                    "\"a😀é\"",
+                    "\"abc\"@en",
+                    "123",
+                    "007",
+                    "\"abc\"^^:mine",
+                    "1.0",
+                    "<a:b>",
+                ],
+                &["\"ab\"", "\"abcd\"", "12", "0123", ":abc", "true"],
+            ),
+            (
+                "LENGTH 1",
+                &["1", "\"1\"^^xsd:boolean", "\"a\"^^xsd:integer"],
+                &["true", "01"],
+            ),
+            (
+                "LENGTH 20",
+                &["\"2016-07-08T01:23:45Z\"^^xsd:dateTime"],
+                &[
+                    "\"2016-07-08T01:23:45.000Z\"^^xsd:dateTime",
+                    "\"2016-07-08T01:23:45+00:00\"^^xsd:dateTime",
+                ],
+            ),
+            (
+                "MINLENGTH 20",
+                &[":12345678901234567890"],
+                &["\"1234567890123456789\"", "1234567890123456789"],
+            ),
+            ("MAXLENGTH 3", &["\"\"", "\"abc\"", "123"], &["\"abcd\"", "1234", ":a"]),
+        ]);
+    }
+
+    #[test]
+    fn a_pattern_is_found_in_the_text() {
+        check(&[
+            (
+                "/b/",
+                &["\"abc\"", "\"abc\"@en", "<http://b.example/>", "\"abc\"^^:mine"],
+                &["\"aBc\"", "\"\"", "1"],
+            ),
+            ("/b/i", &["\"abc\"", "\"aBc\""], &["\"ac\""]),
+            ("/^[0-9]+$/", &["12", "\"12\"", "007"], &["1.2", "\"1a\"", "\"\""]),
+            ("/^a.c$/", &["\"abc\""], &["\"a\\nc\"", "\"xabc\"", "\"abcx\""]),
+            ("/^a.c$/s", &["\"abc\"", "\"a\\nc\""], &["\"a\\nc\\n\""]),
+            ("/^b$/m", &["\"b\"", "\"a\\nb\\nc\""], &["\"a\\nbb\\nc\""]),
+            ("/a b/x", &["\"ab\""], &["\"a b\""]),
+            (
+                "/^[01]$/",
+                &["1", "\"1\"^^xsd:boolean", "\"0\"^^xsd:boolean"],
+                &["true", "false"],
+            ),
+            (
+                "/\\+00:00$/",
+                &["\"2016-07-08T01:23:45+00:00\"^^xsd:dateTime"],
+                &["\"2016-07-08T01:23:45Z\"^^xsd:dateTime"],
+            ),
+            ("/^http:\\/\\/a\\.example\\/.$/", &[":a"], &[":ab", "\"a\""]),
+            ("/^\\u0061\\U0001F600$/", &["\"a😀\""], &["\"a\""]),
+        ]);
+    }
+
     #[test]
     fn the_kind_of_a_node_is_one_of_three() {
         check(&[
@@ -232,6 +301,62 @@ mod tests {
             ("BNODE", &["_:a", "[]"], &[":a", "\"a\""]),
             ("LITERAL", &["\"a\"", "1", "\"a\"@en"], &[":a", "_:a"]),
             ("NONLITERAL", &[":a", "_:a"], &["\"a\"", "1"]),
+        ]);
+    }
+
+    // "vsv is an objectValue and n = vsv"
+    #[test]
+    fn a_value_is_the_same_term() {
+        check(&[
+            (
+                "[ :a ]",
+                &[":a", "<http://a.example/a>"],
+                &[":b", "\"http://a.example/a\"", "_:a"],
+            ),
+            (
+                "[ 1 ]",
+                &["1", "\"1\"^^xsd:integer"],
+                &["01", "+1", "1.0", "1e0", "\"1\"", "\"1\"^^xsd:int"],
+            ),
+            ("[ 01 ]", &["01"], &["1"]),
+            ("[ 1.0 ]", &["1.0"], &["1.00", "1", "1e0", "\"1\"^^xsd:decimal"]),
+            ("[ 1e0 ]", &["1e0"], &["1E0", "1.0e0", "1.0"]),
+            (
+                "[ true ]",
+                &["true", "\"true\"^^xsd:boolean"],
+                &["false", "\"1\"^^xsd:boolean", "\"true\""],
+            ),
+            ("[ \"true\"^^xsd:boolean ]", &["true"], &["\"1\"^^xsd:boolean"]),
+            ("[ \"1\"^^xsd:boolean ]", &["\"1\"^^xsd:boolean"], &["true", "1"]),
+            (
+                "[ \"a\" ]",
+                &["\"a\"", "\"a\"^^xsd:string"],
+                &["\"a\"@en", "\"A\"", "\"a\"^^:mine", ":a"],
+            ),
+            ("[ \"a\"^^xsd:string ]", &["\"a\"", "\"a\"^^xsd:string"], &["\"a\"@en"]),
+            ("[ \"a\"^^:mine ]", &["\"a\"^^:mine"], &["\"a\"", "\"a\"^^:yours"]),
+            (
+                "[ \"a\"@en ]",
+                &["\"a\"@en", "\"a\"@EN"],
+                &["\"a\"", "\"a\"@en-GB", "\"b\"@en"],
+            ),
+            ("[ \"a\"@en-gb ]", &["\"a\"@en-GB", "\"a\"@en-gb"], &["\"a\"@en"]),
+            (
+                "[ \"2016-07-08T01:23:45Z\"^^xsd:dateTime ]",
+                &["\"2016-07-08T01:23:45Z\"^^xsd:dateTime"],
+                &["\"2016-07-08T01:23:45+00:00\"^^xsd:dateTime"],
+            ),
+            (
+                "[ \"NaN\"^^xsd:double ]",
+                &["\"NaN\"^^xsd:double"],
+                &["\"NaN\"^^xsd:float", "\"INF\"^^xsd:double"],
+            ),
+            ("[ \"5\"^^xsd:int ]", &["\"5\"^^xsd:int"], &["5", "\"05\"^^xsd:int"]),
+            (
+                "[ \"x\"^^xsd:integer ]",
+                &["\"x\"^^xsd:integer"],
+                &["\"y\"^^xsd:integer", "\"x\""],
+            ),
         ]);
     }
 

@@ -7,7 +7,6 @@ use rudof_rdf::rdf_core::term::{
     literal::{ConcreteLiteral, Lang, NumericLiteral},
 };
 use rust_decimal::Decimal;
-use serde::de::Unexpected;
 use serde::ser::SerializeMap;
 use serde::{
     Deserialize, Serialize, Serializer,
@@ -60,24 +59,15 @@ impl ObjectValue {
         ObjectValue::Literal(ConcreteLiteral::lit_datatype(lexical_form, datatype))
     }
 
-    /// Creates an `xsd:integer`, `xsd:decimal` or `xsd:double` literal from a ShExJ value.
-    /// The lexical form is kept because ShEx value sets compare literals as RDF terms
-    /// (e.g. `[0]` does not match `"00"`), in the same way as the ShExC parser does.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the lexical form is not valid for the datatype.
-    pub(crate) fn numeric_literal(lexical_form: &str, datatype: &str) -> Result<ObjectValue, String> {
-        match datatype {
-            INTEGER_STR => ConcreteLiteral::parse_integer(lexical_form).map(|_| ()),
-            DECIMAL_STR => ConcreteLiteral::parse_decimal(lexical_form).map(|_| ()),
-            DOUBLE_STR => ConcreteLiteral::parse_double(lexical_form).map(|_| ()),
-            _ => Err(format!("{datatype} is not a numeric datatype")),
-        }?;
-        Ok(ObjectValue::datatype_literal(
-            lexical_form,
-            &IriRef::iri(IriS::new_unchecked(datatype)),
-        ))
+    /// Creates a literal from a ShExJ value, in the same way as the ShExC parser does.
+    /// Every lexical form is kept, because ShEx value sets compare literals as RDF terms
+    /// (e.g. `[0]` does not match `"00"`). The data can also have literals like `"a"^^xsd:integer`.
+    pub(crate) fn typed_literal(lexical_form: &str, datatype: &str) -> ObjectValue {
+        match (datatype, lexical_form) {
+            (BOOLEAN_STR, "true") => ObjectValue::bool(true),
+            (BOOLEAN_STR, "false") => ObjectValue::bool(false),
+            _ => ObjectValue::datatype_literal(lexical_form, &IriRef::iri(IriS::new_unchecked(datatype))),
+        }
     }
 
     pub fn lexical_form(&self) -> String {
@@ -328,23 +318,19 @@ impl<'de> Deserialize<'de> for ObjectValue {
                 }
                 match type_ {
                     Some(ObjectValueType::Boolean) => match value {
-                        Some(s) => match s.as_str() {
-                            "false" => Ok(ObjectValue::bool(false)),
-                            "true" => Ok(ObjectValue::bool(true)),
-                            _ => Err(de::Error::invalid_value(Unexpected::Str(&s), &self)),
-                        },
+                        Some(s) => Ok(ObjectValue::typed_literal(&s, BOOLEAN_STR)),
                         None => Err(de::Error::missing_field("value")),
                     },
                     Some(ObjectValueType::Decimal) => match value {
-                        Some(s) => ObjectValue::numeric_literal(&s, DECIMAL_STR).map_err(de::Error::custom),
+                        Some(s) => Ok(ObjectValue::typed_literal(&s, DECIMAL_STR)),
                         None => Err(de::Error::missing_field("value")),
                     },
                     Some(ObjectValueType::Double) => match value {
-                        Some(s) => ObjectValue::numeric_literal(&s, DOUBLE_STR).map_err(de::Error::custom),
+                        Some(s) => Ok(ObjectValue::typed_literal(&s, DOUBLE_STR)),
                         None => Err(de::Error::missing_field("value")),
                     },
                     Some(ObjectValueType::Integer) => match value {
-                        Some(s) => ObjectValue::numeric_literal(&s, INTEGER_STR).map_err(de::Error::custom),
+                        Some(s) => Ok(ObjectValue::typed_literal(&s, INTEGER_STR)),
                         None => Err(de::Error::missing_field("value")),
                     },
                     Some(ObjectValueType::Other(iri)) => match value {
@@ -445,11 +431,19 @@ mod tests {
         }
     }
 
+    // They are RDF terms too, and the ShExC parser reads them.
     #[test]
-    fn numeric_values_with_invalid_lexical_form_are_rejected() {
-        for (value, local) in [("a", "integer"), ("1.5", "integer"), ("x", "decimal"), ("y", "double")] {
+    fn values_with_an_invalid_lexical_form_are_kept() {
+        for (value, local) in [
+            ("a", "integer"),
+            ("1.5", "integer"),
+            ("x", "decimal"),
+            ("y", "double"),
+            ("z", "boolean"),
+        ] {
             let json = format!(r#"{{ "value": "{value}", "type": "http://www.w3.org/2001/XMLSchema#{local}" }}"#);
-            assert!(serde_json::from_str::<ObjectValue>(&json).is_err(), "{json}");
+            let parsed: ObjectValue = serde_json::from_str(&json).unwrap();
+            assert_eq!(parsed, ObjectValue::datatype_literal(value, &xsd(local)), "{json}");
         }
     }
 

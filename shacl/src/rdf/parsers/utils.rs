@@ -8,6 +8,7 @@ use rudof_rdf::rdf_core::parser::rdf_node_parser::utils::{term_to_bool, term_to_
 use rudof_rdf::rdf_core::parser::rdf_node_parser::{ParserExt, RDFNodeParse};
 use rudof_rdf::rdf_core::term::literal::ConcreteLiteral;
 use rudof_rdf::rdf_core::term::{Object, Term};
+use rudof_rdf::rdf_core::vocabs::XsdVocab;
 use rudof_rdf::rdf_core::{FocusRDF, RDFError, Rdf};
 use std::fmt::Display;
 use std::sync::Arc;
@@ -40,7 +41,11 @@ pub(crate) fn term_to_concrete_literal<RDF: FocusRDF>(term: &RDF::Term) -> Resul
 /// Whether `term` is `true`, by which SHACL means that RDF term: `"1"^^xsd:boolean` activates no constraint.
 pub(crate) fn term_is_true<RDF: FocusRDF>(term: &RDF::Term) -> Result<bool, RDFError> {
     term_to_bool::<RDF>(term).or_else(|error| match RDF::term_as_object(term)? {
-        Object::Literal(ConcreteLiteral::BooleanLiteral(_)) => Ok(false),
+        Object::Literal(ConcreteLiteral::DatatypeLiteral { datatype, .. })
+            if datatype.get_iri().ok() == Some(XsdVocab::xsd_boolean_ref()) =>
+        {
+            Ok(false)
+        },
         _ => Err(error),
     })
 }

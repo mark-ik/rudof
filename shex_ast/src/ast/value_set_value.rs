@@ -11,7 +11,7 @@ use rudof_rdf::rdf_core::term::literal::{ConcreteLiteral, Lang};
 use serde::ser::SerializeMap;
 use serde::{
     Deserialize, Serialize, Serializer,
-    de::{self, MapAccess, Unexpected, Visitor},
+    de::{self, MapAccess, Visitor},
 };
 use std::{fmt, str::FromStr};
 use thiserror::Error;
@@ -716,29 +716,19 @@ impl<'de> Deserialize<'de> for ValueSetValue {
                         None => Err(de::Error::missing_field("stem")),
                     },
                     Some(ValueSetValueType::Boolean) => match value {
-                        Some(s) => match s.as_str() {
-                            "false" => Ok(ValueSetValue::ObjectValue(ObjectValue::bool(false))),
-                            "true" => Ok(ValueSetValue::ObjectValue(ObjectValue::bool(true))),
-                            _ => Err(de::Error::invalid_value(Unexpected::Str(&s), &self)),
-                        },
+                        Some(s) => Ok(ValueSetValue::ObjectValue(ObjectValue::typed_literal(&s, BOOLEAN_STR))),
                         None => Err(de::Error::missing_field("value")),
                     },
                     Some(ValueSetValueType::Double) => match value {
-                        Some(s) => ObjectValue::numeric_literal(&s, DOUBLE_STR)
-                            .map(ValueSetValue::ObjectValue)
-                            .map_err(de::Error::custom),
+                        Some(s) => Ok(ValueSetValue::ObjectValue(ObjectValue::typed_literal(&s, DOUBLE_STR))),
                         None => Err(de::Error::missing_field("value")),
                     },
                     Some(ValueSetValueType::Decimal) => match value {
-                        Some(s) => ObjectValue::numeric_literal(&s, DECIMAL_STR)
-                            .map(ValueSetValue::ObjectValue)
-                            .map_err(de::Error::custom),
+                        Some(s) => Ok(ValueSetValue::ObjectValue(ObjectValue::typed_literal(&s, DECIMAL_STR))),
                         None => Err(de::Error::missing_field("value")),
                     },
                     Some(ValueSetValueType::Integer) => match value {
-                        Some(s) => ObjectValue::numeric_literal(&s, INTEGER_STR)
-                            .map(ValueSetValue::ObjectValue)
-                            .map_err(de::Error::custom),
+                        Some(s) => Ok(ValueSetValue::ObjectValue(ObjectValue::typed_literal(&s, INTEGER_STR))),
                         None => Err(de::Error::missing_field("value")),
                     },
                     Some(ValueSetValueType::Other(iri)) => match value {
@@ -788,7 +778,13 @@ mod tests {
     // Value set literals keep their lexical form so they compare as RDF terms.
     #[test]
     fn numeric_value_set_values_keep_lexical_form() {
-        for (value, local) in [("00", "integer"), ("0.0", "decimal"), ("0.0e0", "double")] {
+        for (value, local) in [
+            ("00", "integer"),
+            ("0.0", "decimal"),
+            ("0.0e0", "double"),
+            ("1", "boolean"),
+            ("a", "integer"),
+        ] {
             let datatype = format!("http://www.w3.org/2001/XMLSchema#{local}");
             let json = format!(r#"{{ "value": "{value}", "type": "{datatype}" }}"#);
             let parsed: ValueSetValue = serde_json::from_str(&json).unwrap();
@@ -798,11 +794,5 @@ mod tests {
             ));
             assert_eq!(parsed, expected, "{json}");
         }
-        assert!(
-            serde_json::from_str::<ValueSetValue>(
-                r#"{ "value": "a", "type": "http://www.w3.org/2001/XMLSchema#integer" }"#
-            )
-            .is_err()
-        );
     }
 }

@@ -358,10 +358,8 @@ impl ConcreteLiteral {
         }
     }
 
-    /// Compares this literal with another for equality.
-    ///
-    /// This method performs type-aware comparison, ensuring that literals of
-    /// different types are not considered equal even if their lexical forms match.
+    /// Whether this literal and another are the same RDF term: they have the same datatype, lexical form, language
+    /// and base direction.
     ///
     /// # Arguments
     ///
@@ -389,12 +387,15 @@ impl ConcreteLiteral {
     /// assert!(!lit1.match_literal(&lit3));
     ///
     /// // Numeric and string literals are not equal even if lexical forms match
-    /// let lit5 = ConcreteLiteral::lit_datatype("42", &lit4.datatype());
-    /// assert!(!lit5.match_literal(&lit4));
+    /// assert!(!ConcreteLiteral::str("42").match_literal(&lit4));
     ///
-    /// // Comparing numeric literals of the same value returns true
-    /// let lit6 = ConcreteLiteral::integer(42);
-    /// assert!(lit4.match_literal(&lit6));
+    /// // It does not matter how a literal is held
+    /// let lit5 = ConcreteLiteral::lit_datatype("42", &lit4.datatype());
+    /// assert!(lit5.match_literal(&lit4));
+    ///
+    /// // Another lexical form of the same number is another term
+    /// let lit6 = ConcreteLiteral::lit_datatype("042", &lit4.datatype());
+    /// assert!(!lit6.match_literal(&lit4));
     /// ```
     pub fn match_literal(&self, literal_expected: &Self) -> bool {
         match (self, literal_expected) {
@@ -411,29 +412,24 @@ impl ConcreteLiteral {
                 },
             ) => lexical_form == expected_lexical_form && lang == expected_lang && direction == expected_direction,
             (
-                Self::DatatypeLiteral { lexical_form, datatype },
+                Self::DatatypeLiteral { lexical_form, datatype }
+                | Self::WrongDatatypeLiteral {
+                    lexical_form, datatype, ..
+                },
                 Self::DatatypeLiteral {
                     lexical_form: expected_lexical_form,
                     datatype: expected_datatype,
-                },
-            )
-            | (
-                Self::WrongDatatypeLiteral {
-                    lexical_form, datatype, ..
-                },
-                Self::WrongDatatypeLiteral {
+                }
+                | Self::WrongDatatypeLiteral {
                     lexical_form: expected_lexical_form,
                     datatype: expected_datatype,
                     ..
                 },
             ) => lexical_form == expected_lexical_form && datatype == expected_datatype,
-            (Self::NumericLiteral(n1), Self::NumericLiteral(n2)) => n1 == n2,
-            (Self::DatetimeLiteral(dt1), Self::DatetimeLiteral(dt2)) => dt1 == dt2,
-            (Self::BooleanLiteral(b1), Self::BooleanLiteral(b2)) => b1 == b2,
-            // Cross-match: DatatypeLiteral (from data/grammar) vs NumericLiteral (from API).
-            // ShEx value set matching requires term equality, so these never match.
-            // All other combinations are also considered non-matching.
-            _ => false,
+            (Self::StringLiteral { lang: Some(_), .. }, _) | (_, Self::StringLiteral { lang: Some(_), .. }) => false,
+            _ => {
+                self.datatype() == literal_expected.datatype() && self.lexical_form() == literal_expected.lexical_form()
+            },
         }
     }
 }
@@ -1160,15 +1156,16 @@ impl TryFrom<oxrdf::Literal> for ConcreteLiteral {
 
             (s, Some(dtype), None, None) => {
                 let datatype = IriRef::iri(IriS::new_unchecked(dtype.as_str()));
-                // Valid numbers keep their lexical form, as ShEx and SHACL compare
+                // Valid values keep their lexical form, as ShEx and SHACL compare
                 // literals as RDF terms ("01"^^xsd:long is not "1"^^xsd:long).
                 // Invalid lexical forms still produce WrongDatatypeLiteral.
                 match check_literal_datatype(&s, &datatype)? {
-                    ConcreteLiteral::NumericLiteral(_) => Ok(ConcreteLiteral::DatatypeLiteral {
+                    checked @ ConcreteLiteral::WrongDatatypeLiteral { .. } => Ok(checked),
+                    checked @ ConcreteLiteral::BooleanLiteral(_) if matches!(&*s, "true" | "false") => Ok(checked),
+                    _ => Ok(ConcreteLiteral::DatatypeLiteral {
                         lexical_form: s,
                         datatype,
                     }),
-                    checked => Ok(checked),
                 }
             },
 

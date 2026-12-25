@@ -625,6 +625,10 @@ mod edge_case_tests {
             ("-00", "nonPositiveInteger"),
             ("01", "integer"),
             ("1.50", "decimal"),
+            ("1", "boolean"),
+            ("true", "boolean"),
+            ("2026-01-01T12:00:00.0Z", "dateTime"),
+            ("2026-13-01T12:00:00Z", "dateTime"),
         ] {
             let datatype = oxrdf::NamedNode::new_unchecked(format!("http://www.w3.org/2001/XMLSchema#{datatype}"));
             let original = oxrdf::Literal::new_typed_literal(lexical_form, datatype);
@@ -666,6 +670,35 @@ mod edge_case_tests {
             assert_eq!(literal.decimal_digits(), digits, "{literal}");
         }
         assert_eq!(ConcreteLiteral::integer(-120).decimal_digits(), Some((3, 0)));
+    }
+
+    #[test]
+    fn test_literals_match_as_terms() {
+        let typed = |s: &str, datatype: &str| {
+            let datatype = IriRef::iri(IriS::new_unchecked(
+                format!("http://www.w3.org/2001/XMLSchema#{datatype}").as_str(),
+            ));
+            ConcreteLiteral::lit_datatype(s, &datatype)
+        };
+        let ill_typed = typed("a", "integer").into_checked_literal().unwrap();
+        assert!(matches!(ill_typed, ConcreteLiteral::WrongDatatypeLiteral { .. }));
+        for (a, b, same) in [
+            (ConcreteLiteral::boolean(true), typed("true", "boolean"), true),
+            (ConcreteLiteral::boolean(true), typed("1", "boolean"), false),
+            (ConcreteLiteral::integer(1), typed("1", "integer"), true),
+            (ConcreteLiteral::integer(1), typed("1", "int"), false),
+            (ConcreteLiteral::str("a"), typed("a", "string"), true),
+            (ill_typed.clone(), typed("a", "integer"), true),
+            (ill_typed, typed("b", "integer"), false),
+            (
+                ConcreteLiteral::lang_str("a", Lang::new("en").unwrap()),
+                typed("a", "string"),
+                false,
+            ),
+        ] {
+            assert_eq!(a.match_literal(&b), same, "{a:?} and {b:?}");
+            assert_eq!(b.match_literal(&a), same, "{b:?} and {a:?}");
+        }
     }
 
     #[test]
