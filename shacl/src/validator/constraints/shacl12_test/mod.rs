@@ -227,6 +227,21 @@ fn a_reifier_of_any_parameter_declares_for_the_whole_constraint() {
 }
 
 #[test]
+fn a_triple_term_has_no_string() {
+    for rule in ["sh:pattern \"b\"", "sh:minLength 1", "sh:maxLength 100"] {
+        let graph = format!(
+            ":S a sh:NodeShape ; sh:targetObjectsOf :p ; {rule} .
+             :a :p :b, \"b\", <<( :a :p :b )>> ."
+        );
+        let results = results(&graph);
+        assert!(
+            results.len() == 1 && results[0].starts_with("triple"),
+            "{rule}: {results:?}"
+        );
+    }
+}
+
+#[test]
 fn a_reified_deactivation_can_read_the_focus_node() {
     let graph = ":S a sh:NodeShape ; sh:targetNode :a, :b ;
              sh:class :C {| sh:deactivated [ shnex:exists [ shnex:pathValues :off ] ] |} ;

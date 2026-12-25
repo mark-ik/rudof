@@ -36,13 +36,8 @@ impl<S: NeighsRDF + Debug + 'static> NativeValidator<S> for Pattern {
             shape,
             value_nodes,
             ValueNodeIteration,
-            |vn| {
-                if vn.is_blank_node() {
-                    true
-                } else {
-                    !self.match_str(vn.lexical_form().as_str())
-                }
-            },
+            // Neither blank nodes nor triple terms have a string (the `STR` of SPARQL)
+            |vn| vn.is_blank_node() || vn.is_triple() || !self.match_str(vn.lexical_form().as_str()),
             &format!("Pattern({}) not satisfied", self.pattern()),
             maybe_path,
         )

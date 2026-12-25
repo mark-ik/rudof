@@ -411,10 +411,9 @@ fn validate_with_message<S: Rdf, I: IterationStrategy<S>>(
 }
 
 /// Runs an ASK query per value node and emits a violation when the query
-/// returns `false`. If the closure returns `None` for a value node, that node
-/// is treated as conforming (use this for cases where the value node can't be
-/// rendered into a SPARQL query — e.g. blank nodes that the SPARQL engine
-/// would otherwise alias-match).
+/// returns `false`, or when the closure returns `None` for a value node: one
+/// that can't be rendered into a SPARQL query, such as a triple term, has
+/// neither a string nor an order.
 #[cfg(feature = "sparql-constraints")]
 fn validate_ask_with_opt<S: QueryRDF>(
     component: &IRComponent,
@@ -431,7 +430,7 @@ fn validate_ask_with_opt<S: QueryRDF>(
         value_nodes,
         ValueNodeIteration,
         |_, vn| match eval_query(vn) {
-            None => Ok(false),
+            None => Ok(true),
             Some(query) => match store.query_ask(&query) {
                 Ok(ask) => Ok(!ask),
                 Err(err) => Err(ValidationError::ask_query_error::<S>(err)),
