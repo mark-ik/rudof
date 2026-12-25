@@ -50,6 +50,7 @@ Oldest first. None has an upstream source.
 | 5cf1edc8 | The first query builds the SPARQL store of an in-memory graph. Without `ensure_store` a query had no results and no error, which made the queries of inference rules useless. |
 | 05b7bd0b | The report of a shape that refers to itself does not depend on the order of the threads. An outcome that relies on an assumed one stays out of the shared cache until the assumption has proved right. |
 | 0f65b670 | A triple term violates `sh:pattern`, `sh:minLength`, `sh:maxLength` and the ranges in both engines. |
+| 7bdb923a | A caller that knows whether a node conforms can say so (`NativeEngine::with_verdicts`). It is asked where only that counts, as for `sh:node`. The `sh:detail` of a result has nothing about such a node. |
 
 The rows from ca050284 on close the gap to the SHACL 1.2 drafts, as they are in
 `w3c/data-shapes` at e79670af (November 2026).
