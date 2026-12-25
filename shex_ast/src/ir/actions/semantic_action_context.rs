@@ -64,6 +64,16 @@ impl SemanticActionContext {
         }
     }
 
+    /// The triple between a node and one of its values. An inverse predicate leads from the value to the node.
+    pub fn arc(node: &Node, predicate: &Pred, value: &Node) -> Self {
+        let (subject, object) = if predicate.is_direct() {
+            (node, value)
+        } else {
+            (value, node)
+        };
+        Self::triple(subject, predicate, object)
+    }
+
     pub fn subject(subject: &Node) -> Self {
         SemanticActionContext {
             subject: Some(subject.clone()),

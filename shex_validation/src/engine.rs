@@ -987,7 +987,7 @@ impl Engine {
                 (
                     p.clone(),
                     v.clone(),
-                    SemanticActionContext::triple(node, p, v).with_registry(schema.semantic_actions_registry_arc()),
+                    SemanticActionContext::arc(node, p, v).with_registry(schema.semantic_actions_registry_arc()),
                 )
             })
             .filter(|(pred, value, ctx)| {

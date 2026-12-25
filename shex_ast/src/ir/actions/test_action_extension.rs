@@ -69,7 +69,7 @@ impl SemanticActionExtension for TestActionExtension {
             let particle = &caps[3];
             let binding = match particle {
                 "s" => context.s().map(|o| o.to_string()),
-                "p" => context.p().map(|p| p.to_string()),
+                "p" => context.p().map(|p| p.iri().to_string()),
                 "o" => context.o().map(|o| o.to_string()),
                 "n" => context.n().map(|n| n.to_string()),
                 _ => unreachable!("regex only matches s, p, o or n"),

@@ -46,7 +46,9 @@ impl SemanticActionExtension for MapActionExtension {
             let iri = IriS::parse_turtle(param.trim()).map_err(|e| SemanticActionError::InvalidParameter {
                 details: format!("Invalid IRI parameter: {e}"),
             })?;
-            if let Some(object) = context.o() {
+            // The value of an inverse arc is the subject of its triple
+            let is_inverse = context.p().is_some_and(|pred| !pred.is_direct());
+            if let Some(object) = if is_inverse { context.s() } else { context.o() } {
                 trace!("Object from context: {}", object);
                 let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 st.insert(iri, object);

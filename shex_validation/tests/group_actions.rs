@@ -16,7 +16,8 @@ use shex_validation::{Validator, ValidatorConfig};
 
 const BASE: &str = "http://a.example/";
 
-/// Notes the code of each action with its subject, and refuses the code `no`.
+/// Notes the code of each action with its subject, and refuses the code `no`. For the code `triple` it notes the
+/// whole triple.
 #[derive(Debug, Clone, Default)]
 struct Log(Arc<Mutex<Vec<String>>>);
 
@@ -31,10 +32,17 @@ impl SemanticActionExtension for Log {
 
     fn run_action(&self, code: Option<&str>, context: &SemanticActionContext) -> Result<(), SemanticActionError> {
         let code = code.unwrap_or_default();
-        let subject = context.s().map(|node| node.to_string()).unwrap_or_default();
-        let subject = subject.trim_start_matches(BASE);
+        let name = |iri: Option<String>| iri.unwrap_or_default().trim_start_matches(BASE).to_owned();
+        let subject = name(context.s().map(|node| node.to_string()));
         let mut log = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        log.push(format!("{subject} {code}"));
+        log.push(match code {
+            "triple" => {
+                let predicate = name(context.p().map(|pred| pred.iri().to_string()));
+                let object = name(context.o().map(|node| node.to_string()));
+                format!("{subject} {predicate} {object}")
+            },
+            _ => format!("{subject} {code}"),
+        });
         match code {
             "no" => Err(SemanticActionError::FailAction { message: code.into() }),
             _ => Ok(()),
@@ -94,6 +102,25 @@ mod tests {
             "{ ( ( :p . ; :q . ) %:log{inner%} ; :r . ? ) %:log{outer%} } %:log{shape%}",
             &["x inner", "x outer", "x shape"],
         );
+    }
+
+    #[test]
+    fn an_action_of_a_triple_constraint_sees_the_triple() {
+        let data = ":x :p :y . :z :q :x .";
+        let once = |shape: &str| {
+            let (conforms, mut ran) = validate_over(data, shape);
+            assert!(conforms, "{shape}");
+            ran.dedup();
+            ran
+        };
+        let triples = ["x p y", "z q x"];
+        assert_eq!(once("{ :p . %:log{triple%} }"), triples[..1]);
+        assert_eq!(once("{ ^:q . %:log{triple%} }"), triples[1..]);
+        let extended = "EXTENDS @:T { ^:q . %:log{triple%} } :T { :p . %:log{triple%} }";
+        let mut ran = once(extended);
+        ran.sort();
+        ran.dedup();
+        assert_eq!(ran, triples);
     }
 
     #[test]

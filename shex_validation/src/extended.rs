@@ -197,7 +197,7 @@ where
         let (values, others): (Vec<Value>, Vec<Value>) = arcs
             .into_iter()
             .map(|(pred, value)| {
-                let ctx = SemanticActionContext::triple(self.node, &pred, &value).with_registry(registry());
+                let ctx = SemanticActionContext::arc(self.node, &pred, &value).with_registry(registry());
                 (pred, value, ctx)
             })
             .partition(wanted);
