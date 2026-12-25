@@ -19,7 +19,8 @@ impl ManifestGraph {
         let base = path.canonicalize()?;
         let base = match base.to_str() {
             None => panic!("Path not found!!"),
-            Some(path) => format!("file:/{path}"),
+            // On Windows it has backslashes, which an IRI cannot have
+            Some(path) => format!("file:/{}", path.trim_start_matches(r"\\?\").replace('\\', "/")),
         };
 
         Self::new_with_base(path, &base)

@@ -792,9 +792,10 @@ prefix : <http://example.org/>
     const DEPTH: usize = 10_000;
 
     /// Runs `f` on a 256 KiB thread, far less stack than `DEPTH` levels of recursion take.
+    /// Less than the red zone of `with_stack`, and enough for the Turtle parser of a debug build on Windows.
     fn on_small_stack(f: impl FnOnce() + Send + 'static) {
         std::thread::Builder::new()
-            .stack_size(256 * 1024)
+            .stack_size(400 * 1024)
             .spawn(f)
             .unwrap()
             .join()
