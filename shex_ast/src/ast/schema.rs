@@ -14,7 +14,8 @@ use super::{SemAct, ShapeDecl, ShapeExpr};
 
 #[derive(Deserialize, Serialize, Debug, PartialEq, Clone)]
 pub struct Schema {
-    #[serde(rename = "@context")]
+    /// ShExJ takes a schema without one for a schema with this one
+    #[serde(rename = "@context", default = "shexj_context")]
     context: String,
 
     #[serde(rename = "type")]
@@ -48,10 +49,14 @@ pub struct Schema {
     source_iri: IriS,
 }
 
+fn shexj_context() -> String {
+    "http://www.w3.org/ns/shex.jsonld".to_owned()
+}
+
 impl Schema {
     pub fn new(source_iri: &IriS) -> Schema {
         Schema {
-            context: "http://www.w3.org/ns/shex.jsonld".to_owned(),
+            context: shexj_context(),
             type_: "Schema".to_owned(),
             imports: None,
             start: None,
@@ -219,10 +224,8 @@ impl Schema {
         with_large_stack(|| {
             serde_json::from_str::<Schema>(json).or_else(|error| {
                 if error.to_string().starts_with("duplicate field") {
-                    // The labels are read from borrowed strings, so the value is
-                    // written again (without the repeated keys) and read as a string
                     let value = serde_json::from_str::<serde_json::Value>(json)?;
-                    serde_json::from_str::<Schema>(&value.to_string())
+                    serde_json::from_value::<Schema>(value)
                 } else {
                     Err(error)
                 }

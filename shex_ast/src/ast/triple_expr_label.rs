@@ -8,7 +8,7 @@ use prefixmap::{DerefIri, IriRef};
 use super::bnode::BNode;
 
 #[derive(Deserialize, Serialize, Debug, PartialEq, Eq, Hash, Clone)]
-#[serde(try_from = "&str", into = "String")]
+#[serde(try_from = "String", into = "String")]
 pub enum TripleExprLabel {
     IriRef { value: IriRef },
     BNode { value: BNode },
@@ -45,6 +45,14 @@ impl TryFrom<&str> for TripleExprLabel {
         }
         let iri_ref = IriRef::try_from(s)?;
         Ok(TripleExprLabel::IriRef { value: iri_ref })
+    }
+}
+
+impl TryFrom<String> for TripleExprLabel {
+    type Error = IriSError;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        Self::try_from(s.as_str())
     }
 }
 

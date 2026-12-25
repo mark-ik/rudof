@@ -1,6 +1,5 @@
-use std::{fmt::Display, str::FromStr, sync::LazyLock};
+use std::{fmt::Display, str::FromStr};
 
-use regex::Regex;
 use rudof_iri::IriS;
 use rudof_iri::error::IriSError;
 use serde::{Deserialize, Serialize};
@@ -14,7 +13,7 @@ use crate::ir::shape_label::ShapeLabel;
 use super::bnode::BNode;
 
 #[derive(Deserialize, Serialize, Debug, PartialEq, Eq, Hash, Clone)]
-#[serde(try_from = "&str", into = "String")]
+#[serde(try_from = "String", into = "String")]
 pub enum ShapeExprLabel {
     IriRef { value: IriRef },
     BNode { value: BNode },
@@ -69,30 +68,25 @@ impl DerefIri for ShapeExprLabel {
     }
 }
 
-#[allow(clippy::unwrap_in_result)] // Valid regex
-static IRI_LABEL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<(.*)>").unwrap());
-#[allow(clippy::unwrap_in_result)] // Valid regex
-static BNODE_LABEL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"_:(.*)").unwrap());
-
 impl TryFrom<&str> for ShapeExprLabel {
     type Error = RefError;
 
+    /// `_:label` is a blank node, any other string an IRI, which can be in angle brackets
     fn try_from(s: &str) -> Result<Self, Self::Error> {
-        if let Some(iri_str) = IRI_LABEL_RE.captures(s) {
-            let iri_s = IriS::from_str(&iri_str[1])?;
-            Ok(ShapeExprLabel::IriRef {
-                value: IriRef::iri(iri_s),
-            })
-        } else if let Some(bnode_s) = BNODE_LABEL_RE.captures(s) {
-            Ok(ShapeExprLabel::BNode {
-                value: BNode::new(&bnode_s[1]),
-            })
-        } else {
-            let iri_s = IriS::from_str(s)?;
-            Ok(ShapeExprLabel::IriRef {
-                value: IriRef::iri(iri_s),
-            })
+        if let Some(label) = s.strip_prefix("_:") {
+            return Ok(ShapeExprLabel::bnode(BNode::new(label)));
         }
+        let in_brackets = s.strip_prefix('<').and_then(|s| s.strip_suffix('>'));
+        let iri = IriS::from_str(in_brackets.unwrap_or(s))?;
+        Ok(ShapeExprLabel::iri(iri))
+    }
+}
+
+impl TryFrom<String> for ShapeExprLabel {
+    type Error = RefError;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        Self::try_from(s.as_str())
     }
 }
 

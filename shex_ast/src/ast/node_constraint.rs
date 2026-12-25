@@ -400,16 +400,7 @@ impl<'de> Deserialize<'de> for NodeConstraint {
                             if node_kind.is_some() {
                                 return Err(de::Error::duplicate_field("nodeKind"));
                             }
-                            let value = map.next_value()?;
-                            node_kind = match value {
-                                "iri" => Some(NodeKind::Iri),
-                                "bnode" => Some(NodeKind::BNode),
-                                "literal" => Some(NodeKind::Literal),
-                                "nonliteral" => Some(NodeKind::NonLiteral),
-                                _ => {
-                                    return Err(de::Error::custom(format!("Unexpected value for `nodeKind`: {value}")));
-                                },
-                            }
+                            node_kind = Some(map.next_value()?);
                         },
                         Field::Datatype => {
                             if datatype.is_some() {
