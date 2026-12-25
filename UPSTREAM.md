@@ -78,6 +78,8 @@ Oldest first. None has an upstream source.
 | 17efca78 | ShExJ: a shape can have its label itself, as ShEx 2.1 writes it, and a schema needs no `@context`. |
 | 3dc852e2 | ShEx: the semantic actions of a shape run in the order of the schema. A check can have a registry of its own (`ValidatorConfig::with_semantic_actions`). |
 | 7a5b2da9 | ShEx: a shape can lead back to itself through two `NOT`s. The inner one was settled before the cycle was, so that other nodes got a wrong yes. |
+| 5e4b8658 | ShExC and shape maps: a name can begin with a letter that is not ASCII, as in `:Überschrift`. This ended the program. |
+| 3c6a1e33 | ShEx: a shape that extends an `OR` without members, which only ShExJ can have, fails. This ended the program. |
 
 The rows from ca050284 to 7bdb923a close the gap to the SHACL 1.2 drafts, as they
 are in `w3c/data-shapes` at e79670af (November 2026).
