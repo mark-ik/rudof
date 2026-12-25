@@ -4,6 +4,8 @@ mod native;
 mod shape_class_test;
 #[cfg(feature = "sparql-constraints")]
 mod sparql;
+#[cfg(test)]
+mod stop_test;
 mod validate;
 mod value_nodes_ops;
 #[cfg(test)]
@@ -36,6 +38,25 @@ use rudof_rdf::rdf_core::query::QueryRDF;
 pub use sparql::SparqlEngine;
 pub use validate::Validate;
 pub(crate) use validate::active_focus_nodes;
+
+/// Says that a validation has to end, see [`NativeEngine::with_stop`].
+#[derive(Clone)]
+pub struct Stop(Arc<dyn Fn() -> bool + Send + Sync>);
+
+impl Stop {
+    pub fn new(stop: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self(Arc::new(stop))
+    }
+
+    /// An error if the validation has to end.
+    pub(crate) fn check(&self) -> Result<(), ValidationError> {
+        if (self.0)() {
+            Err(ValidationError::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+}
 
 pub trait Engine<S: NeighsRDF>: Send {
     /// Pre-builds internal indexes from the data graph for faster target resolution
@@ -119,6 +140,16 @@ pub trait Engine<S: NeighsRDF>: Send {
         _shapes_graph: &IRSchema,
     ) -> Result<Vec<S::Term>, IRError> {
         Err(NodeExprEvalError::SparqlUnsupported.into())
+    }
+
+    /// What can end a validation early, `None` for an engine that always goes on.
+    fn stop(&self) -> Option<&Stop> {
+        None
+    }
+
+    /// An error if the validation has to end.
+    fn check_stop(&self) -> Result<(), ValidationError> {
+        self.stop().map_or(Ok(()), Stop::check)
     }
 
     /// What validating a shape keeps.

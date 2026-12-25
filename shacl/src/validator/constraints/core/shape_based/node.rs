@@ -30,6 +30,7 @@ impl<S: NeighsRDF + Debug> Validator<S> for Node {
         for (fnode, nodes) in value_nodes.iter() {
             let fnode_obj = S::term_as_object(fnode)?;
             for node in nodes.iter() {
+                value_nodes.check_stop()?;
                 let node_object = S::term_as_object(node)?;
                 let focus_nodes = FocusNodes::single(node.clone());
 

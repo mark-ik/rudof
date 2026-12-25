@@ -34,6 +34,7 @@ impl<S: NeighsRDF + Debug> Validator<S> for SomeValue {
                         break;
                     },
                     Ok(Some(results)) => details.extend(results),
+                    Err(ValidationError::Cancelled) => return Err(ValidationError::Cancelled),
                     // Counts only if no value node conforms, as their order is not defined
                     Err(error) => failure = failure.or(Some(error)),
                 }

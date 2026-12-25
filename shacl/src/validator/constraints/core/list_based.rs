@@ -138,6 +138,7 @@ fn validate_lists<S: NeighsRDF>(
     for (focus, nodes) in value_nodes.iter() {
         let focus = S::term_as_object(focus)?;
         for node in nodes.iter() {
+            value_nodes.check_stop()?;
             let refused = match list_members(store, node)? {
                 Some(members) => check(&focus, &members)?,
                 None => Some(("The value is not a SHACL list".to_owned(), vec![])),

@@ -1,3 +1,5 @@
+use crate::error::ValidationError;
+use crate::validator::engine::Stop;
 use crate::validator::nodes::FocusNodes;
 use rudof_rdf::rdf_core::Rdf;
 use std::collections::HashMap;
@@ -5,11 +7,24 @@ use std::fmt::{Display, Formatter};
 
 pub struct ValueNodes<RDF: Rdf> {
     map: HashMap<RDF::Term, FocusNodes<RDF>>,
+    stop: Option<Stop>,
 }
 
 impl<RDF: Rdf> ValueNodes<RDF> {
     pub fn new(map: HashMap<RDF::Term, FocusNodes<RDF>>) -> Self {
-        Self { map }
+        Self { map, stop: None }
+    }
+
+    #[must_use]
+    pub(crate) fn with_stop(mut self, stop: Option<&Stop>) -> Self {
+        self.stop = stop.cloned();
+        self
+    }
+
+    /// An error if the validation has to end. A focus node can have any number of value nodes, so a
+    /// constraint asks for each of them.
+    pub(crate) fn check_stop(&self) -> Result<(), ValidationError> {
+        self.stop.as_ref().map_or(Ok(()), Stop::check)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -23,9 +38,7 @@ impl<RDF: Rdf> ValueNodes<RDF> {
 
 impl<RDF: Rdf> FromIterator<(RDF::Term, FocusNodes<RDF>)> for ValueNodes<RDF> {
     fn from_iter<T: IntoIterator<Item = (RDF::Term, FocusNodes<RDF>)>>(iter: T) -> Self {
-        Self {
-            map: HashMap::from_iter(iter),
-        }
+        Self::new(HashMap::from_iter(iter))
     }
 }
 

@@ -61,6 +61,7 @@ impl NodeByExpression {
         for (fnode, nodes) in value_nodes.iter() {
             let fnode_obj = S::term_as_object(fnode)?;
             for node in nodes.iter() {
+                value_nodes.check_stop()?;
                 let node_obj = S::term_as_object(node)?;
                 // Each value node is the focus node of its own evaluation, with an empty scope
                 engine.node_expr_state().steps = 0;

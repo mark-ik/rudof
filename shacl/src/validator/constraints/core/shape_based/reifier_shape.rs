@@ -32,6 +32,7 @@ impl<S: NeighsRDF + Debug> Validator<S> for ReifierShape {
         for (focus, nodes) in value_nodes.iter() {
             let focus_object = S::term_as_object(focus)?;
             for node in nodes.iter() {
+                value_nodes.check_stop()?;
                 let value = S::term_as_object(node)?;
                 let mut results = Vec::new();
                 let reifiers = reifiers_of(store, focus, &path, node)?;

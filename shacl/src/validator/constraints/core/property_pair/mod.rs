@@ -50,6 +50,7 @@ fn validate_order<S: NeighsRDF>(
             let value = S::term_as_object(node)?;
             let mut conforms = true;
             for (other, other_literal) in &others {
+                value_nodes.check_stop()?;
                 let order = literal
                     .as_ref()
                     .zip(other_literal.as_ref())

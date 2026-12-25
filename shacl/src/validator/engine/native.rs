@@ -2,7 +2,7 @@ use crate::error::ValidationError;
 use crate::ir::{IRComponent, IRSchema, IRShape, ShapeLabelIdx};
 use crate::validator::cache::SharedTyping;
 use crate::validator::constraints::{NativeValidator, ShaclComponent, ValidatorDeref};
-use crate::validator::engine::{Engine, NodeExprState, Retention};
+use crate::validator::engine::{Engine, NodeExprState, Retention, Stop};
 use crate::validator::index::ClassIndex;
 use crate::validator::nodes::{FocusNodes, ValueNodes};
 use crate::validator::report::ValidationOutcome;
@@ -38,6 +38,8 @@ pub struct NativeEngine<'v> {
     subgraph_tracker: Option<SubgraphTracker>,
     /// Never shared across forks.
     verdicts: Option<Verdicts<'v>>,
+    /// Shared across forks, as they validate parts of the same run.
+    stop: Option<Stop>,
 }
 
 impl<'v> NativeEngine<'v> {
@@ -52,6 +54,7 @@ impl<'v> NativeEngine<'v> {
             edition_rules: EditionRules::default(),
             subgraph_tracker: None,
             verdicts: None,
+            stop: None,
         }
     }
 
@@ -61,6 +64,15 @@ impl<'v> NativeEngine<'v> {
     #[must_use]
     pub fn with_verdicts(mut self, verdicts: impl FnMut(&Object, ShapeLabelIdx) -> Option<bool> + Send + 'v) -> Self {
         self.verdicts = Some(Box::new(verdicts));
+        self
+    }
+
+    /// Ends a validation with [`ValidationError::Cancelled`] as soon as `stop` is true. It is asked for
+    /// each node that is validated and for each value node of a constraint, and by any thread that
+    /// validates.
+    #[must_use]
+    pub fn with_stop(mut self, stop: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.stop = Some(Stop::new(stop));
         self
     }
 
@@ -158,6 +170,7 @@ impl<RDF: NeighsRDF + Debug + 'static> Engine<RDF> for NativeEngine<'_> {
             edition_rules: self.edition_rules.clone(),
             subgraph_tracker: self.subgraph_tracker.clone(),
             verdicts: None,
+            stop: self.stop.clone(),
         })
     }
 
@@ -241,6 +254,10 @@ impl<RDF: NeighsRDF + Debug + 'static> Engine<RDF> for NativeEngine<'_> {
         self.edition_rules = rules;
     }
 
+    fn stop(&self) -> Option<&Stop> {
+        self.stop.as_ref()
+    }
+
     fn retention(&self) -> Retention {
         self.retention
     }
@@ -285,6 +302,7 @@ impl<RDF: NeighsRDF + QueryRDF + Debug + 'static> Engine<RDF> for NativeEngine<'
             edition_rules: self.edition_rules.clone(),
             subgraph_tracker: self.subgraph_tracker.clone(),
             verdicts: None,
+            stop: self.stop.clone(),
         })
     }
 
@@ -379,6 +397,10 @@ impl<RDF: NeighsRDF + QueryRDF + Debug + 'static> Engine<RDF> for NativeEngine<'
 
     fn set_edition_rules(&mut self, rules: EditionRules) {
         self.edition_rules = rules;
+    }
+
+    fn stop(&self) -> Option<&Stop> {
+        self.stop.as_ref()
     }
 
     fn retention(&self) -> Retention {

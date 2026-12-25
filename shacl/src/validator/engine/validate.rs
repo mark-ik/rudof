@@ -184,6 +184,7 @@ impl IRShape {
             let mut last_pair = None;
             let only_conformance = !runner.recursion().is_for_results(in_property);
             for fnode in focus_nodes.iter() {
+                runner.check_stop()?;
                 let node_object = RDF::term_as_object(fnode);
                 let Ok(obj) = node_object else {
                     uncached.push(fnode.clone());
@@ -240,6 +241,7 @@ impl IRShape {
         // ValueNodes = set of nodes that are going to be used during validation
         // This set of nodes is obtained from the set of (uncached) focus nodes
         let value_nodes = self.value_nodes(store, &uncached_focus_nodes, runner, shapes_graph)?;
+        let value_nodes = value_nodes.with_stop(runner.stop());
 
         let components = self.components();
 
@@ -435,9 +437,8 @@ impl IRShape {
         let focus_nodes = value_nodes.iter().map(|(focus, _)| focus);
         let active = active_focus_nodes(deactivated, key, store, runner, focus_nodes, shapes_graph)?;
         let active = value_nodes.iter().filter(|(focus, _)| active.contains(*focus));
-        Ok(Some(
-            active.map(|(focus, nodes)| (focus.clone(), nodes.clone())).collect(),
-        ))
+        let active: ValueNodes<RDF> = active.map(|(focus, nodes)| (focus.clone(), nodes.clone())).collect();
+        Ok(Some(active.with_stop(runner.stop())))
     }
 }
 

@@ -357,6 +357,7 @@ fn apply<S: Rdf, I: IterationStrategy<S>>(
     let report = Reporter::new(component, shape, maybe_path);
     let mut outcome = ValidationOutcome::new();
     for (focus_node, item) in strategy.iterate(value_nodes) {
+        value_nodes.check_stop()?;
         let focus = S::term_as_object(focus_node)?;
         let value = strategy.to_object(item);
         if violates(focus_node, item)? {

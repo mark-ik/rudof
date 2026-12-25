@@ -37,6 +37,7 @@ impl<S: NeighsRDF + Debug> Validator<S> for UniqueLang {
             let fnode_obj = S::term_as_object(fnode)?;
             let mut langs_map: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for node in nodes.iter() {
+                value_nodes.check_stop()?;
                 if let Ok(lit) = S::term_as_literal(node)
                     && let Some(lang) = lit.lang()
                 {

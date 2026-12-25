@@ -103,6 +103,7 @@ impl Closed {
                     outcome.push_evidence(report.evidence(focus.clone(), Some(S::term_as_object(node)?)));
                 }
                 for (property, value) in found {
+                    value_nodes.check_stop()?;
                     let message = format!("{node} has a value for {property}, which the shape does not allow");
                     let result = report.result(focus.clone(), value, message);
                     outcome.push_violation(result.with_path(Some(SHACLPath::iri(property))));

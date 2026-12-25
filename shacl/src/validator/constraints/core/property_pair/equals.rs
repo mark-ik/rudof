@@ -27,13 +27,18 @@ impl<S: NeighsRDF + Debug> Validator<S> for Equals {
         for (focus, nodes) in value_nodes.iter() {
             let others = store.objects_for_shacl_path(focus, self.path())?;
             let focus = S::term_as_object(focus)?;
-            let missing = nodes.iter().filter(|node| !others.contains(node));
-            let added = others.iter().filter(|other| !nodes.contains(other));
-            let violations = missing
-                .map(|node| (node, format!("{node} is not a value of path {}", self.path())))
-                .chain(added.map(|other| (other, format!("Path {} also has the value {other}", self.path()))));
+            let missing = nodes.iter().map(|node| {
+                let message = || format!("{node} is not a value of path {}", self.path());
+                (node, (!others.contains(node)).then(message))
+            });
+            let added = others.iter().map(|other| {
+                let message = || format!("Path {} also has the value {other}", self.path());
+                (other, (!nodes.contains(other)).then(message))
+            });
             let mut conforms = true;
-            for (value, message) in violations {
+            for (value, message) in missing.chain(added) {
+                value_nodes.check_stop()?;
+                let Some(message) = message else { continue };
                 conforms = false;
                 outcome.push_violation(
                     ValidationResult::new(focus.clone(), component.clone(), shape.severity().clone())

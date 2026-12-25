@@ -61,6 +61,7 @@ impl Expression {
         for (fnode, nodes) in value_nodes.iter() {
             let fnode_obj = S::term_as_object(fnode)?;
             for node in nodes.iter() {
+                value_nodes.check_stop()?;
                 let node_obj = S::term_as_object(node)?;
                 // The focus node of the shape is the focus node, and the value node is bound
                 // to the scope variable `value`
