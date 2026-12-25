@@ -133,6 +133,23 @@ fn a_report_that_conforms_is_written_with_its_results() {
 }
 
 #[test]
+fn the_results_about_unique_languages_are_the_same_each_time() {
+    let graph = ":S a sh:NodeShape ; sh:targetNode :a ; sh:property [ sh:path :p ; sh:uniqueLang true ] .
+         :a :p \"one\"@en, \"two\"@en, \"three\"@en, \"four\"@en, \"eins\"@de, \"zwei\"@de .";
+    for report in reports(graph, &ShaclConfig::default()) {
+        let messages = report
+            .results()
+            .iter()
+            .map(|it| it.message().get(None).unwrap().clone());
+        let expected = [
+            r#"Unique lang failed for lang de with values: "eins"@de, "zwei"@de"#,
+            r#"Unique lang failed for lang en with values: "four"@en, "one"@en, "three"@en, "two"@en"#,
+        ];
+        assert_eq!(messages.collect::<Vec<_>>(), expected);
+    }
+}
+
+#[test]
 fn a_filter_shape_looks_at_the_node_and_not_at_the_focus_nodes_of_the_results() {
     // The result of the inner property shape is about :c, reached from :a
     let graph = ":S a sh:NodeShape ; sh:targetNode :s ;

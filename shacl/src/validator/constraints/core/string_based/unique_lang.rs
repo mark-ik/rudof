@@ -9,7 +9,7 @@ use crate::validator::report::{Evidence, ValidationOutcome, ValidationResult};
 use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::term::literal::{ConcreteLiteral, Literal};
 use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fmt::Debug;
 
 impl<S: NeighsRDF + Debug> Validator<S> for UniqueLang {
@@ -35,7 +35,7 @@ impl<S: NeighsRDF + Debug> Validator<S> for UniqueLang {
         // Collect langs
         for (fnode, nodes) in value_nodes.iter() {
             let fnode_obj = S::term_as_object(fnode)?;
-            let mut langs_map: HashMap<String, Vec<S::Term>> = HashMap::new();
+            let mut langs_map: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for node in nodes.iter() {
                 if let Ok(lit) = S::term_as_literal(node)
                     && let Some(lang) = lit.lang()
@@ -47,19 +47,18 @@ impl<S: NeighsRDF + Debug> Validator<S> for UniqueLang {
                         }) => format!("{lang}--{direction}"),
                         _ => lang.to_string(),
                     };
-                    langs_map.entry(lang).or_default().push(node.clone());
+                    langs_map.entry(lang).or_default().push(node.to_string());
                 }
             }
 
             let mut had_duplicate = false;
-            for (k, v) in langs_map {
+            for (k, mut v) in langs_map {
                 if v.len() > 1 {
                     // If there are multiple nodes with the same language, report a violation
                     had_duplicate = true;
-                    let msg = format!(
-                        "Unique lang failed for lang {k} with values: {}",
-                        v.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
-                    );
+                    // The value nodes come in no fixed order
+                    v.sort();
+                    let msg = format!("Unique lang failed for lang {k} with values: {}", v.join(", "));
                     let vr = ValidationResult::new(fnode_obj.clone(), component.clone(), shape.severity().clone())
                         .with_path(maybe_path.cloned())
                         .with_message(MessageMap::from(msg))
