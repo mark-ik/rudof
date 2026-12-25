@@ -21,9 +21,31 @@ pub struct LocatedParseError {
     pub column: usize,
     pub fragment: String,
     pub context: Vec<LocatedParseError>,
+    /// The place in the text, in bytes.
+    pub(crate) offset: usize,
 }
 
+/// The part of a line that an error shows, in characters before and after its place.
+const SHOWN: usize = 80;
+
 impl LocatedParseError {
+    /// Completes the column and the fragment with the text that the parser read. This takes as long as the line,
+    /// and the parser drops most of its errors, so it is only done for the ones that leave it.
+    pub(crate) fn locate(mut self, text: &str) -> Self {
+        let (before, after) = text.split_at(self.offset);
+        let before = before.rsplit('\n').next().unwrap_or_default();
+        self.column = before.chars().count() + 1;
+        if !after.is_empty() {
+            let after = after.split('\n').next().unwrap_or_default();
+            let start = before.char_indices().nth_back(SHOWN - 1).map_or(0, |(at, _)| at);
+            let end = after.char_indices().nth(SHOWN).map_or(after.len(), |(at, _)| at);
+            let line = format!("{}{}", &before[start..], &after[..end]);
+            self.fragment = format!("\"{line}\"\n{}^", "-".repeat(3 + self.column.min(SHOWN + 1)));
+        }
+        self.context = self.context.into_iter().map(|error| error.locate(text)).collect();
+        self
+    }
+
     /// Append another [`LocatedParseError`] as context to this error.
     pub(crate) fn append(&mut self, other: LocatedParseError) {
         self.context.push(other)

@@ -1,8 +1,8 @@
 use crate::compact::grammar::{keyword_no_case, token_tws_no_case};
 use crate::compact::grammar_structs::{Cardinality, NumericLength, NumericRange, Qualifier, SenseFlags, ShExStatement};
 use crate::compact::{
-    IRes, Span, grammar::map_error, grammar::tag_no_case_tws, grammar::token, grammar::token_tws, grammar::tws0,
-    shex_parser_error::ParseError as ShExParseError,
+    IRes, Span, grammar::map_error, grammar::nested, grammar::tag_no_case_tws, grammar::token, grammar::token_tws,
+    grammar::tws0, shex_parser_error::ParseError as ShExParseError,
 };
 use crate::iri_ref_or_wildcard::IriRefOrWildcard;
 use crate::string_or_wildcard::StringOrWildcard;
@@ -21,7 +21,7 @@ use nom::{
     combinator::{cut, map, map_res, opt, recognize},
     error::ErrorKind,
     error_position,
-    multi::{count, fold_many0, many0, many1},
+    multi::{count, fold_many0, many0, many1, separated_list1},
     sequence::{delimited, pair, preceded},
 };
 use nom_locate::LocatedSpan;
@@ -179,11 +179,12 @@ fn shape_or(i: Span<'_>) -> IRes<'_, ShapeExpr> {
 }
 
 fn make_shape_or(ses: Vec<ShapeExpr>) -> ShapeExpr {
-    if ses.len() == 1 {
-        ses[0].clone()
-    } else {
-        ShapeExpr::or(ses)
-    }
+    one_or(ses, ShapeExpr::or)
+}
+
+/// Joins what has more than one part.
+fn one_or<T>(mut parts: Vec<T>, join: impl FnOnce(Vec<T>) -> T) -> T {
+    if parts.len() == 1 { parts.remove(0) } else { join(parts) }
 }
 
 /// `[13] inlineShapeOr ::= inlineShapeAnd ("OR" inlineShapeAnd)*`
@@ -380,7 +381,7 @@ fn node_constraint_annotations_sem_acts(nc: NodeConstraint, i: Span<'_>) -> IRes
 }
 
 fn paren_shape_expr(i: Span<'_>) -> IRes<'_, ShapeExpr> {
-    let (i, (_, (), se, (), _)) = (char('('), tws0, shape_expression(), tws0, char(')')).parse(i)?;
+    let (i, (_, (), se, (), _)) = (char('('), tws0, nested(shape_expression()), tws0, char(')')).parse(i)?;
     Ok((i, se))
 }
 
@@ -628,7 +629,7 @@ fn shape_without_annotations(i: Span<'_>) -> IRes<'_, Shape> {
 }
 
 fn maybe_triple_expr<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, Option<TripleExpr>> {
-    move |i| alt((map(triple_expression(), Some), map(tws0, |()| None))).parse(i)
+    nested(|i| alt((map(triple_expression(), Some), map(tws0, |()| None))).parse(i))
 }
 
 fn annotations(i: Span<'_>) -> IRes<'_, Vec<Annotation>> {
@@ -688,69 +689,26 @@ fn triple_expression<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, TripleExpr> {
 }
 
 /// `[37] oneOfTripleExpr ::= groupTripleExpr | multiElementOneOf`
+/// `[38] multiElementOneOf ::= groupTripleExpr ('|' groupTripleExpr)+`
+///
+/// An alternative for each of the two would read the first group twice, and each level of nesting twice as often.
 fn one_of_triple_expr<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, TripleExpr> {
     map_error(
-        move |i| alt((multi_element_one_of(), group_triple_expr())).parse(i),
+        move |i| {
+            let (i, groups) = separated_list1(token_tws("|"), group_triple_expr).parse(i)?;
+            Ok((i, one_or(groups, TripleExpr::one_of)))
+        },
         || ShExParseError::OneOfTripleExpr,
     )
 }
 
-/// `[38] multiElementOneOf ::= groupTripleExpr ('|' groupTripleExpr)+`
-fn multi_element_one_of<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, TripleExpr> {
-    move |i| {
-        let (i, (te1, (), tes)) = (group_triple_expr(), tws0, rest_group_triple_expr).parse(i)?;
-        let mut rs = vec![te1];
-        for te in tes {
-            rs.push(te);
-        }
-        let te = TripleExpr::one_of(rs);
-        Ok((i, te))
-    }
-}
-
-/// From [38] rest_group_triple_expr = ('|' groupTripleExpr)+
-fn rest_group_triple_expr(i: Span<'_>) -> IRes<'_, Vec<TripleExpr>> {
-    let (i, vs) = many1((token_tws("|"), group_triple_expr())).parse(i)?;
-    let mut tes = Vec::new();
-    for v in vs {
-        let (_, te) = v;
-        tes.push(te);
-    }
-    Ok((i, tes))
-}
-
 /// `[40] groupTripleExpr ::= singleElementGroup | multiElementGroup`
-fn group_triple_expr<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, TripleExpr> {
-    move |i| alt((multi_element_group, single_element_group)).parse(i)
-}
-
 /// `[41] singleElementGroup ::= unaryTripleExpr ';'?`
-fn single_element_group(i: Span<'_>) -> IRes<'_, TripleExpr> {
-    let (i, (te, (), _)) = (unary_triple_expr(), tws0, opt(char(';'))).parse(i)?;
-    Ok((i, te))
-}
-
 /// `[42] multiElementGroup ::= unaryTripleExpr (';' unaryTripleExpr)+ ';'?`
-fn multi_element_group(i: Span<'_>) -> IRes<'_, TripleExpr> {
-    let (i, (te1, (), tes, (), _)) =
-        (unary_triple_expr(), tws0, rest_unary_triple_expr, tws0, opt(char(';'))).parse(i)?;
-    let mut rs = vec![te1];
-    for t in tes {
-        rs.push(t);
-    }
-    let te = TripleExpr::each_of(rs);
-    Ok((i, te))
-}
-
-/// From [42] rest_unary_triple_expr = (';' unaryTripleExpr)+
-fn rest_unary_triple_expr(i: Span<'_>) -> IRes<'_, Vec<TripleExpr>> {
-    let (i, vs) = many1((token_tws(";"), unary_triple_expr())).parse(i)?;
-    let mut tes = Vec::new();
-    for v in vs {
-        let (_, te) = v;
-        tes.push(te)
-    }
-    Ok((i, tes))
+fn group_triple_expr(i: Span<'_>) -> IRes<'_, TripleExpr> {
+    let parts = separated_list1(token_tws(";"), unary_triple_expr());
+    let (i, (parts, (), _)) = (parts, tws0, opt(char(';'))).parse(i)?;
+    Ok((i, one_or(parts, TripleExpr::each_of)))
 }
 
 /// `[43] unaryTripleExpr ::= ('$' tripleExprLabel)? (tripleConstraint | bracketedTripleExpr)`
@@ -791,7 +749,7 @@ fn bracketed_triple_expr<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, TripleExpr> {
         move |i| {
             let (i, (_, te, _, maybe_card, (), annotations, (), sem_acts)) = (
                 token_tws("("),
-                cut(triple_expression()),
+                cut(nested(triple_expression())),
                 cut(token_tws(")")),
                 cut(opt(cardinality())),
                 tws0,

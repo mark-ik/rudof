@@ -42,7 +42,7 @@ impl ShExParser<'_> {
     pub fn parse(src: &str, base: Option<IriS>, source_iri: &IriS) -> Result<Schema> {
         let mut schema = Schema::new(source_iri).with_base(base);
         let mut parser = ShExParser {
-            shex_statement_iterator: StatementIterator::new(Span::new(src))?,
+            shex_statement_iterator: StatementIterator::new(src)?,
         };
         // let mut shapes_counter = 0;
         for s in parser.shex_statement_iterator.by_ref() {
@@ -56,7 +56,7 @@ impl ShExParser<'_> {
                     schema.add_prefix(alias, &iri);
                 },
                 ShExStatement::StartDecl { shape_expr } => {
-                    let shape_expr = shape_expr.deref_iri(schema.base().as_ref(), schema.prefixmap().as_ref())?;
+                    let shape_expr = shape_expr.deref_iri(schema.base().as_ref(), schema.prefixes())?;
                     schema = schema.with_start(Some(shape_expr))
                 },
                 ShExStatement::ImportDecl { iri } => {
@@ -67,14 +67,14 @@ impl ShExParser<'_> {
                     shape_label,
                     shape_expr,
                 } => {
-                    let shape_label = shape_label.deref_iri(schema.base().as_ref(), schema.prefixmap().as_ref())?;
-                    let shape_expr = shape_expr.deref_iri(schema.base().as_ref(), schema.prefixmap().as_ref())?;
+                    let shape_label = shape_label.deref_iri(schema.base().as_ref(), schema.prefixes())?;
+                    let shape_expr = shape_expr.deref_iri(schema.base().as_ref(), schema.prefixes())?;
                     schema.add_shape(shape_label, shape_expr, is_abstract);
                 },
                 ShExStatement::StartActions { actions } => {
                     let actions = actions
                         .into_iter()
-                        .map(|action| action.deref_iri(schema.base().as_ref(), schema.prefixmap().as_ref()))
+                        .map(|action| action.deref_iri(schema.base().as_ref(), schema.prefixes()))
                         .collect::<std::result::Result<Vec<_>, _>>()?;
                     schema = schema.with_start_actions(Some(actions));
                 },
@@ -102,15 +102,17 @@ impl ShExParser<'_> {
 }
 
 struct StatementIterator<'a> {
+    text: &'a str,
     src: Span<'a>,
     done: bool,
 }
 
 impl StatementIterator<'_> {
-    pub fn new(src: Span<'_>) -> Result<StatementIterator<'_>> {
+    pub fn new(text: &str) -> Result<StatementIterator<'_>> {
+        let src = Span::new(text);
         match tws0(src) {
-            Ok((left, ())) => Ok(StatementIterator { src: left, done: false }),
-            Err(Err::Incomplete(_)) => Ok(StatementIterator { src, done: false }),
+            Ok((src, ())) => Ok(StatementIterator { text, src, done: false }),
+            Err(Err::Incomplete(_)) => Ok(StatementIterator { text, src, done: false }),
             Err(e) => Err(ParseError::Custom {
                 msg: format!("cannot start parsing. Error: {e}"),
             }),
@@ -141,7 +143,9 @@ impl<'a> Iterator for StatementIterator<'a> {
                 r = None;
             },
             Err(Err::Error(e) | Err::Failure(e)) => {
-                r = Some(Err(ParseError::NomError { err: Box::new(e) }));
+                r = Some(Err(ParseError::NomError {
+                    err: Box::new(e.locate(self.text)),
+                }));
                 self.done = true;
             },
         }

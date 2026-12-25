@@ -45,7 +45,7 @@ impl ShapeMapParser<'_> {
             query_shapemap = query_shapemap.with_shapes_prefixmap(pm)
         };
         let mut parser = ShapeMapParser {
-            shapemap_statement_iterator: ShapeMapStatementIterator::new(Span::new(src))?,
+            shapemap_statement_iterator: ShapeMapStatementIterator::new(src)?,
         };
         for ss in parser.shapemap_statement_iterator.by_ref() {
             let statements = ss?;
@@ -128,26 +128,28 @@ fn parse_whole<'a, T>(
     span: Span<'a>,
     parser: impl Parser<Span<'a>, Output = T, Error = LocatedParseError>,
 ) -> std::result::Result<T, Err<LocatedParseError>> {
-    let (rest, value) = delimited(tws0, parser, tws0).parse(span)?;
-    if rest.is_empty() {
-        Ok(value)
-    } else {
-        Err(Err::Error(
+    let result = match delimited(tws0, parser, tws0).parse(span) {
+        Ok((rest, value)) if rest.is_empty() => Ok(value),
+        Ok((rest, _)) => Err(Err::Error(
             ParseError::TrailingInput(rest.fragment().to_string()).at(rest),
-        ))
-    }
+        )),
+        Err(error) => Err(error),
+    };
+    result.map_err(|error| error.map(|error| error.locate(span.fragment())))
 }
 
 struct ShapeMapStatementIterator<'a> {
+    text: &'a str,
     src: Span<'a>,
     done: bool,
 }
 
 impl ShapeMapStatementIterator<'_> {
-    pub fn new(src: Span<'_>) -> Result<ShapeMapStatementIterator<'_>> {
+    pub fn new(text: &str) -> Result<ShapeMapStatementIterator<'_>> {
+        let src = Span::new(text);
         match tws0(src) {
-            Ok((left, ())) => Ok(ShapeMapStatementIterator { src: left, done: false }),
-            Err(Err::Incomplete(_)) => Ok(ShapeMapStatementIterator { src, done: false }),
+            Ok((src, ())) => Ok(ShapeMapStatementIterator { text, src, done: false }),
+            Err(Err::Incomplete(_)) => Ok(ShapeMapStatementIterator { text, src, done: false }),
             Err(e) => Err(ParseError::Custom {
                 msg: format!("cannot start parsing. Error: {e}"),
             }),
@@ -178,7 +180,9 @@ impl Iterator for ShapeMapStatementIterator<'_> {
                 r = None;
             },
             Err(Err::Error(e) | Err::Failure(e)) => {
-                r = Some(Err(ParseError::NomError { err: Box::new(e) }));
+                r = Some(Err(ParseError::NomError {
+                    err: Box::new(e.locate(self.text)),
+                }));
                 self.done = true;
             },
         }

@@ -15,6 +15,7 @@ pub mod shapemap;
 pub mod shex_format;
 pub mod shexpath;
 pub mod shexr;
+mod stack;
 
 use crate::ast::cond_kind::CondKind;
 use crate::ir::semantic_action_context::SemanticActionContext;

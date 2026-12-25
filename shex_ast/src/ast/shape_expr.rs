@@ -7,6 +7,7 @@ use std::str::FromStr;
 use super::serde_string_or_struct::SerializeStringOrStruct;
 use crate::Annotation;
 use crate::ast::serde_string_or_struct::*;
+use crate::stack::with_stack;
 use crate::{NodeConstraint, RefError, Shape, ShapeExprLabel};
 
 #[derive(Deserialize, Serialize, Debug, PartialEq, Clone)]
@@ -177,20 +178,14 @@ impl Default for ShapeExpr {
 
 impl DerefIri for ShapeExpr {
     fn deref_iri(self, base: Option<&IriS>, prefixmap: Option<&PrefixMap>) -> Result<Self, DerefError> {
-        match self {
+        with_stack(|| match self {
             ShapeExpr::External => Ok(ShapeExpr::External),
-            ShapeExpr::ShapeAnd { shape_exprs } => {
-                let shape_exprs = shape_exprs.deref_iri(base, prefixmap)?;
-                Ok(ShapeExpr::ShapeAnd {
-                    shape_exprs: shape_exprs.clone(),
-                })
-            },
-            ShapeExpr::ShapeOr { shape_exprs } => {
-                let shape_exprs = shape_exprs.deref_iri(base, prefixmap)?;
-                Ok(ShapeExpr::ShapeOr {
-                    shape_exprs: shape_exprs.clone(),
-                })
-            },
+            ShapeExpr::ShapeAnd { shape_exprs } => Ok(ShapeExpr::ShapeAnd {
+                shape_exprs: shape_exprs.deref_iri(base, prefixmap)?,
+            }),
+            ShapeExpr::ShapeOr { shape_exprs } => Ok(ShapeExpr::ShapeOr {
+                shape_exprs: shape_exprs.deref_iri(base, prefixmap)?,
+            }),
             ShapeExpr::ShapeNot { shape_expr } => Ok(ShapeExpr::ShapeNot {
                 shape_expr: shape_expr.deref_iri(base, prefixmap)?,
             }),
@@ -206,7 +201,7 @@ impl DerefIri for ShapeExpr {
                 let nc = nc.deref_iri(base, prefixmap)?;
                 Ok(ShapeExpr::NodeConstraint(nc))
             },
-        }
+        })
     }
 }
 

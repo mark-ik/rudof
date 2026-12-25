@@ -239,6 +239,9 @@ pub enum ParseError {
     #[error("Expected ShapeSpec: IRIREF, BNode or START")]
     ExpectedShapeSpec,
 
+    #[error("Parentheses and braces are nested more than {levels} levels deep")]
+    TooDeep { levels: usize },
+
     #[error("Expected ShEx statement")]
     ExpectedStatement,
 
@@ -256,31 +259,15 @@ pub enum ParseError {
 }
 
 impl ParseError {
-    /// Locate this error by adding a position.
-    pub fn at(self, position: Span<'_>) -> LocatedParseError {
-        // miri doesn't like nom_locate, cf. https://github.com/fflorent/nom_locate/issues/88
-        let column = if cfg!(not(miri)) {
-            position.naive_get_utf8_column()
-        } else {
-            0
-        };
-        let fragment = if position.is_empty() {
-            String::new()
-        } else {
-            let line = if cfg!(not(miri)) {
-                String::from_utf8(position.get_line_beginning().to_vec()).expect("input is valid UTF-8")
-            } else {
-                String::new()
-            };
-            format!("\"{line}\"\n{}^", "-".repeat(3 + column))
-        };
-
+    /// Locate this error by adding a position. [`LocatedParseError::locate`] completes it.
+    pub(crate) fn at(self, position: Span<'_>) -> LocatedParseError {
         LocatedParseError {
             source: Box::new(self),
             line: position.location_line(),
-            column,
-            fragment,
+            column: 0,
+            fragment: String::new(),
             context: Vec::new(),
+            offset: position.location_offset(),
         }
     }
 }

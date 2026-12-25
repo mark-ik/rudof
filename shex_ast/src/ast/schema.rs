@@ -1,4 +1,5 @@
 use crate::ast::{SchemaJsonError, serde_string_or_struct::*};
+use crate::stack::with_large_stack;
 use crate::{BNode, IriOrStr, ShapeExprLabel};
 use prefixmap::{IriRef, PrefixMap};
 use rudof_iri::error::IriSError;
@@ -215,15 +216,17 @@ impl Schema {
     /// example, `@context` at the start and at the end of the schema) takes
     /// the last value, as in most JSON parsers.
     pub fn from_json_str(json: &str) -> Result<Schema, serde_json::Error> {
-        serde_json::from_str::<Schema>(json).or_else(|error| {
-            if error.to_string().starts_with("duplicate field") {
-                // The labels are read from borrowed strings, so the value is
-                // written again (without the repeated keys) and read as a string
-                let value = serde_json::from_str::<serde_json::Value>(json)?;
-                serde_json::from_str::<Schema>(&value.to_string())
-            } else {
-                Err(error)
-            }
+        with_large_stack(|| {
+            serde_json::from_str::<Schema>(json).or_else(|error| {
+                if error.to_string().starts_with("duplicate field") {
+                    // The labels are read from borrowed strings, so the value is
+                    // written again (without the repeated keys) and read as a string
+                    let value = serde_json::from_str::<serde_json::Value>(json)?;
+                    serde_json::from_str::<Schema>(&value.to_string())
+                } else {
+                    Err(error)
+                }
+            })
         })
     }
 
@@ -240,6 +243,11 @@ impl Schema {
 
     pub fn prefixmap(&self) -> Option<PrefixMap> {
         self.prefixmap.clone()
+    }
+
+    /// The prefix map without a copy.
+    pub(crate) fn prefixes(&self) -> Option<&PrefixMap> {
+        self.prefixmap.as_ref()
     }
 
     pub fn start_actions(&self) -> Option<Vec<SemAct>> {

@@ -1,3 +1,4 @@
+use crate::stack::with_stack;
 use crate::{IRes, LocatedParseError, Span, shex_parser_error::ParseError as ShExParseError};
 use nom::{
     Err, Parser,
@@ -8,6 +9,7 @@ use nom::{
     multi::many0,
     sequence::{delimited, pair, terminated},
 };
+use std::cell::Cell;
 use std::fmt::Debug;
 
 // Create a [`Span`][nom_locate::LocatedSpan] over the input.
@@ -31,12 +33,53 @@ pub(crate) fn map_error<'a, T: 'a>(
                 err.append(context);
                 Err::Error(err)
             },
+            // Below what each level around it says, nobody would find the reason
+            Err::Failure(context) if matches!(*context.source, ShExParseError::TooDeep { .. }) => Err::Failure(context),
             Err::Failure(context) => {
                 let mut err = error().at(input);
                 err.append(context);
                 Err::Failure(err)
             },
         })
+    }
+}
+
+/// How deep the parentheses and braces of a schema can nest.
+pub(crate) const MAX_NESTING: usize = 64;
+
+thread_local! {
+    static NESTING: Cell<usize> = const { Cell::new(0) };
+}
+
+/// One level of [`NESTING`], until it is dropped.
+struct Level;
+
+impl Level {
+    fn enter() -> Option<Self> {
+        let depth = NESTING.get();
+        (depth < MAX_NESTING).then(|| {
+            NESTING.set(depth + 1);
+            Self
+        })
+    }
+}
+
+impl Drop for Level {
+    fn drop(&mut self) {
+        NESTING.set(NESTING.get() - 1);
+    }
+}
+
+/// A combinator for what is inside of parentheses or braces. The rules call each other for each level, so a text
+/// that someone else wrote could use up the stack.
+pub(crate) fn nested<'a, T>(
+    mut parser: impl Parser<Span<'a>, Output = T, Error = LocatedParseError>,
+) -> impl FnMut(Span<'a>) -> IRes<'a, T> {
+    move |input| {
+        let Some(_level) = Level::enter() else {
+            return Err(Err::Failure(ShExParseError::TooDeep { levels: MAX_NESTING }.at(input)));
+        };
+        with_stack(|| parser.parse(input))
     }
 }
 

@@ -104,62 +104,13 @@ impl Shape {
 
 impl DerefIri for Shape {
     fn deref_iri(self, base: Option<&IriS>, prefixmap: Option<&PrefixMap>) -> Result<Self, DerefError> {
-        let new_extra = match &self.extra {
-            None => None,
-            Some(es) => {
-                let mut ves = Vec::new();
-                for e in es {
-                    ves.push(e.clone().deref_iri(base, prefixmap)?);
-                }
-                Some(ves)
-            },
-        };
-        let new_expr = match &self.expression {
-            None => None,
-            Some(expr) => {
-                let ed = expr.clone().deref_iri(base, prefixmap)?;
-                Some(ed)
-            },
-        };
-        let new_anns = match &self.annotations {
-            None => None,
-            Some(anns) => {
-                let mut new_as = Vec::new();
-                for a in anns {
-                    new_as.push(a.clone().deref_iri(base, prefixmap)?);
-                }
-                Some(new_as)
-            },
-        };
-        let new_sem_acts = match &self.sem_acts {
-            None => None,
-            Some(sem_acts) => {
-                let mut new_sas = Vec::new();
-                for sa in sem_acts {
-                    new_sas.push(sa.clone().deref_iri(base, prefixmap)?);
-                }
-                Some(new_sas)
-            },
-        };
-        let new_extends = match &self.extends {
-            None => None,
-            Some(extends) => {
-                let mut new_extends = Vec::new();
-                for e in extends {
-                    new_extends.push(e.clone().deref_iri(base, prefixmap)?);
-                }
-                Some(new_extends)
-            },
-        };
-
-        let shape = Shape {
+        Ok(Shape {
             closed: self.closed,
-            extra: new_extra,
-            expression: new_expr,
-            sem_acts: new_sem_acts,
-            annotations: new_anns,
-            extends: new_extends,
-        };
-        Ok(shape)
+            extra: self.extra.deref_iri(base, prefixmap)?,
+            expression: self.expression.deref_iri(base, prefixmap)?,
+            annotations: self.annotations.deref_iri(base, prefixmap)?,
+            sem_acts: self.sem_acts.deref_iri(base, prefixmap)?,
+            extends: self.extends.deref_iri(base, prefixmap)?,
+        })
     }
 }

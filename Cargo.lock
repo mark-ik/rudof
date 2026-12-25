@@ -5318,6 +5318,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shape_path",
+ "stacker",
  "tabled",
  "thiserror 2.0.20",
  "toml",
