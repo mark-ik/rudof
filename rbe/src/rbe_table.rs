@@ -276,7 +276,8 @@ where
             candidates.push(pairs);
         }
 
-        if candidates.is_empty() || pairs_found == 0 {
+        // A value that every component refused makes the match fail, also if the expression needs none.
+        if candidates.is_empty() || (pairs_found == 0 && prefilter_failed.is_empty()) {
             /*tracing::trace!(
                 "No candidates for rbe: {}, candidates: {:?}, pairs_found: {pairs_found}",
                 self.rbe,
@@ -928,6 +929,23 @@ mod tests {
         let c = nullable.add_component('p', &is_x());
         nullable.with_rbe(RbeStruct::symbol(c, 0, Max::IntMax(1)));
         assert_eq!(nullable.violations_without_values().unwrap(), vec![]);
+    }
+
+    /// A value that every component refuses is no match, also if the expression needs no value.
+    #[test]
+    fn test_rbe_table_refused_value_of_optional_components() {
+        let mut rbe_table: Table = RbeTable::new();
+        let c1 = rbe_table.add_component('p', &is_x());
+        let c2 = rbe_table.add_component('p', &is_y());
+        let optional = |c| RbeStruct::symbol(c, 0, Max::IntMax(1));
+        rbe_table.with_rbe(RbeStruct::and(vec![optional(c1), optional(c2)]));
+
+        let mut iter = rbe_table.matches(vec![('p', 'z', ' ')]).unwrap();
+        assert_eq!(iter.next(), None);
+        assert_eq!(iter.failed_candidates().len(), 1);
+
+        let mut iter = rbe_table.matches(vec![('p', 'y', ' ')]).unwrap();
+        assert_eq!(iter.next(), Some(Ok(Pending::empty())));
     }
 
     #[test]
