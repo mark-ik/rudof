@@ -65,6 +65,19 @@ Oldest first. None has an upstream source.
 | 3cab6d7f | ShEx: the compiler takes a time that grows with the size of the schema, and ends for triple expressions that include themselves. Labels in inner shapes and inclusions in `start` work, and a reference with and without `NOT` counts as a negated one. A schema has at most 512 levels, and its inclusions add at most 2^18 parts. |
 | 2851140a | ShEx: `ResolveMethod::Given` has the schemas that others can import, so that no file and no server is asked. |
 | 0a28c589 | ShEx: one search checks a shape that extends others, by how many triples each constraint gets. It follows the definition in the draft, where the two ways before it gave other answers for what comes after an `AND`, for abstract shapes, for circles through a `NOT` and for `CLOSED`. A caller can stop a check (`ValidatorConfig::with_stop`) and can check one node without the texts of a report (`Engine::check`). |
+| 7b45f4f0 | ShEx: `MININCLUSIVE` and its siblings compare the numbers of every numeric datatype after promotion. A double that no decimal can hold was less than every number, and an `xsd:int` was no number. |
+| 08c44815 | ShEx and SHACL: a value of a value set, of `sh:hasValue` and of `sh:in` is the same RDF term. A literal of the data keeps its text. `"1"^^xsd:boolean` had become `true`. |
+| e7d2fb22 | Numbers have the lexical forms of XSD, with any number of digits. `inf`, `nan` and `1_000` were numbers, and one with more than 28 or 38 digits was ill-typed. |
+| e1d5041c | ShEx: `@~` stands for every language and `.` for every term, in all three syntaxes. |
+| 3555b7b9 | ShEx: a date, a time or a duration needs a lexical form of XSD, as in the example for `xsd:date` in the specification. SHACL asks for this only with `xsd:dateTime`. |
+| 569a9cf5 | ShExJ: a range of literals without its exclusions is an error. It ended the program. |
+| 712e24f8 | A caller that knows whether a node conforms to a ShEx shape can say so (`ValidatorConfig::with_verdicts`). |
+| fffde2ac | The compiled triple expression of a shape can be read (`RbeTable::expression`), and matched by how many values each set of constraints accepts (`RbeTable::fits`). |
+| 4ee9cfa1 | ShExC: an import can have a prefixed name, which ended the program, and starts from the `BASE` of its schema. |
+| e66a8f05 | ShEx: the semantic action of an inverse triple constraint sees the subject and the object of the triple. The two were exchanged. |
+| 17efca78 | ShExJ: a shape can have its label itself, as ShEx 2.1 writes it, and a schema needs no `@context`. |
+| 3dc852e2 | ShEx: the semantic actions of a shape run in the order of the schema. A check can have a registry of its own (`ValidatorConfig::with_semantic_actions`). |
+| 7a5b2da9 | ShEx: a shape can lead back to itself through two `NOT`s. The inner one was settled before the cycle was, so that other nodes got a wrong yes. |
 
 The rows from ca050284 to 7bdb923a close the gap to the SHACL 1.2 drafts, as they
 are in `w3c/data-shapes` at e79670af (November 2026).
@@ -77,6 +90,8 @@ Of the 19 schemas that ShEx forbids for their structure, two are accepted.
 `EXTENDS` and `ABSTRACT` are not in ShEx 2.1. The fork follows the draft at
 <https://shexspec.github.io/spec/>, and compares its answers with the definition
 there over random schemas (`shex_validation/tests/extends_by_definition.rs`).
+The suite says little about single values. `values_by_definition.rs` beside it has
+their rules, with about 330 values that keep to them or do not.
 
 ## Known limits
 
