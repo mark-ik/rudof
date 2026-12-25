@@ -14,7 +14,7 @@ use either::Either;
 use indexmap::IndexSet;
 use itertools::Itertools;
 // use prefixmap::PrefixMap;
-use rbe::{Component, MatchCond, RbeError};
+use rbe::{Component, MatchCond, Pending, RbeError};
 use rudof_iri::iri;
 use rudof_rdf::rdf_core::{
     NeighsRDF,
@@ -2344,6 +2344,9 @@ fn run_group_sem_acts(
     Ok(())
 }
 
+/// With more ways than this to give the values of a node to triple constraints, they aren't tried one by one.
+const MANY_WAYS: usize = 64;
+
 fn check_expr_neigh(
     expr: &Expr,
     neighs: &[(Pred, Node, SemanticActionContext)],
@@ -2358,7 +2361,37 @@ fn check_expr_neigh(
         expr,
         neighs.iter().map(|(p, o, _ctx)| format!("{p} {o}")).join(", ")
     );*/
+    let passed = |pending_values: &Pending<Pred, Node, ShapeLabelIdx>| {
+        pass(Reason::Shape {
+            node: node.clone(),
+            shape: Box::new(shape.clone()),
+            idx: *idx,
+            matched: Matched {
+                arcs: matched_arcs(neighs),
+                refs: pending_values.iter_vr().map(|(n, idx, _)| (n.clone(), *idx)).collect(),
+            },
+        })
+    };
     let mut result_iter = expr.matches(neighs.to_vec())?;
+    if result_iter.ways() > MANY_WAYS {
+        let found = expr.find_match(
+            neighs,
+            |value, idx| typing.contains(&(value.clone(), *idx)),
+            |matched| run_group_sem_acts(expr, matched, node, schema).is_ok(),
+            rudof_rdf::cancellation::is_cancelled,
+        );
+        if let Some(pending_values) = found {
+            return passed(&pending_values);
+        }
+        if rudof_rdf::cancellation::is_cancelled() {
+            return Err(ValidatorError::Cancelled {
+                node: Box::new(node.clone()),
+                idx: *idx,
+            });
+        }
+        // Nothing matches, and some of the ways are enough to say why
+        result_iter.stop_after(MANY_WAYS);
+    }
     let first_result = result_iter.next();
     if first_result.is_none() {
         /*debug!(
@@ -2439,17 +2472,7 @@ fn check_expr_neigh(
                     errors.push(ValidatorError::FailedPending { failed_pending })
                 } else {
                     match run_group_sem_acts(expr, result_iter.matched_components(), node, schema) {
-                        Ok(()) => {
-                            return pass(Reason::Shape {
-                                node: node.clone(),
-                                shape: Box::new(shape.clone()),
-                                idx: *idx,
-                                matched: Matched {
-                                    arcs: matched_arcs(neighs),
-                                    refs: pending_values.iter_vr().map(|(n, idx, _)| (n.clone(), *idx)).collect(),
-                                },
-                            });
-                        },
+                        Ok(()) => return passed(&pending_values),
                         Err(error) => errors.push(error),
                     }
                 }

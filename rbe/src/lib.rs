@@ -16,6 +16,7 @@ pub mod deriv_n;
 pub mod empty_iter;
 pub mod failures;
 pub mod feasibility;
+mod find_match;
 pub mod interval;
 pub mod keys;
 pub mod match_cond;

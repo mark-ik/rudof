@@ -44,6 +44,10 @@ impl SemanticActionExtension for Log {
 
 /// Whether `:x` with a `:p` and a `:q` conforms to the shape, and which actions ran.
 fn validate(shape: &str) -> (bool, Vec<String>) {
+    validate_over(":x :p 1 ; :q 2 .", shape)
+}
+
+fn validate_over(data: &str, shape: &str) -> (bool, Vec<String>) {
     let base = IriS::new_unchecked(BASE);
     let ast = ShExParser::parse(&format!("prefix : <{BASE}>\n:S {shape}"), None, &base).expect("parse schema");
     let log = Log::default();
@@ -59,7 +63,7 @@ fn validate(shape: &str) -> (bool, Vec<String>) {
             config.external_resolvers(),
         )
         .expect("compile to IR");
-    let data = format!("prefix : <{BASE}>\n:x :p 1 ; :q 2 .");
+    let data = format!("prefix : <{BASE}>\n{data}");
     let graph = OxigraphInMemory::from_str(&data, &RDFFormat::Turtle, None, &ReaderMode::Strict).expect("parse graph");
     let node = Node::parse(&format!("{BASE}x"), None).expect("parse focus");
     let label = ShapeLabel::iri(IriS::new_unchecked("http://a.example/S"));
@@ -129,5 +133,16 @@ mod tests {
             "{ ( :p . ; :q . ) %:log{no%} | ( :p . ; :q . ) %:log{yes%} }",
             &["x no", "x yes"],
         );
+    }
+
+    #[test]
+    fn a_match_among_many_ways_can_be_refused_too() {
+        // Each of the seven values fits all four constraints.
+        let validate = |second: &str| {
+            let shape = "{ ( :p . {3} ; :p . {4} ) %:log{no%} | ( :p . {2} ; :p . {5} ) %:log{SECOND%} }";
+            validate_over(":x :p 1, 2, 3, 4, 5, 6, 7 .", &shape.replace("SECOND", second))
+        };
+        assert_eq!(validate("yes"), (true, vec!["x no".to_owned(), "x yes".to_owned()]));
+        assert!(!validate("no").0);
     }
 }

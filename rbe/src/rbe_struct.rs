@@ -43,6 +43,15 @@ where
         self.rbe.match_bag_deriv(bag, open)
     }
 
+    /// Whether this expression accepts `bag`. [`Self::match_bag_interval`] says also why not.
+    pub fn accepts(&self, bag: &Bag<A>, open: bool) -> bool {
+        if self.has_repeats {
+            self.rbe.match_bag_deriv(bag, open).is_ok()
+        } else {
+            (open || self.extra_symbols(bag).is_empty()) && self.rbe.interval(bag).contains(1)
+        }
+    }
+
     pub fn match_bag_interval(&self, bag: &Bag<A>, open: bool) -> Result<(), DerivError<A>> {
         if self.has_repeats {
             self.rbe.match_bag_deriv(bag, open)
@@ -388,6 +397,16 @@ mod prop_tests {
                 "rbe={:?}  bag={:?}\n  deriv={:?}\n  interval={:?}",
                 rbe, bag, deriv, interval
             );
+        }
+
+        #[test]
+        fn accepts_what_the_interval_algorithm_accepts(
+            rbe in arb_rbe_struct(),
+            bag in arb_bag(),
+            open in any::<bool>(),
+        ) {
+            let interval = rbe.match_bag_interval(&bag, open);
+            prop_assert_eq!(rbe.accepts(&bag, open), interval.is_ok(), "rbe={:?}  bag={:?}", rbe, bag);
         }
 
         /// Same check with open matching (`open = true`).  In this branch `match_bag_interval`

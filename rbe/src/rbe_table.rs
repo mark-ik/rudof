@@ -36,17 +36,17 @@ where
     P: MatchKind<K, V, R, Ctx> + Clone + PartialEq + Eq + Hash + Debug + Serialize,
 {
     // A regular bag expression of components
-    rbe: RbeStruct<Component>,
+    pub(crate) rbe: RbeStruct<Component>,
 
     // Each key is associated with a set of components
-    key_components: IndexMap<K, IndexSet<Component>>,
+    pub(crate) key_components: IndexMap<K, IndexSet<Component>>,
 
     // TODO: Unify in a single table component_cond and component_key
-    component_cond: IndexMap<Component, MatchCond<K, V, R, Ctx, P>>,
+    pub(crate) component_cond: IndexMap<Component, MatchCond<K, V, R, Ctx, P>>,
     component_key: HashMap<Component, K>,
 
     // Indicates if the RBE is open or closed
-    open: bool,
+    pub(crate) open: bool,
 
     // Counter for the number of components
     component_counter: usize,
@@ -350,9 +350,10 @@ where
                     .map(|(i, c)| format!("[Candidate {i}: {}]", show_candidate(c)))
                     .join("\n")
             );*/
+            let ways = candidates.iter().map(Vec::len).fold(1, usize::saturating_mul);
             let mp = candidates.into_iter().multi_cartesian_product();
             Ok(MatchTableIter::NonEmpty(IterCartesianProduct {
-                is_first: true,
+                ways,
                 state: mp,
                 rbe: self.rbe.clone(),
                 open: self.open,
@@ -544,6 +545,21 @@ where
         }
     }
 
+    /// How many ways to give the values to components are left to try.
+    pub fn ways(&self) -> usize {
+        match self {
+            MatchTableIter::Empty(_) => 0,
+            MatchTableIter::NonEmpty(cp) => cp.ways,
+        }
+    }
+
+    /// Ends the iteration after `ways` more ways, for a caller that knows that nothing matches.
+    pub fn stop_after(&mut self, ways: usize) {
+        if let MatchTableIter::NonEmpty(cp) = self {
+            cp.ways = cp.ways.min(ways);
+        }
+    }
+
     /// The components that the last match gave its values to, one for each value.
     pub fn matched_components(&self) -> &[Component] {
         match self {
@@ -564,7 +580,8 @@ where
     Ctx: Context,
     P: MatchKind<K, V, R, Ctx> + Clone + PartialEq + Eq + Hash + Debug + Serialize,
 {
-    is_first: bool,
+    // Those that are left
+    ways: usize,
     state: IterState<K, V, R, Ctx, P>,
     rbe: RbeStruct<Component>,
     open: bool,
@@ -607,60 +624,48 @@ where
     type Item = Result<Pending<K, V, R>, RbeError<K, V, R, Ctx, P>>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let next_state = self.state.next();
-        match next_state {
-            None => {
-                if self.is_first {
-                    //trace!("Should be internal error? No more candidates");
-                    //trace!("RBE: {}", self.rbe);
-                    None
-                } else {
-                    //trace!("No more candidates");
-                    None
-                }
-            },
-            Some(vs) => {
-                let candidate: Vec<(K, V)> = vs.iter().map(|(k, v, _, _, _)| (k.clone(), v.clone())).collect();
-                let mut pending: Pending<K, V, R> = Pending::empty();
-                for (k, v, ctx, component, cond) in &vs {
-                    match cond.matches(v, ctx) {
-                        Ok(mut new_pending) => {
-                            /*tracing::trace!(
-                                "Condition {} matches value {}, pending: {} for key {}",
-                                cond,
-                                v,
-                                pending,
-                                k
-                            );*/
-                            new_pending.annotate_key(k);
-                            pending.merge(new_pending);
-                        },
-                        Err(err) => {
-                            //tracing::trace!("Failed condition: {cond} with value: {v} and key {k}, error: {err}");
-                            self.failed
-                                .push((candidate, k.clone(), v.clone(), Some(*component), err.clone()));
-                            return Some(Err(err));
-                        },
-                    }
-                }
-                let components: Vec<_> = vs.into_iter().map(|(_, _, _, c, _)| c).collect();
-                let bag = Bag::from_iter(components.iter().copied());
-                match self.rbe.match_bag_interval(&bag, self.open) {
-                    Ok(()) => {
-                        self.matched = components;
-                        //tracing::trace!("### Rbe {} matches bag {}", self.rbe, bag);
-                        self.is_first = false;
-                        Some(Ok(pending))
+        while self.ways > 0 {
+            self.ways -= 1;
+            let vs = self.state.next()?;
+            let candidate: Vec<(K, V)> = vs.iter().map(|(k, v, _, _, _)| (k.clone(), v.clone())).collect();
+            let mut pending: Pending<K, V, R> = Pending::empty();
+            for (k, v, ctx, component, cond) in &vs {
+                match cond.matches(v, ctx) {
+                    Ok(mut new_pending) => {
+                        /*tracing::trace!(
+                            "Condition {} matches value {}, pending: {} for key {}",
+                            cond,
+                            v,
+                            pending,
+                            k
+                        );*/
+                        new_pending.annotate_key(k);
+                        pending.merge(new_pending);
                     },
                     Err(err) => {
-                        //tracing::trace!("### Rbe {} does not match bag {}, error: {err}", self.rbe, bag);
-                        //trace!("### Skipped error: {err}!\n");
-                        self.failed_cardinality.push((candidate, err));
-                        self.next()
+                        //tracing::trace!("Failed condition: {cond} with value: {v} and key {k}, error: {err}");
+                        self.failed
+                            .push((candidate, k.clone(), v.clone(), Some(*component), err.clone()));
+                        return Some(Err(err));
                     },
                 }
-            },
+            }
+            let components: Vec<_> = vs.into_iter().map(|(_, _, _, c, _)| c).collect();
+            let bag = Bag::from_iter(components.iter().copied());
+            match self.rbe.match_bag_interval(&bag, self.open) {
+                Ok(()) => {
+                    //tracing::trace!("### Rbe {} matches bag {}", self.rbe, bag);
+                    self.matched = components;
+                    return Some(Ok(pending));
+                },
+                Err(err) => {
+                    //tracing::trace!("### Rbe {} does not match bag {}, error: {err}", self.rbe, bag);
+                    //trace!("### Skipped error: {err}!\n");
+                    self.failed_cardinality.push((candidate, err));
+                },
+            }
         }
+        None
     }
 }
 
@@ -711,7 +716,7 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::{Max, SingleCond};
     use serde::Deserialize;
 
@@ -722,7 +727,7 @@ mod tests {
     impl Ref for char {}
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-    enum TestKind {
+    pub(crate) enum TestKind {
         Equals(char),
         Ref(char),
     }
@@ -752,22 +757,22 @@ mod tests {
         }
     }
 
-    type Cond = MatchCond<char, char, char, char, TestKind>;
-    type Table = RbeTable<char, char, char, char, TestKind>;
+    pub(crate) type Cond = MatchCond<char, char, char, char, TestKind>;
+    pub(crate) type Table = RbeTable<char, char, char, char, TestKind>;
 
     fn is_a() -> Cond {
         MatchCond::single(SingleCond::new().with_name("is_a").with_kind(TestKind::Equals('a')))
     }
 
-    fn is_x() -> Cond {
+    pub(crate) fn is_x() -> Cond {
         MatchCond::single(SingleCond::new().with_name("is_x").with_kind(TestKind::Equals('x')))
     }
 
-    fn is_y() -> Cond {
+    pub(crate) fn is_y() -> Cond {
         MatchCond::single(SingleCond::new().with_name("is_y").with_kind(TestKind::Equals('y')))
     }
 
-    fn ref_(name: &str, token: char) -> Cond {
+    pub(crate) fn ref_(name: &str, token: char) -> Cond {
         MatchCond::single(SingleCond::new().with_name(name).with_kind(TestKind::Ref(token)))
     }
 
@@ -1038,6 +1043,26 @@ mod tests {
         );
 
         assert_eq!(conditions(&[]), [ref_("whole", '0')]);
+    }
+
+    /// 2^15 ways that all have numbers that don't fit.
+    #[test]
+    fn test_rbe_table_ways_without_a_match() {
+        let mut rbe_table: Table = RbeTable::new();
+        let c1 = rbe_table.add_component('p', &is_x());
+        let c2 = rbe_table.add_component('p', &is_x());
+        let one = |c| RbeStruct::symbol(c, 1, Max::IntMax(1));
+        rbe_table.with_rbe(RbeStruct::and(vec![one(c1), one(c2)]));
+
+        let mut iter = rbe_table.matches(vec![('p', 'x', ' '); 15]).unwrap();
+        assert_eq!(iter.ways(), 1 << 15);
+        assert_eq!(iter.next(), None);
+        assert_eq!(iter.failed_cardinality().len(), 1 << 15);
+
+        let mut iter = rbe_table.matches(vec![('p', 'x', ' '); 100]).unwrap();
+        iter.stop_after(5);
+        assert_eq!(iter.next(), None);
+        assert_eq!(iter.failed_cardinality().len(), 5);
     }
 
     #[test]
