@@ -3106,7 +3106,7 @@ dependencies = [
 [[package]]
 name = "oxigraph"
 version = "0.5.14"
-source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#a1a44768d5c3dfe080e85ed5bf153fb0bfbcaea9"
+source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#3dee8937ca94ea3a0c5a5b853d8766b82f092ec0"
 dependencies = [
  "dashmap",
  "getrandom 0.4.3",
@@ -3147,7 +3147,7 @@ dependencies = [
 [[package]]
 name = "oxjsonld"
 version = "0.2.8"
-source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#a1a44768d5c3dfe080e85ed5bf153fb0bfbcaea9"
+source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#3dee8937ca94ea3a0c5a5b853d8766b82f092ec0"
 dependencies = [
  "json-event-parser",
  "oxiri",
@@ -3159,7 +3159,7 @@ dependencies = [
 [[package]]
 name = "oxrdf"
 version = "0.3.6"
-source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#a1a44768d5c3dfe080e85ed5bf153fb0bfbcaea9"
+source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#3dee8937ca94ea3a0c5a5b853d8766b82f092ec0"
 dependencies = [
  "hex",
  "oxilangtag",
@@ -3173,7 +3173,7 @@ dependencies = [
 [[package]]
 name = "oxrdfio"
 version = "0.2.8"
-source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#a1a44768d5c3dfe080e85ed5bf153fb0bfbcaea9"
+source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#3dee8937ca94ea3a0c5a5b853d8766b82f092ec0"
 dependencies = [
  "oxjsonld",
  "oxrdf",
@@ -3185,7 +3185,7 @@ dependencies = [
 [[package]]
 name = "oxrdfxml"
 version = "0.2.6"
-source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#a1a44768d5c3dfe080e85ed5bf153fb0bfbcaea9"
+source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#3dee8937ca94ea3a0c5a5b853d8766b82f092ec0"
 dependencies = [
  "oxilangtag",
  "oxiri",
@@ -3197,7 +3197,7 @@ dependencies = [
 [[package]]
 name = "oxsdatatypes"
 version = "0.2.5"
-source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#a1a44768d5c3dfe080e85ed5bf153fb0bfbcaea9"
+source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#3dee8937ca94ea3a0c5a5b853d8766b82f092ec0"
 dependencies = [
  "js-sys",
  "thiserror 2.0.20",
@@ -3206,7 +3206,7 @@ dependencies = [
 [[package]]
 name = "oxttl"
 version = "0.2.6"
-source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#a1a44768d5c3dfe080e85ed5bf153fb0bfbcaea9"
+source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#3dee8937ca94ea3a0c5a5b853d8766b82f092ec0"
 dependencies = [
  "memchr",
  "oxilangtag",
@@ -5469,7 +5469,7 @@ dependencies = [
 [[package]]
 name = "sparesults"
 version = "0.3.6"
-source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#a1a44768d5c3dfe080e85ed5bf153fb0bfbcaea9"
+source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#3dee8937ca94ea3a0c5a5b853d8766b82f092ec0"
 dependencies = [
  "json-event-parser",
  "memchr",
@@ -5481,7 +5481,7 @@ dependencies = [
 [[package]]
 name = "spareval"
 version = "0.2.10"
-source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#a1a44768d5c3dfe080e85ed5bf153fb0bfbcaea9"
+source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#3dee8937ca94ea3a0c5a5b853d8766b82f092ec0"
 dependencies = [
  "hex",
  "json-event-parser",
@@ -5503,7 +5503,7 @@ dependencies = [
 [[package]]
 name = "spargebra"
 version = "0.4.9"
-source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#a1a44768d5c3dfe080e85ed5bf153fb0bfbcaea9"
+source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#3dee8937ca94ea3a0c5a5b853d8766b82f092ec0"
 dependencies = [
  "oxilangtag",
  "oxiri",
@@ -5516,7 +5516,7 @@ dependencies = [
 [[package]]
 name = "sparopt"
 version = "0.3.10"
-source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#a1a44768d5c3dfe080e85ed5bf153fb0bfbcaea9"
+source = "git+https://github.com/mark-ik/oxigraph?branch=mark-ik%2F0.5#3dee8937ca94ea3a0c5a5b853d8766b82f092ec0"
 dependencies = [
  "oxrdf",
  "rand 0.10.2",

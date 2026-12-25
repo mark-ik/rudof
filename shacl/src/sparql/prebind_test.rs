@@ -126,7 +126,7 @@ fn the_variable_that_names_a_blank_node_stays_hidden() {
         panic!("{text}");
     };
     let names: Vec<_> = variables.iter().map(Variable::as_str).collect();
-    assert_eq!(names, ["__rudof_shacl_match_0", "this"]);
+    assert_eq!(names, ["this", "__rudof_shacl_match_0"]);
     assert_eq!(text.matches("?__rudof_shacl_match_1").count(), 3, "{text}");
     assert_eq!(text.matches("?__rudof_shacl_match_2").count(), 1, "{text}");
 }
