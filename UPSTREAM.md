@@ -59,6 +59,12 @@ Oldest first. None has an upstream source.
 | 0ee59d05 | The results of `sh:uniqueLang` have the same messages and the same order in each run. |
 | a58d1e67 | ShEx: with more than 64 ways to give the values of a node to the triple constraints, the matcher goes through how many values each constraint gets. It used to try every way, with one more call on the stack for each value. |
 | 886a8cd8 | The unit tests of `shacl` and its W3C suite pass on Windows. |
+| 5694f13e | ShEx: a group with a cardinality that is part of another repeated group matches the values of several matches of the outer one. |
+| b49bbc45 | ShExC: decimal numbers such as `0.05`, counts out of range, names that end with a dot or have an escaped sign, and inner shapes that extend others are read as they are written. A count of two or more is written as `{2,*}`. |
+| a4b73e47 | ShExC: reading takes a time that grows with the length of the text, where each level of nesting took four times as long and an error went through its whole line. More than 64 levels are an error. |
+| 3cab6d7f | ShEx: the compiler takes a time that grows with the size of the schema, and ends for triple expressions that include themselves. Labels in inner shapes and inclusions in `start` work, and a reference with and without `NOT` counts as a negated one. A schema has at most 512 levels, and its inclusions add at most 2^18 parts. |
+| 2851140a | ShEx: `ResolveMethod::Given` has the schemas that others can import, so that no file and no server is asked. |
+| 0a28c589 | ShEx: one search checks a shape that extends others, by how many triples each constraint gets. It follows the definition in the draft, where the two ways before it gave other answers for what comes after an `AND`, for abstract shapes, for circles through a `NOT` and for `CLOSED`. A caller can stop a check (`ValidatorConfig::with_stop`) and can check one node without the texts of a report (`Engine::check`). |
 
 The rows from ca050284 to 7bdb923a close the gap to the SHACL 1.2 drafts, as they
 are in `w3c/data-shapes` at e79670af (November 2026).
@@ -68,6 +74,9 @@ are in `w3c/data-shapes` at e79670af (November 2026).
 The rows about ShEx follow its own suite, `shexSpec/shexTest` at 1d011178. All
 1,309 validation tests, all 484 schemas and all 105 tests of wrong syntax pass.
 Of the 19 schemas that ShEx forbids for their structure, two are accepted.
+`EXTENDS` and `ABSTRACT` are not in ShEx 2.1. The fork follows the draft at
+<https://shexspec.github.io/spec/>, and compares its answers with the definition
+there over random schemas (`shex_validation/tests/extends_by_definition.rs`).
 
 ## Known limits
 
@@ -87,7 +96,11 @@ Of the 19 schemas that ShEx forbids for their structure, two are accepted.
 - The ShEx suite's `1focusRefANDSelfdot` and `Cycle2Extra` are accepted, as upstream
   decided: a shape that refers to itself without a triple constraint in between, and
   one that does so through a predicate in its `EXTRA`.
-- `EXTENDS` tries every way to divide the values of a node among the extended shapes.
+- A shape can extend others in at most 1,024 ways, counted over the choices that each
+  `OR` among them leaves.
+- A shape that extends a declaration in which only a branch of an `OR` extends another
+  shape does not count as below that shape. The draft does not allow `EXTENDS` there,
+  and the suite's `extends-abstract-or` has it.
 - A group that repeats and has three or more triple constraints for the same values,
   such as `( :p . {2} ; :p . {3} ; :p . {4} )*`, takes a number of steps that grows
   with the square of the number of values.
