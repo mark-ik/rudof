@@ -1,6 +1,6 @@
 //! The order of literals by their values, which SHACL takes from the `<` operator of SPARQL.
 
-use super::literal::check_literal_datatype;
+use super::literal::{check_literal_datatype, is_long_number};
 use super::{ConcreteLiteral, NumericLiteral};
 use crate::rdf_core::vocabs::XsdVocab;
 use oxsdatatypes::{
@@ -58,11 +58,18 @@ impl ConcreteLiteral {
         let Self::DatatypeLiteral { lexical_form, datatype } = self else {
             return Some(Cow::Borrowed(self));
         };
-        let typed = match datatype.get_iri().ok()?.as_str() {
+        let datatype_iri = datatype.get_iri().ok()?.as_str();
+        let typed = match datatype_iri {
             XsdVocab::XSD_INT => Self::integer(Self::parse_int(lexical_form).ok()?.into()),
             XsdVocab::XSD_DATE_TIME_STAMP => Self::datetime(Self::parse_datetime(lexical_form).ok()?),
             XsdVocab::XSD_STRING => Self::str(lexical_form),
-            _ => check_literal_datatype(lexical_form, datatype).ok()?,
+            _ => match check_literal_datatype(lexical_form, datatype).ok()? {
+                // Not exact, but near enough to compare it with a number that a variant holds
+                Self::DatatypeLiteral { .. } if is_long_number(lexical_form, datatype_iri) => {
+                    Self::double(lexical_form.parse().ok()?)
+                },
+                typed => typed,
+            },
         };
         Some(Cow::Owned(typed))
     }

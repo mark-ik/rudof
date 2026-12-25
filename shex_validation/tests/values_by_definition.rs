@@ -218,9 +218,170 @@ mod tests {
                 &with(&["1234", "-1234", "12.34", "\"1234\"^^xsd:int", "\"1234\"^^xsd:short"]),
             ),
             (
+                "TOTALDIGITS 43",
+                &[
+                    "1000000000000000000000000000000000000000000",
+                    "123.1234567890123456789012345678901234567891",
+                ],
+                &[
+                    "10000000000000000000000000000000000000000000",
+                    "1234.1234567890123456789012345678901234567891",
+                ],
+            ),
+            (
                 "FRACTIONDIGITS 1",
                 &["5", "5.1", "-5.1", "5.10", "5.000", "\"5\"^^xsd:int", "\"5\"^^xsd:long"],
                 &with(&["5.12", "-0.01"]),
+            ),
+        ]);
+    }
+
+    // "an XML schema string with a value of the lexical form of n can be cast to the target type"
+    #[test]
+    fn a_datatype_is_the_datatype_with_a_right_text() {
+        check(&[
+            (
+                "xsd:integer",
+                &[
+                    "1",
+                    "-1",
+                    "+1",
+                    "001",
+                    "\"1000000000000000000000000000000000000000000\"^^xsd:integer",
+                ],
+                &[
+                    "1.0",
+                    "1e0",
+                    "\"1\"",
+                    "\"1\"^^xsd:int",
+                    "\"1\"^^xsd:decimal",
+                    "\"a\"^^xsd:integer",
+                    "\"1.0\"^^xsd:integer",
+                    "\"\"^^xsd:integer",
+                    "\"1_000\"^^xsd:integer",
+                    "\"+-1\"^^xsd:integer",
+                    ":a",
+                    "_:a",
+                ],
+            ),
+            (
+                "xsd:decimal",
+                &[
+                    "1.0",
+                    "\"1\"^^xsd:decimal",
+                    "\".5\"^^xsd:decimal",
+                    "\"5.\"^^xsd:decimal",
+                    "\"-0.0\"^^xsd:decimal",
+                    "\"+1.5\"^^xsd:decimal",
+                    "\"0.1234567890123456789012345678901234567890\"^^xsd:decimal",
+                    "\"1234567890123456789012345678901234567890.5\"^^xsd:decimal",
+                ],
+                &[
+                    "1",
+                    "1e0",
+                    "\"1e0\"^^xsd:decimal",
+                    "\"1_000\"^^xsd:decimal",
+                    "\".\"^^xsd:decimal",
+                    "\"\"^^xsd:decimal",
+                    "\"+-1\"^^xsd:decimal",
+                    "\"1.1.1\"^^xsd:decimal",
+                    "\"INF\"^^xsd:decimal",
+                ],
+            ),
+            (
+                "xsd:double",
+                &[
+                    "1e0",
+                    "\"1\"^^xsd:double",
+                    "\"1.\"^^xsd:double",
+                    "\".5E-3\"^^xsd:double",
+                    "\"INF\"^^xsd:double",
+                    "\"-INF\"^^xsd:double",
+                    "\"NaN\"^^xsd:double",
+                    "\"1e400\"^^xsd:double",
+                ],
+                &[
+                    "1",
+                    "\"1\"^^xsd:float",
+                    "\"inf\"^^xsd:double",
+                    "\"-inf\"^^xsd:double",
+                    "\"infinity\"^^xsd:double",
+                    "\"nan\"^^xsd:double",
+                    "\"-NaN\"^^xsd:double",
+                    "\"1e\"^^xsd:double",
+                    "\".\"^^xsd:double",
+                    "\"e1\"^^xsd:double",
+                    "\"\"^^xsd:double",
+                    "\"1_0\"^^xsd:double",
+                ],
+            ),
+            (
+                "xsd:float",
+                &[
+                    "\"1\"^^xsd:float",
+                    "\"INF\"^^xsd:float",
+                    "\"NaN\"^^xsd:float",
+                    "\"1e39\"^^xsd:float",
+                ],
+                &[
+                    "1e0",
+                    "\"inf\"^^xsd:float",
+                    "\"Infinity\"^^xsd:float",
+                    "\"nan\"^^xsd:float",
+                    "\"a\"^^xsd:float",
+                ],
+            ),
+            (
+                "xsd:boolean",
+                &["true", "false", "\"1\"^^xsd:boolean", "\"0\"^^xsd:boolean"],
+                &["\"TRUE\"^^xsd:boolean", "\"\"^^xsd:boolean", "\"true\"", "1"],
+            ),
+            (
+                "xsd:string",
+                &["\"a\"", "\"\"", "\"a\"^^xsd:string"],
+                &["\"a\"@en", "1", ":a", "\"a\"^^:string"],
+            ),
+            ("rdf:langString", &["\"a\"@en"], &["\"a\"", ":a"]),
+            (
+                "xsd:dateTime",
+                &[
+                    "\"2016-07-08T01:23:45Z\"^^xsd:dateTime",
+                    "\"2016-07-08T01:23:45\"^^xsd:dateTime",
+                    "\"2016-07-08T01:23:45.678+02:00\"^^xsd:dateTime",
+                    "\"2016-02-29T24:00:00\"^^xsd:dateTime",
+                ],
+                &[
+                    "\"2016-07-08\"^^xsd:dateTime",
+                    "\"2015-02-29T00:00:00\"^^xsd:dateTime",
+                    "\"2016-13-01T00:00:00\"^^xsd:dateTime",
+                    "\"2016-07-08T25:00:00\"^^xsd:dateTime",
+                    "\"2016-07-08T01:23\"^^xsd:dateTime",
+                    "\"2016-07-08\"^^xsd:date",
+                ],
+            ),
+            (
+                "xsd:int",
+                &["\"1\"^^xsd:int", "\"-2147483648\"^^xsd:int"],
+                &["1", "\"2147483648\"^^xsd:int", "\"a\"^^xsd:int"],
+            ),
+            (
+                "xsd:nonNegativeInteger",
+                &[
+                    "\"0\"^^xsd:nonNegativeInteger",
+                    "\"-0\"^^xsd:nonNegativeInteger",
+                    "\"+1\"^^xsd:nonNegativeInteger",
+                ],
+                &["\"-1\"^^xsd:nonNegativeInteger", "1"],
+            ),
+            (
+                "xsd:unsignedByte",
+                &["\"0\"^^xsd:unsignedByte", "\"255\"^^xsd:unsignedByte"],
+                &["\"256\"^^xsd:unsignedByte", "\"-1\"^^xsd:unsignedByte"],
+            ),
+            (
+                ":mine",
+                &["\"anything\"^^:mine", "\"\"^^:mine"],
+                &["\"anything\"", ":mine"],
             ),
         ]);
     }

@@ -904,8 +904,7 @@ impl ConcreteLiteral {
     ///
     /// Returns an error if the string cannot be parsed as a `f64`.
     pub fn parse_double(s: &str) -> Result<f64, String> {
-        // XSD double lexical space does not include "+INF"; only "INF", "-INF", "NaN"
-        if s.eq_ignore_ascii_case("+INF") || s.eq_ignore_ascii_case("+infinity") {
+        if !is_floating_point(s) {
             return Err(format!("{s} is not a valid xsd:double lexical form"));
         }
         s.parse::<f64>()
@@ -923,16 +922,14 @@ impl ConcreteLiteral {
 
     /// Parses a decimal from its string representation using `rust_decimal::Decimal`.
     ///
-    /// Explicitly rejects scientific notation (e.g. `1E0`) because the XSD
-    /// `decimal` lexical space forbids it — only `[+-]?[0-9]*(\.[0-9]+)?` is
-    /// valid. Some versions of `rust_decimal` accept E-notation, which would
-    /// silently produce the wrong datatype.
+    /// Rejects what `rust_decimal` also reads, but is not in the lexical space of
+    /// `xsd:decimal`: scientific notation (e.g. `1E0`) and groups of digits (`1_000`).
     ///
     /// # Errors
     ///
     /// Returns an error if the string cannot be parsed as a `Decimal`.
     pub fn parse_decimal(s: &str) -> Result<Decimal, String> {
-        if s.contains('e') || s.contains('E') {
+        if s.contains(|c: char| !matches!(c, '0'..='9' | '+' | '-' | '.')) {
             return Err("Invalid decimal: unknown character".to_owned());
         }
         s.parse::<Decimal>()
@@ -945,8 +942,7 @@ impl ConcreteLiteral {
     ///
     /// Returns an error if the string cannot be parsed as a float.
     pub fn parse_float(s: &str) -> Result<f32, String> {
-        // XSD float lexical space does not include "+INF"; only "INF", "-INF", "NaN"
-        if s.eq_ignore_ascii_case("+INF") || s.eq_ignore_ascii_case("+infinity") {
+        if !is_floating_point(s) {
             return Err(format!("{s} is not a valid xsd:float lexical form"));
         }
         s.parse::<f32>()
@@ -1380,6 +1376,28 @@ pub(super) fn check_literal_datatype(lexical_form: &str, datatype: &IriRef) -> R
     })
 }
 
+/// Whether the characters can be those of an `xsd:double` or `xsd:float`. Rust also reads `inf`, `infinity` and `nan`.
+fn is_floating_point(s: &str) -> bool {
+    let usual = |c| matches!(c, '0'..='9' | '+' | '-' | '.' | 'e' | 'E');
+    matches!(s, "INF" | "-INF" | "NaN") || s.chars().all(usual)
+}
+
+/// Whether this is a number of one of the datatypes that XSD does not limit, with more digits than a variant can hold.
+pub(super) fn is_long_number(lexical_form: &str, datatype: &str) -> bool {
+    let (sign, digits) = lexical_form.split_at(usize::from(lexical_form.starts_with(['+', '-'])));
+    let has_sign = match datatype {
+        XsdVocab::XSD_INTEGER | XsdVocab::XSD_DECIMAL => true,
+        XsdVocab::XSD_NON_NEGATIVE_INTEGER | XsdVocab::XSD_POSITIVE_INTEGER => sign != "-",
+        XsdVocab::XSD_NON_POSITIVE_INTEGER | XsdVocab::XSD_NEGATIVE_INTEGER => sign == "-",
+        _ => false,
+    };
+    let points = usize::from(datatype == XsdVocab::XSD_DECIMAL);
+    has_sign
+        && digits.len() > 28
+        && digits.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        && digits.matches('.').count() <= points
+}
+
 /// Validates a lexical form against a specified datatype using a parser and constructor.
 ///
 /// # Parameters
@@ -1394,11 +1412,20 @@ where
 {
     match parser(lexical_form) {
         Ok(value) => constructor(value),
-        Err(err) => ConcreteLiteral::WrongDatatypeLiteral {
-            lexical_form: lexical_form.to_owned(),
-            datatype: datatype.clone(),
-            error: err.to_string(),
-        },
+        Err(err) => without_value(lexical_form, datatype, err),
+    }
+}
+
+/// A literal that has no value of its datatype, or one that no variant can hold.
+fn without_value(lexical_form: &str, datatype: &IriRef, error: String) -> ConcreteLiteral {
+    let is_long = |iri: &IriS| is_long_number(lexical_form, iri.as_str());
+    if datatype.get_iri().is_ok_and(is_long) {
+        return ConcreteLiteral::lit_datatype(lexical_form, datatype);
+    }
+    ConcreteLiteral::WrongDatatypeLiteral {
+        lexical_form: lexical_form.to_owned(),
+        datatype: datatype.clone(),
+        error,
     }
 }
 
@@ -1420,16 +1447,8 @@ where
     match parser(lexical_form) {
         Ok(value) => match constructor(value) {
             Ok(literal) => literal,
-            Err(err) => ConcreteLiteral::WrongDatatypeLiteral {
-                lexical_form: lexical_form.to_owned(),
-                datatype: datatype.clone(),
-                error: err.to_string(),
-            },
+            Err(err) => without_value(lexical_form, datatype, err.to_string()),
         },
-        Err(err) => ConcreteLiteral::WrongDatatypeLiteral {
-            lexical_form: lexical_form.to_owned(),
-            datatype: datatype.clone(),
-            error: err.to_string(),
-        },
+        Err(err) => without_value(lexical_form, datatype, err),
     }
 }

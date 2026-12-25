@@ -21,6 +21,9 @@ fn literals_of_a_datatype_are_ordered_by_value() {
         ("integer", "9", "10"),
         ("integer", "-10", "+9"),
         ("integer", "0", "100000000000000000000000000000000000000"),
+        ("integer", "0", "1000000000000000000000000000000000000000000"),
+        ("integer", "-1000000000000000000000000000000000000000000", "0"),
+        ("decimal", "1.5", "1000000000000000000000000000000000000000000.5"),
         ("int", "9", "10"),
         ("unsignedByte", "9", "10"),
         ("decimal", "9.5", "10.05"),
@@ -83,6 +86,7 @@ fn values_without_an_order_are_not_comparable() {
         (("P1M", "duration"), ("P30D", "duration")),
         // Ill-typed literals and unknown datatypes
         (("five", "integer"), ("five", "integer")),
+        (("inf", "double"), ("INF", "double")),
         (("2026-13-01", "date"), ("2026-13-01", "date")),
         (("a", "anyURI"), ("a", "anyURI")),
     ] {

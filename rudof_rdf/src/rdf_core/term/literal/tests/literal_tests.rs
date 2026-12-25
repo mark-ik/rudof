@@ -629,6 +629,7 @@ mod edge_case_tests {
             ("true", "boolean"),
             ("2026-01-01T12:00:00.0Z", "dateTime"),
             ("2026-13-01T12:00:00Z", "dateTime"),
+            ("1000000000000000000000000000000000000000000", "integer"),
         ] {
             let datatype = oxrdf::NamedNode::new_unchecked(format!("http://www.w3.org/2001/XMLSchema#{datatype}"));
             let original = oxrdf::Literal::new_typed_literal(lexical_form, datatype);
@@ -650,8 +651,83 @@ mod edge_case_tests {
         assert_eq!(long("3").partial_cmp(&integer), Some(std::cmp::Ordering::Less));
     }
 
+    /// Whether a graph can hold this lexical form for a value of the datatype.
+    fn has_value(lexical_form: &str, datatype: &str) -> bool {
+        let datatype = oxrdf::NamedNode::new_unchecked(format!("http://www.w3.org/2001/XMLSchema#{datatype}"));
+        let literal = oxrdf::Literal::new_typed_literal(lexical_form, datatype);
+        let literal = ConcreteLiteral::try_from(literal).unwrap();
+        !matches!(literal, ConcreteLiteral::WrongDatatypeLiteral { .. })
+    }
+
+    #[test]
+    fn test_numbers_have_the_lexical_forms_of_xsd() {
+        for (lexical_form, datatype) in [
+            ("INF", "double"),
+            ("-INF", "double"),
+            ("NaN", "float"),
+            ("-1.5E-3", "double"),
+            ("+.5", "float"),
+            ("+.5", "decimal"),
+            ("5.", "decimal"),
+        ] {
+            assert!(has_value(lexical_form, datatype), "{lexical_form} is an xsd:{datatype}");
+        }
+        for (lexical_form, datatype) in [
+            ("inf", "double"),
+            ("-inf", "float"),
+            ("+INF", "double"),
+            ("infinity", "double"),
+            ("Infinity", "float"),
+            ("nan", "double"),
+            ("-NaN", "double"),
+            ("1_000", "double"),
+            ("1_000", "decimal"),
+            ("1_000", "integer"),
+            ("1e3", "decimal"),
+            (".", "decimal"),
+            ("1e", "double"),
+        ] {
+            assert!(
+                !has_value(lexical_form, datatype),
+                "{lexical_form} is no xsd:{datatype}"
+            );
+        }
+    }
+
+    // XSD does not limit the digits of these datatypes, but `i128`, `u128` and `Decimal` do.
+    #[test]
+    fn test_numbers_can_have_more_digits_than_a_variant_holds() {
+        let long = "1234567890".repeat(5);
+        let negative = format!("-{long}");
+        for datatype in ["integer", "decimal", "nonNegativeInteger", "positiveInteger"] {
+            assert!(has_value(&long, datatype), "{datatype}");
+        }
+        for datatype in ["integer", "decimal", "nonPositiveInteger", "negativeInteger"] {
+            assert!(has_value(&negative, datatype), "{datatype}");
+        }
+        assert!(has_value(&format!("{long}.{long}"), "decimal"));
+        for (lexical_form, datatype) in [
+            (&*negative, "nonNegativeInteger"),
+            (&*negative, "positiveInteger"),
+            (&*long, "nonPositiveInteger"),
+            (&*long, "negativeInteger"),
+            (&*long, "long"),
+            (&*long, "unsignedLong"),
+            (&*format!("{long}.5"), "integer"),
+            (&*format!("{long}.5.5"), "decimal"),
+            (&*format!("{long}a"), "integer"),
+            (&*format!("--{long}"), "integer"),
+        ] {
+            assert!(
+                !has_value(lexical_form, datatype),
+                "{lexical_form} is no xsd:{datatype}"
+            );
+        }
+    }
+
     #[test]
     fn test_digits_are_those_of_the_lexical_form() {
+        let long = "1234567890".repeat(5);
         for (lexical_form, datatype, digits) in [
             ("12.34", "decimal", Some((2, 2))),
             ("-0012.3400", "decimal", Some((2, 2))),
@@ -659,6 +735,8 @@ mod edge_case_tests {
             ("0.0", "decimal", Some((1, 0))),
             ("007", "unsignedByte", Some((1, 0))),
             ("-12", "int", Some((2, 0))),
+            (&*long, "integer", Some((50, 0))),
+            (&*format!("{long}.{long}"), "decimal", Some((50, 49))),
             ("300", "byte", None),
             ("12", "double", None),
             ("12", "float", None),
