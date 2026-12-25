@@ -707,14 +707,28 @@ impl ConcreteLiteral {
 
     /// Returns the numeric literal value, if this literal is numeric.
     pub fn numeric_value(&self) -> Option<NumericLiteral> {
-        match self {
-            Self::NumericLiteral(nl) => Some(nl.clone()),
-            Self::DatatypeLiteral { lexical_form, datatype } => match check_literal_datatype(lexical_form, datatype) {
-                Ok(Self::NumericLiteral(nl)) => Some(nl),
-                _ => None,
-            },
+        match &*self.typed()? {
+            Self::NumericLiteral(number) => Some(number.clone()),
             _ => None,
         }
+    }
+
+    /// The number of digits before and after the decimal point, without the zeros that change nothing, if this is a
+    /// number of `xsd:decimal` or of a datatype derived from it. A [`NumericLiteral`] cannot hold all of them.
+    pub fn decimal_digits(&self) -> Option<(usize, usize)> {
+        self.numeric_value()?;
+        let datatype = self.datatype();
+        if matches!(
+            datatype.get_iri().ok()?.as_str(),
+            XsdVocab::XSD_DOUBLE | XsdVocab::XSD_FLOAT
+        ) {
+            return None;
+        }
+        let lexical_form = self.lexical_form();
+        let digits = lexical_form.trim_start_matches(['+', '-']);
+        let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+        let whole = whole.trim_start_matches('0').len().max(1);
+        Some((whole, fraction.trim_end_matches('0').len()))
     }
 }
 

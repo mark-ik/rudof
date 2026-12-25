@@ -11,6 +11,7 @@ use rudof_rdf::rdf_core::term::{
     literal::{ConcreteLiteral, NumericLiteral},
 };
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 use tracing::{debug, trace};
 
 /// Closed enumeration of every matching primitive the ShEx compiler installs on a `SingleCond`.
@@ -299,154 +300,95 @@ pub(crate) fn check_node_length(node: &Node, len: usize) -> CResult<()> {
     }
 }
 
+/// The value of a node that a numeric facet is about.
+fn number_of(node: &Node) -> CResult<NumericLiteral> {
+    let number = match node.as_object() {
+        Object::Literal(literal) => literal.numeric_value(),
+        _ => None,
+    };
+    number.ok_or_else(|| Box::new(SchemaIRError::NonNumeric { node: node.to_string() }))
+}
+
+fn digits_of(node: &Node) -> Option<(usize, usize)> {
+    match node.as_object() {
+        Object::Literal(literal) => literal.decimal_digits(),
+        _ => None,
+    }
+}
+
 pub(crate) fn check_node_min_inclusive(node: &Node, min: NumericLiteral) -> CResult<()> {
-    trace!("check_node_min_inclusive: {node:?} min_inclusive: {min}");
-    let node_object = node.as_checked_object().map_err(|e| {
-        Box::new(SchemaIRError::Internal {
-            msg: format!("check_node_min_inclusive: as_checked_object error: {e}"),
-        })
-    })?;
-    let node_num = node_object.numeric_value().ok_or_else(|| {
-        Box::new(SchemaIRError::Internal {
-            msg: "check_node_min_inclusive: as_numeric error".to_owned(),
-        })
-    })?;
-    if !node_num.less_than(&min) {
+    let found = number_of(node)?;
+    if found.compare_values(&min).is_some_and(Ordering::is_ge) {
         Ok(())
     } else {
         Err(Box::new(SchemaIRError::MinInclusiveError {
-            expected: min.clone(),
-            found: node_num,
+            expected: min,
+            found,
             node: node.to_string(),
         }))
     }
 }
 
 pub(crate) fn check_node_min_exclusive(node: &Node, min: NumericLiteral) -> CResult<()> {
-    trace!("check_node_min_exclusive: {node:?} min_exclusive: {min}");
-    let node_object = node.as_checked_object().map_err(|e| {
-        Box::new(SchemaIRError::Internal {
-            msg: format!("check_node_min_exclusive: as_checked_object error: {e}"),
-        })
-    })?;
-    let node_num = node_object.numeric_value().ok_or_else(|| {
-        Box::new(SchemaIRError::Internal {
-            msg: "check_node_min_exclusive: as_numeric error".to_owned(),
-        })
-    })?;
-    if !node_num.less_than_or_eq(&min) {
+    let found = number_of(node)?;
+    if found.compare_values(&min).is_some_and(Ordering::is_gt) {
         Ok(())
     } else {
         Err(Box::new(SchemaIRError::MinExclusiveError {
-            expected: min.clone(),
-            found: node_num,
+            expected: min,
+            found,
             node: node.to_string(),
         }))
     }
 }
 
 pub(crate) fn check_node_total_digits(node: &Node, total: usize) -> CResult<()> {
-    trace!("check_node_total_digits: {node:?} total: {total}");
-    let node_object = node.as_checked_object().map_err(|e| {
-        Box::new(SchemaIRError::Internal {
-            msg: format!("check_node_total_digits: as_checked_object error: {e}"),
-        })
-    })?;
-    let node_num = node_object.numeric_value().ok_or_else(|| {
-        Box::new(SchemaIRError::Internal {
-            msg: "check_node_total_digits: as_numeric error".to_owned(),
-        })
-    })?;
-    if let Some(num_digits) = node_num.total_digits() {
-        if num_digits <= total {
-            Ok(())
-        } else {
-            Err(Box::new(SchemaIRError::TotalDigitsError {
-                expected: total,
-                found: node_num,
-                node: node.to_string(),
-            }))
-        }
+    let found = number_of(node)?;
+    if digits_of(node).is_some_and(|(whole, fraction)| whole + fraction <= total) {
+        Ok(())
     } else {
         Err(Box::new(SchemaIRError::TotalDigitsError {
             expected: total,
-            found: node_num,
+            found,
             node: node.to_string(),
         }))
     }
 }
 
 pub(crate) fn check_node_fraction_digits(node: &Node, fd: usize) -> CResult<()> {
-    trace!("check_node_fraction_digits: {node:?} total: {fd}");
-    let node_object = node.as_checked_object().map_err(|e| {
-        Box::new(SchemaIRError::Internal {
-            msg: format!("check_node_fraction_digits: as_checked_object error: {e}"),
-        })
-    })?;
-    let node_num = node_object.numeric_value().ok_or_else(|| {
-        Box::new(SchemaIRError::Internal {
-            msg: "check_node_fraction_digits: as_numeric error".to_owned(),
-        })
-    })?;
-    if let Some(num_fd) = node_num.fraction_digits() {
-        if num_fd <= fd {
-            Ok(())
-        } else {
-            Err(Box::new(SchemaIRError::FractionDigitsError {
-                expected: fd,
-                found: node_num,
-                node: node.to_string(),
-            }))
-        }
+    let found = number_of(node)?;
+    if digits_of(node).is_some_and(|(_, fraction)| fraction <= fd) {
+        Ok(())
     } else {
         Err(Box::new(SchemaIRError::FractionDigitsError {
             expected: fd,
-            found: node_num,
+            found,
             node: node.to_string(),
         }))
     }
 }
 
 pub(crate) fn check_node_max_exclusive(node: &Node, max: NumericLiteral) -> CResult<()> {
-    trace!("check_node_max_exclusive: {node:?} max_exclusive: {max:?}");
-    let node_object = node.as_checked_object().map_err(|e| {
-        Box::new(SchemaIRError::Internal {
-            msg: format!("check_node_max_exclusive: as_checked_object error: {e}"),
-        })
-    })?;
-    let node_num = node_object.numeric_value().ok_or_else(|| {
-        Box::new(SchemaIRError::Internal {
-            msg: "check_node_min_exclusive: as_numeric error".to_owned(),
-        })
-    })?;
-    if node_num.less_than(&max) {
+    let found = number_of(node)?;
+    if found.compare_values(&max).is_some_and(Ordering::is_lt) {
         Ok(())
     } else {
-        Err(Box::new(SchemaIRError::MinExclusiveError {
-            expected: max.clone(),
-            found: node_num,
+        Err(Box::new(SchemaIRError::MaxExclusiveError {
+            expected: max,
+            found,
             node: node.to_string(),
         }))
     }
 }
 
 pub(crate) fn check_node_max_inclusive(node: &Node, max: NumericLiteral) -> CResult<()> {
-    let node_object = node.as_checked_object().map_err(|e| {
-        Box::new(SchemaIRError::Internal {
-            msg: format!("check_node_max_inclusive: as_checked_object error: {e}"),
-        })
-    })?;
-    let node_num = node_object.numeric_value().ok_or_else(|| {
-        Box::new(SchemaIRError::Internal {
-            msg: "check_node_max_inclusive: as_numeric error".to_owned(),
-        })
-    })?;
-    if node_num.less_than_or_eq(&max) {
+    let found = number_of(node)?;
+    if found.compare_values(&max).is_some_and(Ordering::is_le) {
         Ok(())
     } else {
         Err(Box::new(SchemaIRError::MaxInclusiveError {
-            expected: max.clone(),
-            found: node_num,
+            expected: max,
+            found,
             node: node.to_string(),
         }))
     }

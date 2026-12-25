@@ -647,6 +647,28 @@ mod edge_case_tests {
     }
 
     #[test]
+    fn test_digits_are_those_of_the_lexical_form() {
+        for (lexical_form, datatype, digits) in [
+            ("12.34", "decimal", Some((2, 2))),
+            ("-0012.3400", "decimal", Some((2, 2))),
+            ("+.5", "decimal", Some((1, 1))),
+            ("0.0", "decimal", Some((1, 0))),
+            ("007", "unsignedByte", Some((1, 0))),
+            ("-12", "int", Some((2, 0))),
+            ("300", "byte", None),
+            ("12", "double", None),
+            ("12", "float", None),
+            ("12", "string", None),
+        ] {
+            let datatype = oxrdf::NamedNode::new_unchecked(format!("http://www.w3.org/2001/XMLSchema#{datatype}"));
+            let literal = oxrdf::Literal::new_typed_literal(lexical_form, datatype);
+            let literal = ConcreteLiteral::try_from(literal).unwrap();
+            assert_eq!(literal.decimal_digits(), digits, "{literal}");
+        }
+        assert_eq!(ConcreteLiteral::integer(-120).decimal_digits(), Some((3, 0)));
+    }
+
+    #[test]
     fn test_language_tag_case_sensitivity() {
         let lang_en = Lang::new("en").unwrap();
         let lit1 = ConcreteLiteral::lang_str("hello", lang_en.clone());

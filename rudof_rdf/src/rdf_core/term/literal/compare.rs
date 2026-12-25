@@ -54,7 +54,7 @@ impl ConcreteLiteral {
     }
 
     /// The literal as the variant of its value, if there is one.
-    fn typed(&self) -> Option<Cow<'_, Self>> {
+    pub(super) fn typed(&self) -> Option<Cow<'_, Self>> {
         let Self::DatatypeLiteral { lexical_form, datatype } = self else {
             return Some(Cow::Borrowed(self));
         };
