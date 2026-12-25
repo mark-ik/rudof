@@ -69,6 +69,15 @@ mod tests {
     }
 
     #[test]
+    fn a_name_can_begin_with_any_letter() {
+        for name in ["\u{e9}t\u{e9}", "\u{540d}\u{524d}", "\u{10400}"] {
+            let predicate = &read(&format!("{{ :{name} . }}")).unwrap()["expression"]["predicate"];
+            assert_eq!(predicate, &format!("http://a.example/{name}"));
+            assert_eq!(read(&format!("@_:{name}")).unwrap(), format!("_:{name}"));
+        }
+    }
+
+    #[test]
     fn an_inner_shape_extends_others() {
         let shape = read("{ :p EXTENDS @:A EXTENDS @:B CLOSED { :q . } }").unwrap();
         let inner = &shape["expression"]["valueExpr"];
