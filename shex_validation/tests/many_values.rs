@@ -68,4 +68,12 @@ mod tests {
             assert_eq!(conforms(&schema, &data), expected, "{schema}");
         }
     }
+
+    #[test]
+    fn a_group_with_a_number_repeats_inside_of_another() {
+        let schema = ":S { ( ( :a . | :b . ) {2} ; :c . ) * }";
+        assert!(conforms(schema, ":x :a 1 ; :b 1 ; :c 1 ."));
+        assert!(conforms(schema, ":x :a 1, 2, 3 ; :b 1 ; :c 1, 2 ."));
+        assert!(!conforms(schema, ":x :a 1, 2 ; :b 1 ; :c 1, 2 ."));
+    }
 }

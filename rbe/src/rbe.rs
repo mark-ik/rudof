@@ -172,17 +172,16 @@ where
                         Interval::zero_zero()
                     }
                 } else {
-                    let inner = value.interval(bag);
-                    if inner.is_empty() {
-                        inner
-                    } else {
-                        let card_interval = Interval::new(Max::IntMax(card.min.value), card.max.clone());
-                        let intersection = inner.intersection(&card_interval);
-                        if intersection.is_empty() {
-                            Interval::fail()
-                        } else {
-                            Interval::new(Max::IntMax(1), Max::IntMax(1))
-                        }
+                    // Each match of the group is between `min` and `max` matches of what is inside of it
+                    match value.interval(bag) {
+                        Interval { n: Max::IntMax(n), m } if m.greater_or_equal(n) => {
+                            let most = match m {
+                                Max::IntMax(m) => Max::IntMax(card.min.value).div_down(&m),
+                                Max::Unbounded => Max::Unbounded,
+                            };
+                            Interval::new(card.max.div_up(&n), most)
+                        },
+                        _ => Interval::fail(),
                     }
                 }
             },
