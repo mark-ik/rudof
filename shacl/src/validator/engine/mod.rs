@@ -8,6 +8,8 @@ mod validate;
 mod value_nodes_ops;
 #[cfg(test)]
 mod values_test;
+#[cfg(test)]
+mod verdicts_test;
 
 use crate::ir::{IRComponent, IRPropertyShape, IRSchema, IRShape, ShapeLabelIdx};
 use rudof_iri::IriS;
@@ -87,6 +89,12 @@ pub trait Engine<S: NeighsRDF>: Send {
     /// Returns an owned [`ValidationOutcome`] so that implementations backed by concurrent
     /// data structures can return data without tying the lifetime to an internal lock guard.
     fn get_cached_outcome(&self, node: &Object, shape_idx: ShapeLabelIdx) -> Option<ValidationOutcome>;
+
+    /// Whether a node conforms to a shape, if the engine knows that without validating it. It is asked
+    /// only where nothing else counts, so not for a target or its property shapes.
+    fn verdict(&mut self, _node: &Object, _shape_idx: ShapeLabelIdx) -> Option<bool> {
+        None
+    }
 
     /// Which fixpoint semantics to assume when a recursive shape reference
     /// (a cycle) is encountered during validation.

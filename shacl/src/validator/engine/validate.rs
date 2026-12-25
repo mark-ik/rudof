@@ -6,7 +6,7 @@ use crate::validator::engine::Engine;
 use crate::validator::engine::focus_nodes_ops::{FocusNodesOps, named_shapes};
 use crate::validator::engine::value_nodes_ops::ValueNodesOps;
 use crate::validator::nodes::{FocusNodes, ValueNodes};
-use crate::validator::recursion::cut_outcome;
+use crate::validator::recursion::{cut_outcome, failed_outcome};
 use crate::validator::report::{Evidence, ValidationOutcome};
 use crate::validator::subgraph::SubgraphTracker;
 use rudof_rdf::rdf_core::term::Object;
@@ -182,12 +182,21 @@ impl IRShape {
         let uncached_focus_nodes = if let Some(idx) = idx {
             let mut uncached = Vec::new();
             let mut last_pair = None;
+            let only_conformance = !runner.recursion().is_for_results(in_property);
             for fnode in focus_nodes.iter() {
                 let node_object = RDF::term_as_object(fnode);
                 let Ok(obj) = node_object else {
                     uncached.push(fnode.clone());
                     continue;
                 };
+                let verdict = only_conformance.then(|| runner.verdict(&obj, *idx)).flatten();
+                if let Some(conforms) = verdict {
+                    if !conforms {
+                        let disallows = runner.edition_rules().disallows;
+                        cached_outcome.extend(failed_outcome(self, &obj, &disallows));
+                    }
+                    continue;
+                }
                 if let Some(outcome) = runner.get_cached_outcome(&obj, *idx) {
                     check_max_results(self, &mut held, &outcome, runner)?;
                     cached_outcome.extend(outcome);

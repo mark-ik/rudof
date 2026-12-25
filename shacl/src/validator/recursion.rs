@@ -13,6 +13,7 @@ use crate::validator::ConformanceDisallows;
 use crate::validator::report::{Evidence, ValidationOutcome, ValidationResult};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::Object;
+use rudof_rdf::rdf_core::vocabs::ShaclVocab;
 use std::collections::HashMap;
 use std::str::FromStr;
 
@@ -28,6 +29,14 @@ impl FromStr for RecursionSemantics {
             other => Err(Self::Err::UnsupportedMode(other.to_owned())),
         }
     }
+}
+
+/// The outcome of a pair of which only that it does not conform is known.
+pub(crate) fn failed_outcome(shape: &IRShape, node: &Object, disallows: &ConformanceDisallows) -> ValidationOutcome {
+    let component = Object::iri(ShaclVocab::sh_node_constraint_component());
+    let violation =
+        ValidationResult::new(node.clone(), component, disallows.most_severe()).with_source(Some(shape.id().clone()));
+    ValidationOutcome::from_violation(violation)
 }
 
 /// Marker "constraint component" used to tag the [`Evidence`]/[`ValidationResult`]
@@ -152,7 +161,8 @@ impl Recursion {
         std::mem::take(&mut self.in_property)
     }
 
-    fn is_for_results(&self, in_property: bool) -> bool {
+    /// Whether the results of the next pair are in the report, and not only whether it conforms.
+    pub(crate) fn is_for_results(&self, in_property: bool) -> bool {
         self.frames.last().is_none_or(|last| last.for_results && in_property)
     }
 

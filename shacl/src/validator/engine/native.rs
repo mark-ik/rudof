@@ -19,7 +19,10 @@ use crate::validator::constraints::BasicSparqlValidator;
 #[cfg(feature = "sparql-constraints")]
 use rudof_rdf::rdf_core::query::QueryRDF;
 
-pub struct NativeEngine {
+/// Tells whether a node conforms to a shape, `None` if that is not known.
+type Verdicts<'v> = Box<dyn FnMut(&Object, ShapeLabelIdx) -> Option<bool> + Send + 'v>;
+
+pub struct NativeEngine<'v> {
     /// Shared, thread-safe typing cache.
     cache: SharedTyping,
     /// Pre-built inverted index mapping classes to their instances and subclasses.
@@ -33,9 +36,11 @@ pub struct NativeEngine {
     edition_rules: EditionRules,
     /// Shared across forks, as they validate parts of the same run.
     subgraph_tracker: Option<SubgraphTracker>,
+    /// Never shared across forks.
+    verdicts: Option<Verdicts<'v>>,
 }
 
-impl NativeEngine {
+impl<'v> NativeEngine<'v> {
     pub fn new(recursion_semantics: RecursionSemantics) -> Self {
         Self {
             cache: SharedTyping::new(),
@@ -46,7 +51,17 @@ impl NativeEngine {
             retention: Retention::default(),
             edition_rules: EditionRules::default(),
             subgraph_tracker: None,
+            verdicts: None,
         }
+    }
+
+    /// Takes over what the caller knows, instead of validating a node that another one refers to with
+    /// `sh:node`, `sh:or` and the like. A node that is known to fail has no results of its own then,
+    /// so the `sh:detail` of the other one lacks them.
+    #[must_use]
+    pub fn with_verdicts(mut self, verdicts: impl FnMut(&Object, ShapeLabelIdx) -> Option<bool> + Send + 'v) -> Self {
+        self.verdicts = Some(Box::new(verdicts));
+        self
     }
 
     fn build_indexes_impl<RDF: NeighsRDF + Debug + 'static>(&mut self, store: &RDF) -> Result<(), ValidationError> {
@@ -127,7 +142,7 @@ impl NativeEngine {
 }
 
 #[cfg(not(feature = "sparql-constraints"))]
-impl<RDF: NeighsRDF + Debug + 'static> Engine<RDF> for NativeEngine {
+impl<RDF: NeighsRDF + Debug + 'static> Engine<RDF> for NativeEngine<'_> {
     fn build_indexes(&mut self, store: &RDF) -> Result<(), ValidationError> {
         self.build_indexes_impl(store)
     }
@@ -142,6 +157,7 @@ impl<RDF: NeighsRDF + Debug + 'static> Engine<RDF> for NativeEngine {
             retention: self.retention,
             edition_rules: self.edition_rules.clone(),
             subgraph_tracker: self.subgraph_tracker.clone(),
+            verdicts: None,
         })
     }
 
@@ -201,6 +217,10 @@ impl<RDF: NeighsRDF + Debug + 'static> Engine<RDF> for NativeEngine {
         self.cache.get_outcome(node, shape_idx)
     }
 
+    fn verdict(&mut self, node: &Object, shape_idx: ShapeLabelIdx) -> Option<bool> {
+        self.verdicts.as_mut()?(node, shape_idx)
+    }
+
     fn recursion_semantics(&self) -> RecursionSemantics {
         self.recursion_semantics
     }
@@ -239,7 +259,7 @@ impl<RDF: NeighsRDF + Debug + 'static> Engine<RDF> for NativeEngine {
 }
 
 #[cfg(feature = "sparql-constraints")]
-impl<RDF: NeighsRDF + QueryRDF + Debug + 'static> Engine<RDF> for NativeEngine {
+impl<RDF: NeighsRDF + QueryRDF + Debug + 'static> Engine<RDF> for NativeEngine<'_> {
     fn select_values(
         &mut self,
         store: &RDF,
@@ -264,6 +284,7 @@ impl<RDF: NeighsRDF + QueryRDF + Debug + 'static> Engine<RDF> for NativeEngine {
             retention: self.retention,
             edition_rules: self.edition_rules.clone(),
             subgraph_tracker: self.subgraph_tracker.clone(),
+            verdicts: None,
         })
     }
 
@@ -336,6 +357,10 @@ impl<RDF: NeighsRDF + QueryRDF + Debug + 'static> Engine<RDF> for NativeEngine {
         self.cache.get_outcome(node, shape_idx)
     }
 
+    fn verdict(&mut self, node: &Object, shape_idx: ShapeLabelIdx) -> Option<bool> {
+        self.verdicts.as_mut()?(node, shape_idx)
+    }
+
     fn recursion_semantics(&self) -> RecursionSemantics {
         self.recursion_semantics
     }
@@ -373,7 +398,7 @@ impl<RDF: NeighsRDF + QueryRDF + Debug + 'static> Engine<RDF> for NativeEngine {
     }
 }
 
-impl Default for NativeEngine {
+impl Default for NativeEngine<'_> {
     fn default() -> Self {
         Self::new(RecursionSemantics::default())
     }

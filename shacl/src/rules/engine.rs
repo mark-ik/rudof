@@ -275,7 +275,12 @@ impl<'a> Snapshot<'a> {
     }
 
     /// The target nodes of the active shapes of `rule` that conform to its conditions.
-    fn focus_nodes(&self, rule: &IRRule, ir: &IRSchema, engine: &mut NativeEngine) -> Result<Vec<Term>, RulesError> {
+    fn focus_nodes(
+        &self,
+        rule: &IRRule,
+        ir: &IRSchema,
+        engine: &mut NativeEngine<'_>,
+    ) -> Result<Vec<Term>, RulesError> {
         let err = |msg: String| RulesError::FocusNodes {
             rule: rule.id.to_string(),
             msg,
@@ -328,7 +333,7 @@ impl<'a> Snapshot<'a> {
         shape: &IRShape,
         node: &Term,
         ir: &IRSchema,
-        engine: &mut NativeEngine,
+        engine: &mut NativeEngine<'_>,
     ) -> Result<bool, String> {
         let Some(expr) = shape.deactivated() else {
             return Ok(false);
@@ -345,7 +350,7 @@ impl<'a> Snapshot<'a> {
         expr: &IRNodeExpr,
         focus: Option<&Term>,
         ir: &IRSchema,
-        engine: &mut NativeEngine,
+        engine: &mut NativeEngine<'_>,
         rule: &str,
     ) -> Result<Vec<Term>, RulesError> {
         Engine::<OxigraphInMemory>::node_expr_state(engine).steps = 0;
