@@ -48,6 +48,8 @@ Oldest first. None has an upstream source.
 | 64cf7afb | One reader for `sh:prefixes` and `sh:declare`, with imports, for every query of a shapes graph. |
 | 9097826a | The queries of node expressions run on the parsed query with pre-bound variables too, and every query can call the functions of the shapes graph. `QueryRDF` has `query_select_algebra` and `query_ask_algebra`, which take the functions, in place of the term function above. |
 | 5cf1edc8 | The first query builds the SPARQL store of an in-memory graph. Without `ensure_store` a query had no results and no error, which made the queries of inference rules useless. |
+| 05b7bd0b | The report of a shape that refers to itself does not depend on the order of the threads. An outcome that relies on an assumed one stays out of the shared cache until the assumption has proved right. |
+| 0f65b670 | A triple term violates `sh:pattern`, `sh:minLength`, `sh:maxLength` and the ranges in both engines. |
 
 The rows from ca050284 on close the gap to the SHACL 1.2 drafts, as they are in
 `w3c/data-shapes` at e79670af (November 2026).
@@ -66,6 +68,9 @@ The rows from ca050284 on close the gap to the SHACL 1.2 drafts, as they are in
   graph, and `NOW()` can differ between two rules.
 - The writer of a compiled shapes graph does not write the reifiers of constraints
   or the `sh:message` of a shape.
+- With shapes that refer to themselves over data that goes in a circle, two things
+  depend on the order of validation: what a result has as `sh:detail`, and the
+  results that come through a circle of `sh:property`.
 
 ## Taking a new release
 
