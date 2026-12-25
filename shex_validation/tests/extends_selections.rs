@@ -9,6 +9,7 @@
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::RDFFormat;
 use rudof_rdf::rdf_impl::{OxigraphInMemory, ReaderMode};
+use shex_ast::ast::Schema;
 use shex_ast::ir::shape_label::ShapeLabel;
 use shex_ast::ir::{map_state::MapState, schema_ir::SchemaIR, semantic_actions_registry::SemanticActionsRegistry};
 use shex_ast::{Node, ResolveMethod, ShExParser, ir::ast2ir::AST2IR};
@@ -16,7 +17,11 @@ use shex_validation::{Validator, ValidatorConfig};
 
 fn compile(schema_src: &str, config: &ValidatorConfig) -> SchemaIR {
     let base = IriS::new_unchecked("http://a.example/");
-    let ast = ShExParser::parse(schema_src, Some(base.clone()), &base).expect("parse schema");
+    let ast = if schema_src.starts_with('{') {
+        Schema::from_json_str(schema_src).expect("read schema")
+    } else {
+        ShExParser::parse(schema_src, Some(base.clone()), &base).expect("parse schema")
+    };
     let mut map_state = MapState::default();
     let registry = SemanticActionsRegistry::default();
     registry.set_map_state(&mut map_state);
@@ -180,6 +185,20 @@ BASE <http://a.example/>
         assert!(!has(schema, "<p> 1 ; <q> 1"));
         assert!(has(schema, "<p> 1 ; <q> 1 ; <r> 1"));
         assert!(!has(schema, "<p> 1 ; <z> 1 ; <r> 1"));
+    }
+
+    #[test]
+    fn a_shape_that_extends_an_or_without_members_fails() {
+        let schema = |members| {
+            format!(
+                r#"{{ "type": "Schema", "shapes": [
+                    {{ "type": "Shape", "id": "http://a.example/S", "extends": ["http://a.example/T"] }},
+                    {{ "type": "ShapeOr", "id": "http://a.example/T", "shapeExprs": [{members}] }}
+                ] }}"#
+            )
+        };
+        assert!(has(&schema(r#"{ "type": "Shape" }"#), "<p> 1"));
+        assert!(!has(&schema(""), "<p> 1"));
     }
 
     #[test]

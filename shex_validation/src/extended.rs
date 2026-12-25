@@ -132,7 +132,9 @@ where
             .collect();
         let mut chosen = vec![0; alternatives.len()];
         let mut errors = Vec::new();
-        loop {
+        // An `OR` can have no members in ShExJ, and then there is nothing to choose
+        let mut has_more = alternatives.iter().all(|these| !these.is_empty());
+        while has_more {
             if self.engine.is_stopped() {
                 return Err(Engine::stopped(self.node, idx));
             }
@@ -154,17 +156,18 @@ where
                 },
             }
             let next = (0..chosen.len()).find(|it| chosen[*it] + 1 < alternatives[*it].len());
-            let Some(next) = next else {
-                return fail(ValidatorError::ShapeFailed {
-                    node: Box::new(self.node.clone()),
-                    shape: Box::new(shape.clone()),
-                    idx: *idx,
-                    errors,
-                });
-            };
-            chosen[next] += 1;
-            chosen[..next].fill(0);
+            has_more = next.is_some();
+            if let Some(next) = next {
+                chosen[next] += 1;
+                chosen[..next].fill(0);
+            }
         }
+        fail(ValidatorError::ShapeFailed {
+            node: Box::new(self.node.clone()),
+            shape: Box::new(shape.clone()),
+            idx: *idx,
+            errors,
+        })
     }
 
     fn check_selection(
