@@ -51,11 +51,23 @@ Oldest first. None has an upstream source.
 | 05b7bd0b | The report of a shape that refers to itself does not depend on the order of the threads. An outcome that relies on an assumed one stays out of the shared cache until the assumption has proved right. |
 | 0f65b670 | A triple term violates `sh:pattern`, `sh:minLength`, `sh:maxLength` and the ranges in both engines. |
 | 7bdb923a | A caller that knows whether a node conforms can say so (`NativeEngine::with_verdicts`). It is asked where only that counts, as for `sh:node`. The `sh:detail` of a result has nothing about such a node. |
+| 62346976 | ShEx: a value that every triple constraint refuses is no match. It used to be left out, so an expression that needs no value accepted its node. |
+| 97a86c3f | ShEx: the semantic actions of groups and of shapes run once their group or shape has matched. The compiler dropped them. |
+| a1a1925f | ShExC keeps the cardinalities, labels, annotations and actions inside of parentheses. |
+| 66b4379c | A prefixed name is its namespace followed by its local part. A `/` came between the two if the namespace ended in neither `/` nor `#`. |
+| ab96954a | ShExC is written with a cardinality of exactly one, which ShExJ tells from none. |
+| 0ee59d05 | The results of `sh:uniqueLang` have the same messages and the same order in each run. |
+| a58d1e67 | ShEx: with more than 64 ways to give the values of a node to the triple constraints, the matcher goes through how many values each constraint gets. It used to try every way, with one more call on the stack for each value. |
+| 886a8cd8 | The unit tests of `shacl` and its W3C suite pass on Windows. |
 
-The rows from ca050284 on close the gap to the SHACL 1.2 drafts, as they are in
-`w3c/data-shapes` at e79670af (November 2026).
+The rows from ca050284 to 7bdb923a close the gap to the SHACL 1.2 drafts, as they
+are in `w3c/data-shapes` at e79670af (November 2026).
 `shacl/tests/ignored.toml` has the one approved W3C test that fails,
 `shapesGraph-001` of SHACL 1.0, which lets a processor refuse `$shapesGraph`.
+
+The rows about ShEx follow its own suite, `shexSpec/shexTest` at 1d011178. All
+1,309 validation tests, all 484 schemas and all 105 tests of wrong syntax pass.
+Of the 19 schemas that ShEx forbids for their structure, two are accepted.
 
 ## Known limits
 
@@ -72,6 +84,13 @@ The rows from ca050284 on close the gap to the SHACL 1.2 drafts, as they are in
 - With shapes that refer to themselves over data that goes in a circle, two things
   depend on the order of validation: what a result has as `sh:detail`, and the
   results that come through a circle of `sh:property`.
+- The ShEx suite's `1focusRefANDSelfdot` and `Cycle2Extra` are accepted, as upstream
+  decided: a shape that refers to itself without a triple constraint in between, and
+  one that does so through a predicate in its `EXTRA`.
+- `EXTENDS` tries every way to divide the values of a node among the extended shapes.
+- A group that repeats and has three or more triple constraints for the same values,
+  such as `( :p . {2} ; :p . {3} ; :p . {4} )*`, takes a number of steps that grows
+  with the square of the number of values.
 
 ## Taking a new release
 
@@ -84,7 +103,10 @@ The rows from ca050284 on close the gap to the SHACL 1.2 drafts, as they are in
    defaults off and `sparql-constraints` on.
 4. Run `cargo test -p shacl --test shacl_testsuite`. It needs the W3C suites in
    `shacl/tests/data-shapes`, and `tests/ignored.toml` lists what fails.
-5. Update this file.
+5. Run `cargo test` for `rbe`, `shex_ast` and `shex_validation`, and the binary
+   `shex_testsuite` over the four manifests of ShEx's suite. Some tests of `shex_ast`
+   need that suite in `shex_testsuite/shexTest`.
+6. Update this file.
 
 `AGENTS.md` and `.claude/` are upstream's and describe how to contribute there.
 Work on this fork follows the family's own instructions.
