@@ -558,6 +558,59 @@ mod tests {
         ]);
     }
 
+    // "l matches st per the basic filtering scheme defined in [rfc4647] section 3.3.1"
+    #[test]
+    fn a_range_of_languages_is_a_basic_range() {
+        check(&[
+            (
+                "[ @en ]",
+                &["\"a\"@en", "\"a\"@EN"],
+                &["\"a\"@en-GB", "\"a\"", "\"a\"@fr", ":en"],
+            ),
+            (
+                "[ @en-GB ]",
+                &["\"a\"@en-GB", "\"a\"@en-gb"],
+                &["\"a\"@en", "\"a\"@en-US"],
+            ),
+            (
+                "[ @en~ ]",
+                &["\"a\"@en", "\"a\"@en-GB", "\"a\"@EN-gb-oed"],
+                &["\"a\"@eng", "\"a\"@fr", "\"a\""],
+            ),
+            (
+                "[ @en-GB~ ]",
+                &["\"a\"@en-GB", "\"a\"@en-GB-oed"],
+                &["\"a\"@en", "\"a\"@en-US", "\"a\"@en-Latn-GB"],
+            ),
+            (
+                "[ @en~ - @en-GB ]",
+                &["\"a\"@en", "\"a\"@en-US", "\"a\"@en-GB-oed"],
+                &["\"a\"@en-GB", "\"a\"@fr"],
+            ),
+            (
+                "[ @en~ - @en-GB~ ]",
+                &["\"a\"@en", "\"a\"@en-US"],
+                &["\"a\"@en-GB", "\"a\"@en-GB-oed"],
+            ),
+            ("[ @~ ]", &["\"a\"@en", "\"a\"@fr-be-fbcl"], &["\"a\"", ":en", "1"]),
+            (
+                "[ @~ - @en ]",
+                &["\"a\"@fr", "\"a\"@en-GB"],
+                &["\"a\"@en", "\"a\"", ":en"],
+            ),
+            (
+                "[ . - @en ]",
+                &["\"a\"@fr", "\"a\"@en-GB", "\"a\"", ":en"],
+                &["\"a\"@en"],
+            ),
+            (
+                "[ . - @en~ ]",
+                &["\"a\"@fr", "\"a\"", ":en"],
+                &["\"a\"@en", "\"a\"@en-GB"],
+            ),
+        ]);
+    }
+
     #[test]
     fn all_parts_of_a_rule_have_to_hold() {
         check(&[

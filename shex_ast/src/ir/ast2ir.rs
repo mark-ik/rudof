@@ -1230,6 +1230,7 @@ fn cnv_value(v: &ASTValueSetValue, prefixmap: &PrefixMap) -> CResult<ValueSetVal
 fn cnv_lang_or_wildcard(stem: &ASTLangOrWildcard) -> CResult<IRLangOrWildcard> {
     match stem {
         ASTLangOrWildcard::Lang(s) => Ok(IRLangOrWildcard::Lang(s.clone())),
+        ASTLangOrWildcard::AnyLang => Ok(IRLangOrWildcard::AnyLang),
         ASTLangOrWildcard::Wildcard => Ok(IRLangOrWildcard::Wildcard {
             type_: "Lang wildcard".to_owned(),
         }),

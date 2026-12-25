@@ -1057,11 +1057,11 @@ fn language_range2<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, ValueSetValue> {
             let (i, (_, _, exclusions)) = (token_tws("@"), token_tws("~"), language_exclusions).parse(i)?;
             let v = if exclusions.is_empty() {
                 ValueSetValue::LanguageStem {
-                    stem: LangOrWildcard::wildcard(),
+                    stem: LangOrWildcard::AnyLang,
                 }
             } else {
                 ValueSetValue::LanguageStemRange {
-                    stem: LangOrWildcard::wildcard(),
+                    stem: LangOrWildcard::AnyLang,
                     exclusions: Some(exclusions),
                 }
             };

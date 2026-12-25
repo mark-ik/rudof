@@ -815,7 +815,8 @@ where
     fn pp_lang_stem(&self, stem: &LangOrWildcard) -> DocBuilder<'a, Arena<'a, A>, A> {
         match stem {
             LangOrWildcard::Lang(lang) => self.doc.text(format!("@{lang}~")),
-            LangOrWildcard::Wildcard => self.doc.text("@~"),
+            LangOrWildcard::AnyLang => self.doc.text("@~"),
+            LangOrWildcard::Wildcard => self.doc.text("."),
         }
     }
 
