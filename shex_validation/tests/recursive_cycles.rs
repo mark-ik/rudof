@@ -128,6 +128,32 @@ mod tests {
     }
 
     #[test]
+    fn two_negations_in_a_cycle_are_none() {
+        // The check of :a asks about :b, and that one about :a again. The inner NOT fails for :a then, but only because
+        // :a is assumed to conform. It does not, as :c knows nobody.
+        let schema = "prefix : <http://example.org/>\n:P { :knows ( NOT ( NOT @:P ) ) + }";
+        let some = "prefix : <http://example.org/>\n:a :knows :b, :c .\n:b :knows :a .\n:d :knows :b .\n";
+        let more = format!("{some}:c :knows :c .\n");
+        for nodes in [["a", "b", "d"], ["d", "b", "a"]] {
+            let nodes = nodes.map(String::from);
+            assert!(conforming(schema, some, &nodes, ValidatorConfig::default()).is_empty());
+            assert_eq!(conforming(schema, &more, &nodes, ValidatorConfig::default()), nodes);
+        }
+    }
+
+    #[test]
+    fn two_negations_lead_back_to_a_shape_that_extends_another() {
+        let schema = "prefix : <http://example.org/>
+    :P { :knows @:Q {0,1} }
+    :Q EXTENDS @:P { :knows ( NOT ( NOT @:Q ) ) }
+    ";
+        // :c is no :Q, as it knows nobody. So :a is none, and :b neither.
+        let data = "prefix : <http://example.org/>\n:a :knows :b, :c .\n:b :knows :a .\n";
+        let nodes = ["b", "c"].map(String::from);
+        assert_eq!(conforming(schema, data, &nodes, ValidatorConfig::default()), ["c"]);
+    }
+
+    #[test]
     fn a_cycle_of_thousands_of_nodes_does_not_overflow_the_stack() {
         // The proof follows the chain of references, so its depth is the length of the
         // cycle; with a fixed thread stack this overflowed at about a thousand nodes,

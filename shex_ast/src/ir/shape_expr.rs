@@ -216,6 +216,19 @@ impl ShapeExpr {
         }
     }
 
+    /// Adds an edge to each expression that this one is made of or refers to. Those of [`Self::add_edges`] leave out
+    /// the expressions in between.
+    pub(crate) fn add_steps(&self, source: ShapeLabelIdx, graph: &mut DependencyGraph) {
+        let pos_neg = match self {
+            ShapeExpr::Shape(s) => return s.add_edges(source, graph, PosNeg::pos()),
+            ShapeExpr::ShapeNot { .. } => PosNeg::neg(),
+            _ => PosNeg::pos(),
+        };
+        for target in self.direct_references() {
+            graph.add_edge(source, target, pos_neg);
+        }
+    }
+
     // TODO: Improve the visualization of shape expressions
     /*pub fn show_qualified(&self, prefixmap: &prefixmap::PrefixMap) -> String {
         match self {

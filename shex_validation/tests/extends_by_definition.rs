@@ -27,7 +27,11 @@ type Times = (usize, Option<usize>);
 enum Value {
     Any,
     One(BTreeSet<u8>),
-    Has { is: bool, shape: usize },
+    /// A reference with this many NOTs before it.
+    Has {
+        nots: usize,
+        shape: usize,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -113,8 +117,10 @@ impl Display for Part {
                     Value::One(values) => {
                         write!(f, "<{predicate}> [ {} ]", list(values.iter().map(|it| Name(*it)), " "))
                     },
-                    Value::Has { is: true, shape } => write!(f, "<{predicate}> @<S{shape}>"),
-                    Value::Has { is: false, shape } => write!(f, "<{predicate}> NOT @<S{shape}>"),
+                    Value::Has { nots, shape } => {
+                        let (start, end) = ("( NOT ".repeat(*nots), " )".repeat(*nots));
+                        write!(f, "<{predicate}> {start}@<S{shape}>{end}")
+                    },
                 }?;
                 times
             },
@@ -185,9 +191,9 @@ impl Part {
         match self {
             Part::Arc {
                 predicate,
-                value: Value::Has { is, shape },
+                value: Value::Has { nots, shape },
                 ..
-            } => vec![(*predicate, *is, *shape)],
+            } => vec![(*predicate, nots % 2 == 0, *shape)],
             Part::Arc { .. } => Vec::new(),
             Part::Group { parts, .. } => parts.iter().flat_map(Part::needs).collect(),
         }
@@ -229,8 +235,10 @@ impl Subject<'_> {
                     && match value {
                         Value::Any => true,
                         Value::One(values) => values.contains(&arc.1),
-                        Value::Has { is, shape } if arc.1 == 0 => self.has[*shape] == *is,
-                        Value::Has { is, shape } => self.numbers[*shape] == *is,
+                        Value::Has { nots, shape } => {
+                            let has = if arc.1 == 0 { &self.has } else { self.numbers };
+                            has[*shape] == (nots % 2 == 0)
+                        },
                     }
             },
             Part::Group { parts, .. } => parts.iter().any(|part| self.accepts(part, arc)),
@@ -548,7 +556,7 @@ fn part(with_more: bool) -> impl Strategy<Value = Part> {
     let value = prop_oneof![
         1 => Just(Value::Any),
         2 => btree_set(0..4_u8, 1..3).prop_map(Value::One),
-        shapes => (prop::bool::weighted(0.7), 0..60_usize).prop_map(|(is, shape)| Value::Has { is, shape }),
+        shapes => (select(vec![0, 0, 0, 1, 2]), 0..60_usize).prop_map(|(nots, shape)| Value::Has { nots, shape }),
     ];
     let arc = (select(vec!['p', 'p', 'q']), value, times());
     let arc = arc.prop_map(|(predicate, value, times)| Part::Arc {
@@ -604,8 +612,8 @@ fn settled(mut schema: Schema, circles: bool) -> Schema {
         while let Some(part) = next.pop() {
             match part {
                 Part::Arc { value, .. } => {
-                    if let Value::Has { is, shape } = *value {
-                        *value = before(shape, number).map_or(Value::Any, |shape| Value::Has { is, shape });
+                    if let Value::Has { nots, shape } = *value {
+                        *value = before(shape, number).map_or(Value::Any, |shape| Value::Has { nots, shape });
                     }
                 },
                 Part::Group { parts, .. } => next.extend(parts),

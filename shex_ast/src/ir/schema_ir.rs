@@ -46,6 +46,8 @@ pub struct SchemaIR {
     total_shapes_counter: usize,
     imported_schemas: Vec<IriS>,
     dependency_graph: DependencyGraph,
+    /// See [`SchemaIR::is_negated`]
+    negated: HashSet<ShapeLabelIdx>,
     inheritance_graph: InheritanceGraph,
     abstract_shapes: HashSet<ShapeLabelIdx>,
     #[serde(skip)]
@@ -77,6 +79,7 @@ impl SchemaIR {
             local_shapes_counter: 0,
             imported_schemas: Vec::new(),
             dependency_graph: DependencyGraph::new(),
+            negated: HashSet::new(),
             inheritance_graph: InheritanceGraph::new(),
             abstract_shapes: HashSet::new(),
             semantic_actions_registry: Arc::new(registry),
@@ -883,17 +886,30 @@ impl SchemaIR {
         &self.dependency_graph
     }
 
+    /// Whether a cycle of references leads through an odd number of `NOT`s from its shapes with triple constraints to
+    /// this expression, as to the inner one in `:S { :p ( NOT ( NOT @:S ) ) }`.
+    ///
+    /// As many nodes as possible have the shapes of a cycle, and so as few as possible conform to such an expression.
+    pub fn is_negated(&self, idx: &ShapeLabelIdx) -> bool {
+        self.negated.contains(idx)
+    }
+
     pub(crate) fn build_dependency_graph(&mut self) {
         let mut dep_graph = DependencyGraph::new();
+        let mut steps = DependencyGraph::new();
         for (idx, info) in self.shapes.iter() {
             info.expr().add_edges(*idx, &mut dep_graph, PosNeg::pos(), self);
+            info.expr().add_steps(*idx, &mut steps);
             // A node also has a shape if it has one that extends it
             for child in self.children(idx) {
                 for needed in std::iter::once(child).chain(self.besides(&child)) {
                     dep_graph.add_edge(*idx, needed, PosNeg::pos());
+                    steps.add_edge(*idx, needed, PosNeg::pos());
                 }
             }
         }
+        let is_shape = |idx: &ShapeLabelIdx| matches!(self.shapes[idx].expr(), ShapeExpr::Shape(_));
+        self.negated = steps.negated(is_shape);
         self.dependency_graph = dep_graph
     }
 

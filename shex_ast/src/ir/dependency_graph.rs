@@ -3,7 +3,7 @@ use petgraph::graphmap::GraphMap;
 use petgraph::visit::EdgeRef;
 use petgraph::visit::IntoEdgeReferences;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -51,6 +51,26 @@ impl DependencyGraph {
         let number = numbers(&components);
         let mut edges = self.graph.all_edges();
         edges.any(|(from, to, pos_neg)| pos_neg.is_neg() && number[&from] == number[&to])
+    }
+
+    /// The shapes that an odd number of negative edges leads to, counted in each component from the first shape that
+    /// `is_start` holds for, or else from its first one.
+    pub(crate) fn negated(&self, is_start: impl Fn(&ShapeLabelIdx) -> bool) -> HashSet<ShapeLabelIdx> {
+        let mut negated = HashSet::new();
+        for component in self.components().into_iter().filter(|it| it.len() > 1) {
+            let start = component.iter().filter(|it| is_start(it)).min();
+            let mut next: Vec<_> = start.or(component.iter().min()).copied().into_iter().collect();
+            let mut waiting: HashSet<_> = component.iter().copied().filter(|it| !next.contains(it)).collect();
+            while let Some(from) = next.pop() {
+                for (_, to, sign) in self.graph.edges(from).filter(|(_, to, _)| waiting.remove(to)) {
+                    if sign.is_neg() != negated.contains(&from) {
+                        negated.insert(to);
+                    }
+                    next.push(to);
+                }
+            }
+        }
+        negated
     }
 
     /// The strongly connected components. `tarjan_scc` would recurse once for each shape along a chain.

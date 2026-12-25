@@ -60,10 +60,10 @@ pub struct Engine {
     reasons: HashMap<PosAtom, Vec<Reason>>,
     errors: HashMap<NegAtom, Vec<ValidatorError>>,
     typing: ObservableTyping,
-    /// Hypotheses (pairs assumed to hold because they are being proved up the
-    /// stack) that the result being proved has used so far.
+    /// Hypotheses (pairs with an assumed result because they are being proved up
+    /// the stack, see [`assumed`]) that the result being proved has used so far.
     hyp_deps: HashSet<PosAtom>,
-    /// Positive results that used hypotheses, with the hypotheses they used. They
+    /// Results as [`assumed`] that used hypotheses, with the hypotheses they used. They
     /// are reused while those hypotheses are still assumed, and committed to
     /// `typing` when the outermost proof ends (see `commit_provisional`).
     provisional: HashMap<PosAtom, (ValidationResult, HashSet<PosAtom>)>,
@@ -468,8 +468,11 @@ impl Engine {
                     },
                 }
             }
-            for (n, l) in hyp_as_set.iter() {
-                typing.insert_passed(n.clone(), *l);
+            for (n, l) in hyp_as_set.into_iter() {
+                match assumed(&l, schema) {
+                    Either::Right(_) => typing.insert_passed(n, l),
+                    Either::Left(errors) => typing.insert_failed(n, l, errors),
+                }
             }
         }
         let result = self.check_node_idx(node, label, schema, rdf, &typing, hyp)?;
@@ -480,25 +483,28 @@ impl Engine {
         // A failure found while assuming the hypotheses also holds without them
         // (validation is monotone; negation is stratified), so it is final. A
         // success that used hypotheses is provisional until they are settled.
-        if used.is_empty() || result.is_left() {
+        // It is the other way round for a negated pair.
+        if used.is_empty() || result.is_right() != assumed(label, schema).is_right() {
             self.typing.insert(key, result.clone());
         } else {
             self.provisional.insert(key, (result.clone(), used.clone()));
             self.hyp_deps.extend(used);
         }
         if hyp.is_empty() {
-            self.commit_provisional();
+            self.commit_provisional(schema);
         }
 
         Ok(result)
     }
 
-    /// Settles the provisional successes once the outermost proof is done: the
-    /// largest set of them whose hypotheses are all successes (in the set or
-    /// already in the typing) is consistent, so it belongs to the greatest
-    /// fixpoint and is kept. The rest depended on a pair that failed and will be
-    /// proved again if asked for.
-    fn commit_provisional(&mut self) {
+    /// Settles the provisional results once the outermost proof is done: the
+    /// largest set of them whose hypotheses all have the result that was assumed
+    /// (in the set or already in the typing) is consistent, so it belongs to the
+    /// greatest fixpoint and is kept. The rest depended on a pair with another
+    /// result and will be proved again if asked for.
+    fn commit_provisional(&mut self, schema: &SchemaIR) {
+        let as_assumed =
+            |pair: &PosAtom, result: &ValidationResult| result.is_right() == assumed(&pair.1, schema).is_right();
         let mut kept: HashSet<PosAtom> = self.provisional.keys().cloned().collect();
         loop {
             let dropped: Vec<PosAtom> = kept
@@ -507,7 +513,7 @@ impl Engine {
                     !self.provisional[*k]
                         .1
                         .iter()
-                        .all(|d| kept.contains(d) || self.typing.get(d).is_some_and(Either::is_right))
+                        .all(|d| kept.contains(d) || self.typing.get(d).is_some_and(|it| as_assumed(d, it)))
                 })
                 .cloned()
                 .collect();
@@ -738,8 +744,8 @@ impl Engine {
 
     /// Proves `node@idx` as a component of a connective, with the same result
     /// [`Self::check_node_ref`] gives for a component found in the typing. A pair
-    /// that is already being proved up the stack is assumed to hold, as `prove`
-    /// does for its dependencies.
+    /// that is already being proved up the stack counts as [`assumed`], as in
+    /// `prove` for its dependencies.
     fn prove_component<R>(
         &mut self,
         node: &Node,
@@ -764,7 +770,7 @@ impl Engine {
         }
     }
 
-    /// [`Self::prove`], or without reasons a yes for a pair that is already being proved.
+    /// [`Self::prove`], or what is [`assumed`] for a pair that is already being proved.
     fn prove_or_assume<R>(
         &mut self,
         node: &Node,
@@ -779,7 +785,7 @@ impl Engine {
         let key = (node.clone(), *idx);
         if hyp.contains(&key) {
             self.hyp_deps.insert(key);
-            return Ok(Either::Right(Vec::new()));
+            return Ok(assumed(idx, schema));
         }
         prove_deeper(|| self.prove(node, idx, hyp, schema, rdf))
     }
@@ -1268,6 +1274,16 @@ impl Engine {
 
     pub fn insert_pending(&mut self, atom: &Atom) {
         self.pending.insert((*atom).clone());
+    }
+}
+
+/// What a pair with this shape counts as while it is being proved, without reasons: a yes, but a no for one that
+/// [`SchemaIR::is_negated`].
+fn assumed(idx: &ShapeLabelIdx, schema: &SchemaIR) -> ValidationResult {
+    if schema.is_negated(idx) {
+        Either::Left(Vec::new())
+    } else {
+        Either::Right(Vec::new())
     }
 }
 
