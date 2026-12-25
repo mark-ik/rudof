@@ -3,6 +3,7 @@ use rudof_rdf::rdf_core::RdfDataConfig;
 use serde::{Deserialize, Serialize};
 use shex_ast::ir::external_resolver::{ExternalShapeResolver, ExternalShapeResolverRegistry};
 use shex_ast::shapemap::ShapemapConfig;
+use shex_ast::{Node, ShapeLabelIdx};
 use std::fmt::{Debug, Formatter};
 use std::sync::Arc;
 
@@ -17,6 +18,16 @@ pub(crate) struct Stop(Arc<dyn Fn() -> bool + Send + Sync>);
 impl Debug for Stop {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.write_str("Stop")
+    }
+}
+
+/// What a caller knows already, see [`ValidatorConfig::with_verdicts`].
+#[derive(Clone)]
+pub(crate) struct Verdicts(Arc<dyn Fn(&Node, &ShapeLabelIdx) -> Option<bool> + Send + Sync>);
+
+impl Debug for Verdicts {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Verdicts")
     }
 }
 
@@ -67,6 +78,11 @@ pub struct ValidatorConfig {
     /// Cannot be loaded from TOML.
     #[serde(skip)]
     pub(crate) stop: Option<Stop>,
+
+    /// Asked before a node is checked, see [`Self::with_verdicts`].
+    /// Cannot be loaded from TOML.
+    #[serde(skip)]
+    pub(crate) verdicts: Option<Verdicts>,
 
     /// Sink that receives every triple the validator reads from the data.
     /// Cannot be loaded from TOML — install it programmatically via
@@ -130,6 +146,7 @@ impl ValidatorConfig {
             external_resolvers: ExternalShapeResolverRegistry::default(),
             typing_observer: None,
             stop: None,
+            verdicts: None,
             read_sink: None,
             valid_sink: None,
             invalid_sink: None,
@@ -210,6 +227,17 @@ impl ValidatorConfig {
     #[must_use]
     pub fn with_stop(mut self, stop: impl Fn() -> bool + Send + Sync + 'static) -> Self {
         self.stop = Some(Stop(Arc::new(stop)));
+        self
+    }
+
+    /// `verdicts` can say whether a node conforms to a shape. Such a node is not checked, and a result only names it.
+    /// Without this, the check of one node goes through all of the nodes that it refers to.
+    #[must_use]
+    pub fn with_verdicts(
+        mut self,
+        verdicts: impl Fn(&Node, &ShapeLabelIdx) -> Option<bool> + Send + Sync + 'static,
+    ) -> Self {
+        self.verdicts = Some(Verdicts(Arc::new(verdicts)));
         self
     }
 
@@ -298,6 +326,11 @@ impl ValidatorConfig {
     /// Whether a validation has to end now.
     pub fn is_stopped(&self) -> bool {
         rudof_rdf::cancellation::is_cancelled() || self.stop.as_ref().is_some_and(|stop| (stop.0)())
+    }
+
+    /// Whether `node` conforms to the shape at `idx`, if the caller knows it.
+    pub(crate) fn verdict(&self, node: &Node, idx: &ShapeLabelIdx) -> Option<bool> {
+        self.verdicts.as_ref().and_then(|verdicts| (verdicts.0)(node, idx))
     }
 
     pub fn read_sink(&self) -> Option<&TriplesSink> {

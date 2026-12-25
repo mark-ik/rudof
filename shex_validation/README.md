@@ -32,6 +32,7 @@ See the [API reference](https://docs.rs/shex_validation) for all public types an
 
 - The `engine` module runs the validation. It uses the `rbe` crate to match the triples of a node against the triple expressions of a shape. It caches the results with the `rudof_typing` crate.
 - The `extended` module checks a shape that extends others. It divides the triples of the node among the shapes with the search of `rbe`. The `partition`, `k_partitions` and `class_partitions` modules list divisions, and an error shows some of them. The [feasibility model](https://github.com/rudof-project/rudof/blob/master/dev-docs/shex/feasibility-model.md) design document describes it.
+- A caller can know some results already, for example from an index over the data. `ValidatorConfig::with_verdicts` takes them. The engine does not check such a node, and a reason only names it.
 - The validator can send the triples that it reads, and the valid and invalid subgraphs, to [`rudof_rdf_sink`](https://crates.io/crates/rudof_rdf_sink) sinks.
 
 ## License

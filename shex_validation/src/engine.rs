@@ -395,6 +395,14 @@ impl Engine {
         if let Some(cached) = self.typing.get(&key) {
             return Ok(cached.clone());
         }
+        if let Some(conforms) = self.config.verdict(node, label) {
+            let known = if conforms {
+                Either::Right(Vec::new())
+            } else {
+                Either::Left(Vec::new())
+            };
+            return Ok(known);
+        }
         if let Some((result, deps)) = self.provisional.get(&key)
             && deps.iter().all(|d| hyp.contains(d))
         {
