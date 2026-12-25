@@ -617,9 +617,7 @@ impl<'de> Deserialize<'de> for ValueSetValue {
                                     exclusions: Some(lit_excs),
                                 })
                             },
-                            None => {
-                                todo!()
-                            },
+                            None => Err(de::Error::missing_field("exclusions")),
                         },
                         None => Err(de::Error::missing_field("stem")),
                     },
@@ -774,6 +772,19 @@ impl<'de> Deserialize<'de> for ValueSetValue {
 mod tests {
     use super::*;
     use rudof_iri::IriS;
+
+    #[test]
+    fn a_range_without_exclusions_is_an_error() {
+        for (type_, stem) in [
+            ("IriStemRange", "http://a.example/"),
+            ("LiteralStemRange", "a"),
+            ("LanguageStemRange", "en"),
+        ] {
+            let json = format!(r#"{{ "type": "{type_}", "stem": "{stem}" }}"#);
+            let error = serde_json::from_str::<ValueSetValue>(&json).unwrap_err();
+            assert!(error.to_string().contains("exclusions"), "{error}");
+        }
+    }
 
     // Value set literals keep their lexical form so they compare as RDF terms.
     #[test]
