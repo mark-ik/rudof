@@ -387,6 +387,24 @@ fn test_add_triple_ref() {
 // TriG and N3
 
 #[test]
+fn test_a_new_blank_node_is_none_of_the_graph() {
+    let mut graph = OxigraphInMemory::from_str(
+        "_:1 <http://example.org/p> _:2, _:a .",
+        &RDFFormat::Turtle,
+        None,
+        &ReaderMode::Strict,
+    )
+    .unwrap();
+    let nodes = graph.quads().flat_map(|quad| [quad.subject.into(), quad.object]);
+    let nodes: HashSet<OxTerm> = nodes.collect();
+    assert_eq!(nodes.len(), 3);
+    let new = std::iter::repeat_with(|| graph.add_bnode().unwrap().into()).take(20);
+    let new: HashSet<OxTerm> = new.collect();
+    assert_eq!(new.len(), 20);
+    assert!(new.is_disjoint(&nodes));
+}
+
+#[test]
 fn test_parse_trig() {
     let trig = r#"
 prefix : <http://example.org/>

@@ -61,9 +61,6 @@ pub struct OxigraphInMemory {
     /// Optional base IRI for resolving relative IRIs.
     base: Option<IriS>,
 
-    /// Counter used to generate unique blank node identifiers.
-    bnode_counter: usize,
-
     /// The Oxigraph store that answers SPARQL queries. The first query builds it.
     #[cfg(feature = "sparql")]
     store: OnceLock<Store>,
@@ -1177,17 +1174,10 @@ impl BuildRDF for OxigraphInMemory {
 
     /// Generates a new unique blank node.
     ///
-    /// Each call to this method increments an internal counter to ensure uniqueness.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the blank node counter overflows (extremely unlikely).
+    /// It has a random identifier. A counted one can be the label of a node that the graph gets from elsewhere, such as
+    /// `_:a`, which is the number 10 for Oxigraph.
     fn add_bnode(&mut self) -> Result<Self::BNode, Self::Err> {
-        self.bnode_counter += 1;
-        let bn = u128::try_from(self.bnode_counter).map_err(|_| OxigraphInMemoryError::BlankNodeId {
-            msg: format!("Blank node counter overflow: {}", self.bnode_counter),
-        })?;
-        Ok(OxBlankNode::new_from_unique_id(bn))
+        Ok(OxBlankNode::default())
     }
 
     /// Adds a triple to the graph.
@@ -1255,7 +1245,6 @@ impl BuildRDF for OxigraphInMemory {
             graph: Graph::new().into(),
             pm: PrefixMap::new(),
             base: None,
-            bnode_counter: 0,
             #[cfg(feature = "sparql")]
             store: OnceLock::new(),
         }
