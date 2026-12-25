@@ -28,3 +28,9 @@ impl From<usize> for ShapeLabelIdx {
         ShapeLabelIdx(idx)
     }
 }
+
+impl From<ShapeLabelIdx> for usize {
+    fn from(idx: ShapeLabelIdx) -> Self {
+        idx.0
+    }
+}

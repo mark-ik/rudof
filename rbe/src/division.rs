@@ -72,25 +72,33 @@ where
         let Some(classes) = self.classes(values, holds, &stop) else {
             return false;
         };
+        let accept = |search: &Search| {
+            let mut matched = vec![Place::default(); values.len()];
+            let mut values = search.classes.iter().flat_map(|it| &it.values);
+            for (place, count) in search.numbers() {
+                values.by_ref().take(count).for_each(|value| matched[*value] = place);
+            }
+            accept(&matched)
+        };
+        self.search(classes, accept, stop)
+    }
+
+    /// Goes through the numbers that fit until `accept` or `stop` is true, and says whether `accept` was.
+    pub(crate) fn search(
+        &self,
+        mut classes: Vec<Class>,
+        mut accept: impl FnMut(&Search) -> bool,
+        stop: impl Fn() -> bool,
+    ) -> bool {
+        // Those with the fewest choices first
+        classes.sort_by_key(|it| it.places.len());
         let limits = self.limits.iter().map(|it| it.table);
-        let expressions: Vec<_> = self
-            .tables
-            .iter()
-            .copied()
-            .chain(limits)
-            .map(|it| it.rbe.rbe())
-            .collect();
+        let tables = self.tables.iter().copied().chain(limits);
+        let expressions: Vec<_> = tables.map(|it| it.rbe.rbe()).collect();
         let mut search = Search::new(PartialBag::new(&expressions), classes);
         while !stop() {
-            if search.is_complete() && self.fits(&search) {
-                let mut matched = vec![Place::default(); values.len()];
-                let mut values = search.classes.iter().flat_map(|it| &it.values);
-                for (place, count) in search.numbers() {
-                    values.by_ref().take(count).for_each(|value| matched[*value] = place);
-                }
-                if accept(&matched) {
-                    return true;
-                }
+            if search.is_complete() && self.fits(&search) && accept(&search) {
+                return true;
             }
             if !search.advance() {
                 break;
@@ -99,7 +107,7 @@ where
         false
     }
 
-    /// The values that are alike, those with the fewest choices first. `None` if one has no choice.
+    /// The values that are alike. `None` if one has no choice.
     fn classes(
         &self,
         values: &[(K, V, Ctx)],
@@ -136,9 +144,7 @@ where
         let classes = alike
             .into_iter()
             .map(|((key, by), values)| self.class(key, &by, values));
-        let mut classes = classes.collect::<Option<Vec<_>>>()?;
-        classes.sort_by_key(|it| it.places.len());
-        Some(classes)
+        classes.collect()
     }
 
     /// The class of the values with this key that these components accept.
@@ -186,7 +192,7 @@ where
 }
 
 /// Values that are alike.
-struct Class {
+pub(crate) struct Class {
     values: Vec<usize>,
     /// The components that they can go to.
     places: Vec<Place>,
@@ -209,6 +215,16 @@ struct Share {
 }
 
 impl Class {
+    /// So many values that these components accept, without a limit.
+    pub(crate) fn of(places: Vec<Place>, left: usize) -> Self {
+        Class {
+            values: Vec::new(),
+            places,
+            left,
+            shares: Vec::new(),
+        }
+    }
+
     /// Tells the limits that the component at `at` gets between `least` and `most` of the values that are left.
     fn tell(&mut self, numbers: &mut Numbers, at: usize, least: usize, most: usize) {
         for share in &mut self.shares {
@@ -270,7 +286,7 @@ impl Numbers {
 }
 
 /// Goes through how many values of each class each of its components gets, the largest numbers first.
-struct Search {
+pub(crate) struct Search {
     numbers: Numbers,
     classes: Vec<Class>,
     /// Each place of each class.

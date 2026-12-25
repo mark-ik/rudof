@@ -1,5 +1,6 @@
 //! Finds one match, for a caller that knows already which references hold.
 
+use crate::division::Class;
 use crate::match_cond::MatchKind;
 use crate::{Component, Context, Division, Key, Pending, RbeTable, Ref, Value};
 use core::hash::Hash;
@@ -36,6 +37,25 @@ where
         found.then(|| self.pending(values.iter().zip(matched)))?
     }
 
+    /// Whether [`Self::find_match`] finds a match, for a caller that knows how many values are accepted by which
+    /// components, and by no others.
+    pub fn fits(&self, kinds: impl IntoIterator<Item = (Vec<Component>, usize)>, stop: impl Fn() -> bool) -> bool {
+        let class = |(components, count): (Vec<Component>, usize)| {
+            let places: Vec<_> = components.into_iter().map(|it| (0, it)).collect();
+            (!places.is_empty()).then(|| Class::of(places, count))
+        };
+        let kinds = kinds.into_iter().filter(|(_, count)| *count > 0);
+        let Some(classes) = kinds.map(class).collect() else {
+            return false;
+        };
+        let division = Division {
+            tables: vec![self],
+            limits: Vec::new(),
+            others: Vec::new(),
+        };
+        division.search(classes, |_| true, stop)
+    }
+
     /// The references of the conditions with which these components accept these values.
     pub fn pending<'a>(
         &self,
@@ -65,7 +85,7 @@ mod tests {
     use proptest::prelude::*;
     use proptest::sample::select;
     use std::cell::Cell;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeSet, HashMap};
 
     type Part = (char, usize, (usize, usize), bool, usize);
 
@@ -157,7 +177,41 @@ mod tests {
                 }
                 prop_assert_eq!(pending, wanted);
             }
+
+            let mut kinds: HashMap<Vec<Component>, usize> = HashMap::new();
+            for (key, value, ctx) in &values {
+                let mut accepting = Vec::new();
+                for (component, _, condition) in table.components().filter(|(_, it, _)| *it == key) {
+                    let pending = condition.matches(value, ctx);
+                    if pending.is_ok_and(|it| it.iter_vr().all(|(value, reference, _)| holds(value, reference))) {
+                        accepting.push(component);
+                    }
+                }
+                *kinds.entry(accepting).or_default() += 1;
+            }
+            prop_assert_eq!(table.fits(kinds, || false), !expected.is_empty());
         }
+    }
+
+    #[test]
+    fn numbers_are_enough_to_say_whether_there_is_a_match() {
+        let mut table = Table::new();
+        let [first, second] = [(); 2].map(|()| table.add_component('p', &is_x()));
+        table.with_rbe(RbeStruct::and([
+            RbeStruct::symbol(first, 0, Max::IntMax(3_000)),
+            RbeStruct::symbol(second, 5, Max::IntMax(7_000)),
+        ]));
+        let both = || vec![first, second];
+        let fits = |kinds: &[(Vec<Component>, usize)]| table.fits(kinds.to_vec(), || false);
+        assert!(fits(&[(both(), 10_000)]));
+        assert!(!fits(&[(both(), 10_001)]));
+        assert!(fits(&[(both(), 9_000), (vec![second], 1_000)]));
+        assert!(!fits(&[(both(), 5), (vec![second], 7_001)]));
+        assert!(!fits(&[(vec![first], 5)]));
+        assert!(!fits(&[(both(), 5), (vec![], 1)]));
+        assert!(fits(&[(both(), 5), (vec![], 0)]));
+        assert!(!fits(&[]));
+        assert!(!table.fits([(both(), 10_000)], || true));
     }
 
     /// There are 2^10000 ways to give these values to the components.

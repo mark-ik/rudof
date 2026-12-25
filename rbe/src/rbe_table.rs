@@ -6,6 +6,7 @@ use crate::EmptyIter;
 use crate::Key;
 use crate::MatchCond;
 use crate::Pending;
+use crate::Rbe;
 use crate::RbeError;
 use crate::Ref;
 use crate::Value;
@@ -237,6 +238,11 @@ where
 
     pub fn with_rbe(&mut self, rbe: RbeStruct<Component>) {
         self.rbe = rbe;
+    }
+
+    /// The expression, with the components as its symbols.
+    pub fn expression(&self) -> &Rbe<Component> {
+        self.rbe.rbe()
     }
 
     /// Sound refutation test: returns `false` only if no assignment of the given values to

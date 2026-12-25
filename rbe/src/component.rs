@@ -19,6 +19,12 @@ impl Component {
     }
 }
 
+impl From<Component> for usize {
+    fn from(component: Component) -> Self {
+        component.0
+    }
+}
+
 impl Display for Component {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "C{}", self.0)

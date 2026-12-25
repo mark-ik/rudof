@@ -35,7 +35,7 @@ pub use shexr::*;
 type CResult<T> = Result<T, Box<SchemaIRError>>;
 
 /// The type of conditions used in this crate
-type Cond = MatchCond<Pred, Node, ShapeLabelIdx, SemanticActionContext, CondKind>;
+pub type Cond = MatchCond<Pred, Node, ShapeLabelIdx, SemanticActionContext, CondKind>;
 
 /// The type of expressions used in this crate
 pub type Expr = rbe::RbeTable<Pred, Node, ShapeLabelIdx, SemanticActionContext, CondKind>;
