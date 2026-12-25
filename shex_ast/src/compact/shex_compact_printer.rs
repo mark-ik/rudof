@@ -450,11 +450,7 @@ where
                 sem_acts,
                 annotations,
                 ..
-            } if id.is_some()
-                || sem_acts.is_some()
-                || annotations.is_some()
-                || !matches!((min, max), (None, None) | (Some(1), Some(1))) =>
-            {
+            } if id.is_some() || sem_acts.is_some() || annotations.is_some() || !matches!((min, max), (None, None)) => {
                 self.pp_te_unary(te)
             },
             _ => self.pp_te_body(te),
@@ -578,7 +574,7 @@ where
 
     fn pp_cardinality(&self, min: &Option<i32>, max: &Option<i32>) -> DocBuilder<'a, Arena<'a, A>, A> {
         match (min, max) {
-            (Some(1), Some(1)) | (None, None) => self.doc.nil(),
+            (None, None) => self.doc.nil(),
             (Some(0), Some(1)) => self.doc.space().append(self.doc.text("?")),
             (Some(0) | None, Some(-1)) => self.doc.space().append(self.doc.text("*")),
             (Some(1), Some(-1) | None) => self.doc.space().append(self.doc.text("+")),
@@ -1206,6 +1202,24 @@ mod tests {
         assert!(printed.contains("[ 0 00 +1 -2 0.0 .5 1e0 0.0E-1 ]"), "{printed}");
         let reparsed = ShExParser::parse(&printed, None, &iri!("http://default/")).unwrap();
         assert_eq!(schema, reparsed);
+    }
+
+    /// ShExJ tells a cardinality of one from none.
+    #[test]
+    fn a_cardinality_of_exactly_one_is_printed() {
+        use crate::compact::ShExParser;
+        for shape in [
+            "{ :p . {1} }",
+            "{ ( :p . ; :q . ) {1} }",
+            "{ ( :p . | :q . ) {1} ; :r . }",
+        ] {
+            let source = format!("prefix : <http://a.example/>\n:S {shape}");
+            let schema = ShExParser::parse(&source, None, &iri!("http://default/")).unwrap();
+            let printed = ShExFormatter::default().without_colors().format_schema(&schema);
+            assert!(printed.contains("{1,1}"), "{printed}");
+            let reparsed = ShExParser::parse(&printed, None, &iri!("http://default/")).unwrap();
+            assert_eq!(schema, reparsed);
+        }
     }
 
     #[test]
