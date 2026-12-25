@@ -7,15 +7,16 @@ use shex_ast::ir::{ast2ir::AST2IR, map_state::MapState, schema_ir::SchemaIR};
 use shex_ast::{ResolveMethod, ShExParser, ast::Schema};
 use std::sync::Arc;
 
-fn read(address: &str, schema: &str) -> (IriS, Schema) {
+fn read(address: &str, schema: &str) -> Result<(IriS, Schema), String> {
     let address = IriS::new_unchecked(address);
-    let schema = ShExParser::parse(schema, Some(address.clone()), &address).unwrap();
-    (address, schema)
+    let schema = ShExParser::parse(schema, Some(address.clone()), &address).map_err(|error| error.to_string())?;
+    Ok((address, schema))
 }
 
 /// Compiles the first schema with the others as the only ones that can be imported.
 fn compile(schemas: &[(&str, &str)]) -> Result<SchemaIR, String> {
-    let mut schemas = schemas.iter().map(|(address, schema)| read(address, schema));
+    let schemas: Result<Vec<_>, _> = schemas.iter().map(|(address, schema)| read(address, schema)).collect();
+    let mut schemas = schemas?.into_iter();
     let (address, schema) = schemas.next().unwrap();
     let given = ResolveMethod::Given(Arc::new(schemas.collect()));
     let mut compiled = SchemaIR::new(SemanticActionsRegistry::default());
@@ -47,6 +48,25 @@ mod tests {
         let schema = compile(&[FIRST, second, third, FIRST]).unwrap();
         // The first one is also there as an imported schema
         assert_eq!(schema.imported_schemas().len(), 3);
+    }
+
+    /// As other addresses in the schema.
+    #[test]
+    fn an_import_can_have_a_prefix_or_a_base() {
+        let there = ("http://b.example/dir/second", "<B> { <p> . }");
+        for import in [
+            "import <http://b.example/dir/second>",
+            "prefix b: <http://b.example/dir/> import b:second",
+            "base <http://b.example/dir/> import <second>",
+            "base <http://b.example/> base <dir/> import <second>",
+        ] {
+            let first = format!("{import} <http://a.example/A> {{ <http://a.example/p> @<http://b.example/dir/B> }}");
+            let schema = compile(&[("http://a.example/first", &first), there]);
+            let imported = schema.map(|schema| schema.imported_schemas().clone());
+            assert_eq!(imported, Ok(vec![IriS::new_unchecked(there.0)]), "{import}");
+        }
+        let unknown = compile(&[("http://a.example/first", "import b:second"), there]).unwrap_err();
+        assert!(unknown.contains("refix"), "{unknown}");
     }
 
     #[test]

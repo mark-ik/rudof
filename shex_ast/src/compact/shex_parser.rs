@@ -45,10 +45,12 @@ impl ShExParser<'_> {
             shex_statement_iterator: StatementIterator::new(src)?,
         };
         // let mut shapes_counter = 0;
+        let mut declared_base = None;
         for s in parser.shex_statement_iterator.by_ref() {
             match s? {
                 ShExStatement::BaseDecl { iri } => {
                     let iri = resolve(schema.base().as_ref(), iri);
+                    declared_base = Some(iri.clone());
                     schema = schema.with_base(Some(iri));
                 },
                 ShExStatement::PrefixDecl { alias, iri } => {
@@ -60,6 +62,8 @@ impl ShExParser<'_> {
                     schema = schema.with_start(Some(shape_expr))
                 },
                 ShExStatement::ImportDecl { iri } => {
+                    // Without a `BASE` it stays as it is written, and the importer resolves it
+                    let iri = iri.deref_iri(declared_base.as_ref(), schema.prefixes())?;
                     schema = schema.with_import(iri);
                 },
                 ShExStatement::ShapeDecl {
