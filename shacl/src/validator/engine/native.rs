@@ -7,11 +7,10 @@ use crate::validator::index::ClassIndex;
 use crate::validator::nodes::{FocusNodes, ValueNodes};
 use crate::validator::report::ValidationOutcome;
 use crate::validator::subgraph::SubgraphTracker;
-use crate::validator::{EditionRules, RecursionSemantics};
+use crate::validator::{EditionRules, Recursion, RecursionSemantics};
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::term::{Object, Term, Triple};
 use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
-use std::collections::HashSet;
 use std::fmt::Debug;
 use std::sync::Arc;
 
@@ -27,10 +26,8 @@ pub struct NativeEngine {
     class_index: Option<Arc<ClassIndex>>,
     /// Fixpoint semantics used to cut recursive shape references.
     recursion_semantics: RecursionSemantics,
-    /// `(node, shape)` pairs currently being validated further up this
-    /// engine's own call stack. Per-engine, in-progress state — never
-    /// shared across forks, unlike `cache`.
-    chain: HashSet<(Object, ShapeLabelIdx)>,
+    /// Per-engine, in-progress state — never shared across forks, unlike `cache`.
+    recursion: Recursion,
     node_exprs: NodeExprState,
     retention: Retention,
     edition_rules: EditionRules,
@@ -44,7 +41,7 @@ impl NativeEngine {
             cache: SharedTyping::new(),
             class_index: None,
             recursion_semantics,
-            chain: HashSet::new(),
+            recursion: Recursion::default(),
             node_exprs: NodeExprState::default(),
             retention: Retention::default(),
             edition_rules: EditionRules::default(),
@@ -140,7 +137,7 @@ impl<RDF: NeighsRDF + Debug + 'static> Engine<RDF> for NativeEngine {
             cache: self.cache.clone(),
             class_index: self.class_index.clone(),
             recursion_semantics: self.recursion_semantics,
-            chain: HashSet::new(),
+            recursion: Recursion::default(),
             node_exprs: NodeExprState::default(),
             retention: self.retention,
             edition_rules: self.edition_rules.clone(),
@@ -208,16 +205,8 @@ impl<RDF: NeighsRDF + Debug + 'static> Engine<RDF> for NativeEngine {
         self.recursion_semantics
     }
 
-    fn is_in_chain(&self, node: &Object, shape_idx: ShapeLabelIdx) -> bool {
-        self.chain.contains(&(node.clone(), shape_idx))
-    }
-
-    fn chain_enter(&mut self, node: Object, shape_idx: ShapeLabelIdx) {
-        self.chain.insert((node, shape_idx));
-    }
-
-    fn chain_exit(&mut self, node: &Object, shape_idx: ShapeLabelIdx) {
-        self.chain.remove(&(node.clone(), shape_idx));
+    fn recursion(&mut self) -> &mut Recursion {
+        &mut self.recursion
     }
 
     fn node_expr_state(&mut self) -> &mut NodeExprState {
@@ -270,7 +259,7 @@ impl<RDF: NeighsRDF + QueryRDF + Debug + 'static> Engine<RDF> for NativeEngine {
             cache: self.cache.clone(),
             class_index: self.class_index.clone(),
             recursion_semantics: self.recursion_semantics,
-            chain: HashSet::new(),
+            recursion: Recursion::default(),
             node_exprs: NodeExprState::default(),
             retention: self.retention,
             edition_rules: self.edition_rules.clone(),
@@ -351,16 +340,8 @@ impl<RDF: NeighsRDF + QueryRDF + Debug + 'static> Engine<RDF> for NativeEngine {
         self.recursion_semantics
     }
 
-    fn is_in_chain(&self, node: &Object, shape_idx: ShapeLabelIdx) -> bool {
-        self.chain.contains(&(node.clone(), shape_idx))
-    }
-
-    fn chain_enter(&mut self, node: Object, shape_idx: ShapeLabelIdx) {
-        self.chain.insert((node, shape_idx));
-    }
-
-    fn chain_exit(&mut self, node: &Object, shape_idx: ShapeLabelIdx) {
-        self.chain.remove(&(node.clone(), shape_idx));
+    fn recursion(&mut self) -> &mut Recursion {
+        &mut self.recursion
     }
 
     fn node_expr_state(&mut self) -> &mut NodeExprState {

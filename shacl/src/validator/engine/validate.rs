@@ -52,14 +52,10 @@ impl IRShape {
         shapes_graph: &IRSchema,
     ) -> Result<ValidationOutcome, ValidationError> {
         crate::with_stack(|| {
-            let mut entered_chain = Vec::new();
-            let outcome = self.validate_shape(store, runner, targets, source_shape, shapes_graph, &mut entered_chain);
-            // These nodes are no longer "in progress", even after an error
-            if let Some(idx) = shapes_graph.get_idx(self.id()) {
-                for obj in entered_chain {
-                    runner.chain_exit(&obj, *idx);
-                }
-            }
+            let depth = runner.recursion().depth();
+            let outcome = self.validate_shape(store, runner, targets, source_shape, shapes_graph);
+            // Its nodes are no longer "in progress", even after an error
+            runner.recursion().abandon(depth);
             outcome
         })
     }
@@ -138,8 +134,9 @@ impl IRShape {
         targets: Option<&FocusNodes<RDF>>,
         source_shape: Option<&IRShape>,
         shapes_graph: &IRSchema,
-        entered_chain: &mut Vec<Object>,
     ) -> Result<ValidationOutcome, ValidationError> {
+        let in_property = runner.recursion().is_in_property();
+
         // Get focus nodes
         let focus_nodes = match targets {
             None => &self.focus_nodes(store, runner, shapes_graph)?,
@@ -184,6 +181,7 @@ impl IRShape {
         let single_node_call = focus_nodes.len() == 1;
         let uncached_focus_nodes = if let Some(idx) = idx {
             let mut uncached = Vec::new();
+            let mut last_pair = None;
             for fnode in focus_nodes.iter() {
                 let node_object = RDF::term_as_object(fnode);
                 let Ok(obj) = node_object else {
@@ -195,15 +193,27 @@ impl IRShape {
                     cached_outcome.extend(outcome);
                     continue;
                 }
-                if runner.is_in_chain(&obj, *idx) {
-                    cached_outcome.extend(kept(cut_outcome(runner.recursion_semantics(), self, &obj), runner));
+                let pair = (obj, *idx);
+                if let Some(outcome) = runner.recursion().known(&pair, in_property) {
+                    check_max_results(self, &mut held, &outcome, runner)?;
+                    cached_outcome.extend(outcome);
                     continue;
                 }
-                if single_node_call {
-                    runner.chain_enter(obj.clone(), *idx);
-                    entered_chain.push(obj);
+                if runner.recursion().is_open(&pair) {
+                    let disallows = runner.edition_rules().disallows;
+                    let outcome = cut_outcome(runner.recursion_semantics(), self, &pair.0, &disallows);
+                    let outcome = kept(outcome, runner);
+                    let conforms = runner.conforms(&outcome);
+                    runner.recursion().assume(&pair, conforms, in_property);
+                    cached_outcome.extend(outcome);
+                    continue;
                 }
                 uncached.push(fnode.clone());
+                last_pair = Some(pair);
+            }
+            if !uncached.is_empty() {
+                let pair = last_pair.filter(|_| single_node_call);
+                runner.recursion().enter(pair, in_property);
             }
             FocusNodes::from_iter(uncached)
         } else {
@@ -278,6 +288,7 @@ impl IRShape {
                 // One call per value node, so that each one joins the recursion chain
                 for node in vn.iter() {
                     let node = FocusNodes::single(node.clone());
+                    runner.recursion().go_into_property();
                     let nested = shape.validate(store, runner, Some(&node), Some(self), shapes_graph)?;
                     // Results are kept once per path to a node, so they can double at each level
                     check_max_results(self, &mut held, &nested, runner)?;
@@ -350,8 +361,17 @@ impl IRShape {
                 }
             }
 
-            for (node_object, node_outcome) in by_focus {
-                runner.record_validation(node_object, *idx, node_outcome);
+            let outcomes = by_focus.into_iter().map(|(node, outcome)| {
+                let conforms = runner.conforms(&outcome);
+                ((node, *idx), outcome, conforms)
+            });
+            let outcomes = outcomes.collect();
+            let Some(settled) = runner.recursion().exit(outcomes) else {
+                runner.recursion().go_into_property();
+                return self.validate_shape(store, runner, Some(focus_nodes), source_shape, shapes_graph);
+            };
+            for ((node_object, idx), node_outcome) in settled {
+                runner.record_validation(node_object, idx, node_outcome);
             }
         }
 

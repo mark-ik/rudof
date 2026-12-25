@@ -26,7 +26,7 @@ use crate::validator::constraints::Owners;
 use crate::validator::nodes::{FocusNodes, ValueNodes};
 use crate::validator::report::ValidationOutcome;
 use crate::validator::subgraph::SubgraphTracker;
-use crate::validator::{EditionRules, RecursionSemantics};
+use crate::validator::{EditionRules, Recursion, RecursionSemantics};
 pub use native::NativeEngine;
 #[cfg(feature = "sparql-constraints")]
 use rudof_rdf::rdf_core::query::QueryRDF;
@@ -92,19 +92,10 @@ pub trait Engine<S: NeighsRDF>: Send {
     /// (a cycle) is encountered during validation.
     fn recursion_semantics(&self) -> RecursionSemantics;
 
-    /// Whether `(node, shape_idx)` is currently being validated further up
-    /// this engine's own call stack — i.e. a nested reference back to it
-    /// would be a cyclic (recursive) shape reference. Unlike
-    /// [`Self::has_validated`], this is per-engine, in-progress state, not
-    /// the shared, finished-results cache.
-    fn is_in_chain(&self, node: &Object, shape_idx: ShapeLabelIdx) -> bool;
-
-    /// Marks `(node, shape_idx)` as currently being validated, so a nested
-    /// call that reaches it again can be detected via [`Self::is_in_chain`].
-    fn chain_enter(&mut self, node: Object, shape_idx: ShapeLabelIdx);
-
-    /// Un-marks `(node, shape_idx)` once its validation has finished.
-    fn chain_exit(&mut self, node: &Object, shape_idx: ShapeLabelIdx);
+    /// The pairs of a node and a shape that this engine is validating, one inside of the other. A
+    /// nested reference back to one of them is a cyclic (recursive) shape reference. Unlike the
+    /// cache behind [`Self::has_validated`], this is never shared across forks.
+    fn recursion(&mut self) -> &mut Recursion;
 
     /// This engine's own node expression state, never shared across forks.
     fn node_expr_state(&mut self) -> &mut NodeExprState;

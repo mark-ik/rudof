@@ -86,6 +86,16 @@ impl ConformanceDisallows {
         }
     }
 
+    /// A severity that keeps a node from conforming, if there is one.
+    pub(crate) fn most_severe(&self) -> Severity {
+        match self {
+            ConformanceDisallows::Only(severities) if !self.contains(&Severity::Violation) => {
+                severities.first().cloned().unwrap_or(Severity::Violation)
+            },
+            _ => Severity::Violation,
+        }
+    }
+
     /// Whether none of the results of `outcome` has a disallowed severity.
     pub fn conforms(&self, outcome: &ValidationOutcome) -> bool {
         self.disallowed(outcome).next().is_none()
