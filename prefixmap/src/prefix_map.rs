@@ -554,6 +554,20 @@ impl PrefixMap {
     }
 }
 
+/// The characters that a local name can have after a `\`, see the rule `PN_LOCAL_ESC`
+const ESCAPED: &str = "_~.-!$&'()*+,;=/?#@%";
+
+/// The part of an IRI that a local name stands for: `a\/b` is `a/b`
+fn without_escapes(local: &str) -> String {
+    let mut chars = local.chars().peekable();
+    let mut result = String::with_capacity(local.len());
+    while let Some(c) = chars.next() {
+        let escaped = (c == '\\').then(|| chars.next_if(|e| ESCAPED.contains(*e))).flatten();
+        result.push(escaped.unwrap_or(c));
+    }
+    result
+}
+
 /// Checks that `s` is a local name of a prefixed name, as in the rule
 /// `PN_LOCAL` of Turtle, SPARQL and ShExC (the empty string is also valid):
 ///
@@ -568,7 +582,7 @@ fn is_local_name(s: &str) -> bool {
                 let hex = (chars.next(), chars.next());
                 matches!(hex, (Some(a), Some(b)) if a.is_ascii_hexdigit() && b.is_ascii_hexdigit())
             },
-            '\\' => matches!(chars.next(), Some(e) if "_~.-!$&'()*+,;=/?#@%".contains(e)),
+            '\\' => chars.next().is_some_and(|e| ESCAPED.contains(e)),
             ':' => true,
             '.' => !first,
             c if c.is_ascii_digit() => true,
@@ -689,7 +703,7 @@ impl PrefixMap {
                     return Ok(iri.clone());
                 }
                 // Not `IriS::extend`, which adds a `/` to some namespaces
-                Ok(IriS::new(&format!("{}{local}", iri.as_str()))?)
+                Ok(IriS::new(&format!("{}{}", iri.as_str(), without_escapes(&local)))?)
             },
             None => Err(PrefixMapError::PrefixNotFound {
                 prefix,
@@ -795,6 +809,20 @@ mod tests {
         for invalid in ["/S1", "a/b", "a#b", ".a", "a.", "-a", "%2", "a b", "a?b"] {
             assert!(!is_local_name(invalid), "{invalid} should not be a valid local name");
         }
+    }
+
+    #[test]
+    fn test_resolve_local_name_with_escapes() {
+        let pm: PrefixMap = HashMap::from([("ex", "http://a.example/")]).try_into().unwrap();
+        for (local, iri) in [
+            (r"a\-b", "http://a.example/a-b"),
+            (r"a\/b\.", "http://a.example/a/b."),
+            (r"\%41", "http://a.example/%41"),
+            ("a.b", "http://a.example/a.b"),
+        ] {
+            assert_eq!(pm.resolve_prefix_local("ex", local).unwrap().as_str(), iri);
+        }
+        assert!(pm.resolve_prefix_local("ex", r"a\b").is_err());
     }
 
     #[test]

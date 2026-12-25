@@ -573,32 +573,18 @@ where
     }
 
     fn pp_cardinality(&self, min: &Option<i32>, max: &Option<i32>) -> DocBuilder<'a, Arena<'a, A>, A> {
-        match (min, max) {
-            (None, None) => self.doc.nil(),
-            (Some(0), Some(1)) => self.doc.space().append(self.doc.text("?")),
-            (Some(0) | None, Some(-1)) => self.doc.space().append(self.doc.text("*")),
-            (Some(1), Some(-1) | None) => self.doc.space().append(self.doc.text("+")),
-            (Some(m), Some(n)) => self
-                .doc
-                .space()
-                .append(self.doc.text("{"))
-                .append(self.doc.text(m.to_string()))
-                .append(self.doc.text(","))
-                .append(self.doc.text(n.to_string()))
-                .append(self.doc.text("}")),
-            (Some(m), None) => self
-                .doc
-                .space()
-                .append(self.doc.text("{"))
-                .append(self.doc.text(m.to_string()))
-                .append(self.doc.text(",}")),
-            (None, Some(n)) => self
-                .doc
-                .space()
-                .append(self.doc.text("{,"))
-                .append(self.doc.text(n.to_string()))
-                .append(self.doc.text("}")),
+        if min.is_none() && max.is_none() {
+            return self.doc.nil();
         }
+        // In ShExJ a number that isn't there is 1, and a maximum of -1 stands for none
+        let cardinality = match (min.unwrap_or(1), max.unwrap_or(1)) {
+            (0, 1) => "?".to_owned(),
+            (0, -1) => "*".to_owned(),
+            (1, -1) => "+".to_owned(),
+            (min, -1) => format!("{{{min},*}}"),
+            (min, max) => format!("{{{min},{max}}}"),
+        };
+        self.doc.space().append(self.doc.text(cardinality))
     }
 
     fn pp_extra(&self) -> impl Fn(&Vec<IriRef>, &ShExCompactPrinter<'a, A>) -> DocBuilder<'a, Arena<'a, A>, A> {

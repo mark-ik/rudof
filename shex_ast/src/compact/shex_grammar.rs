@@ -32,8 +32,9 @@ use rudof_rdf::rdf_core::{
     RDFError,
     term::literal::{ConcreteLiteral, Lang, NumericLiteral},
 };
+use rust_decimal::Decimal;
 use std::num::ParseIntError;
-use std::{collections::VecDeque, fmt::Debug};
+use std::{collections::VecDeque, fmt::Debug, str::FromStr};
 use thiserror::Error;
 
 /// `[1] shexDoc ::= directive* ((notStartAction | startActions) statement*)?`
@@ -517,29 +518,18 @@ fn string_length(i: Span<'_>) -> IRes<'_, XsFacet> {
 }
 
 fn min_length(i: Span<'_>) -> IRes<'_, XsFacet> {
-    let (i, (_, (), n)) = (keyword_no_case("MINLENGTH"), tws0, pos_integer).parse(i)?;
+    let (i, (_, (), n)) = (keyword_no_case("MINLENGTH"), tws0, natural).parse(i)?;
     Ok((i, XsFacet::min_length(n)))
 }
 
 fn max_length(i: Span<'_>) -> IRes<'_, XsFacet> {
-    let (i, (_, (), n)) = (keyword_no_case("MAXLENGTH"), tws0, pos_integer).parse(i)?;
+    let (i, (_, (), n)) = (keyword_no_case("MAXLENGTH"), tws0, natural).parse(i)?;
     Ok((i, XsFacet::max_length(n)))
 }
 
 fn length(i: Span<'_>) -> IRes<'_, XsFacet> {
-    let (i, (_, (), n)) = (keyword_no_case("LENGTH"), tws0, pos_integer).parse(i)?;
+    let (i, (_, (), n)) = (keyword_no_case("LENGTH"), tws0, natural).parse(i)?;
     Ok((i, XsFacet::length(n)))
-}
-
-fn pos_integer(i: Span<'_>) -> IRes<'_, usize> {
-    let (i, n) = integer()(i)?;
-    let u: usize;
-    if n < 0 {
-        Err(Err::Error(error_position!(i, ErrorKind::Digit)))
-    } else {
-        u = n as usize;
-        Ok((i, u))
-    }
 }
 
 /// `[30] numericFacet ::= numericRange numericLiteral | numericLength INTEGER`
@@ -564,10 +554,10 @@ fn numeric_range_lit<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, XsFacet> {
 /// `From [30] numericLength INTEGER`
 fn numeric_length_int<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, XsFacet> {
     move |i| {
-        let (i, (numeric_length, n)) = (numeric_length, integer()).parse(i)?;
+        let (i, (numeric_length, n)) = (numeric_length, natural).parse(i)?;
         let nm = match numeric_length {
-            NumericLength::FractionDigits => XsFacet::NumericFacet(NumericFacet::FractionDigits(n as usize)),
-            NumericLength::TotalDigits => XsFacet::NumericFacet(NumericFacet::TotalDigits(n as usize)),
+            NumericLength::FractionDigits => XsFacet::NumericFacet(NumericFacet::FractionDigits(n)),
+            NumericLength::TotalDigits => XsFacet::NumericFacet(NumericFacet::TotalDigits(n)),
         };
         Ok((i, nm))
     }
@@ -597,36 +587,8 @@ fn numeric_range(i: Span<'_>) -> IRes<'_, NumericRange> {
 fn shape_definition<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, ShapeExpr> {
     map_error(
         move |i| {
-            let (i, (qualifiers, _, maybe_triple_expr, _, annotations, (), sem_actions)) = (
-                qualifiers(),
-                token_tws("{"),
-                maybe_triple_expr(),
-                token_tws("}"),
-                annotations,
-                tws0,
-                semantic_actions,
-            )
-                .parse(i)?;
-            let closed = if qualifiers.contains(&Qualifier::Closed) {
-                Some(true)
-            } else {
-                None
-            };
-            let mut extra = Vec::new();
-            let mut extends = Vec::new();
-            for q in qualifiers {
-                match q {
-                    Qualifier::Extends(label) => extends.push(label),
-                    Qualifier::Closed => {},
-                    Qualifier::Extra(ps) => {
-                        for p in ps {
-                            extra.push(p)
-                        }
-                    },
-                }
-            }
-            let maybe_extra = if extra.is_empty() { None } else { Some(extra) };
-            let maybe_extends = if extends.is_empty() { None } else { Some(extends) };
+            let (i, (shape, annotations, (), sem_actions)) =
+                (shape_without_annotations, annotations, tws0, semantic_actions).parse(i)?;
             let annotations = if annotations.is_empty() {
                 None
             } else {
@@ -634,12 +596,7 @@ fn shape_definition<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, ShapeExpr> {
             };
             Ok((
                 i,
-                ShapeExpr::shape(
-                    Shape::new(closed, maybe_extra, maybe_triple_expr)
-                        .with_annotations(annotations)
-                        .with_sem_acts(sem_actions)
-                        .with_extends(maybe_extends),
-                ),
+                ShapeExpr::shape(shape.with_annotations(annotations).with_sem_acts(sem_actions)),
             ))
         },
         || ShExParseError::ExpectedShapeDefinition,
@@ -648,29 +605,26 @@ fn shape_definition<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, ShapeExpr> {
 
 /// `[34] inlineShapeDefinition ::= qualifiers '{' tripleExpression? '}'`
 fn inline_shape_definition(i: Span<'_>) -> IRes<'_, ShapeExpr> {
+    map(shape_without_annotations, ShapeExpr::shape).parse(i)
+}
+
+/// What a shape definition and an inline one have in common
+fn shape_without_annotations(i: Span<'_>) -> IRes<'_, Shape> {
     let (i, (qualifiers, _, maybe_triple_expr, _)) =
         (qualifiers(), token_tws("{"), maybe_triple_expr(), token_tws("}")).parse(i)?;
-    let closed = if qualifiers.contains(&Qualifier::Closed) {
-        Some(true)
-    } else {
-        None
-    };
+    let closed = qualifiers.contains(&Qualifier::Closed).then_some(true);
     let mut extra = Vec::new();
+    let mut extends = Vec::new();
     for q in qualifiers {
         match q {
-            Qualifier::Extends(_) => {
-                todo!()
-            },
+            Qualifier::Extends(label) => extends.push(label),
             Qualifier::Closed => {},
-            Qualifier::Extra(ps) => {
-                for p in ps {
-                    extra.push(p)
-                }
-            },
+            Qualifier::Extra(ps) => extra.extend(ps),
         }
     }
-    let maybe_extra = if extra.is_empty() { None } else { Some(extra) };
-    Ok((i, ShapeExpr::shape(Shape::new(closed, maybe_extra, maybe_triple_expr))))
+    let extra = (!extra.is_empty()).then_some(extra);
+    let extends = (!extends.is_empty()).then_some(extends);
+    Ok((i, Shape::new(closed, extra, maybe_triple_expr).with_extends(extends)))
 }
 
 fn maybe_triple_expr<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, Option<TripleExpr>> {
@@ -1642,13 +1596,10 @@ fn repeat_range<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, Cardinality> {
     map_error(
         move |i| {
             let (i, (_, min, maybe_rest_range, _)) =
-                (token("{"), integer(), opt(rest_range()), cut(token("}"))).parse(i)?;
+                (token("{"), natural, opt(rest_range()), cut(token("}"))).parse(i)?;
             let cardinality = match maybe_rest_range {
-                None => Cardinality::exact(min as i32),
-                Some(maybe_max) => match maybe_max {
-                    None => Cardinality::min_max(min as i32, -1),
-                    Some(max) => Cardinality::min_max(min as i32, max),
-                },
+                None => Cardinality::exact(min),
+                Some(maybe_max) => Cardinality::min_max(min, maybe_max.unwrap_or(-1)),
             };
             Ok((i, cardinality))
         },
@@ -1670,7 +1621,7 @@ fn rest_range<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, Option<i32>> {
 
 /// From rest_range, integer_or_star = INTEGER | "*"
 fn integer_or_star(i: Span<'_>) -> IRes<'_, i32> {
-    alt((map(integer(), |n| n as i32), map(token_tws("*"), |_| -1))).parse(i)
+    alt((natural, map(token_tws("*"), |_| -1))).parse(i)
 }
 
 /// `[69] <RDF_TYPE> ::= "a"`
@@ -1882,20 +1833,18 @@ fn integer<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, i128> {
     )
 }
 
+/// An `INTEGER` that counts something, so it is not negative.
+fn natural<T: FromStr<Err = ParseIntError>>(i: Span<'_>) -> IRes<'_, T> {
+    map_res(preceded(opt(char('+')), digit1), |digits: Span<'_>| digits.parse()).parse(i)
+}
+
 /// `[20t] <DECIMAL> ::= [+-]? [0-9]* "." [0-9]+`
 fn decimal(i: Span<'_>) -> IRes<'_, NumericLiteral> {
     map_res(
-        pair(recognize(preceded(opt(sign), digit0)), preceded(token("."), digit1)),
-        |(whole, fraction)| {
-            let w = whole
-                .fragment()
-                .parse::<i64>()
-                .map_err(|e| RDFError::ConversionError { msg: e.to_string() })?;
-            let f = fraction
-                .fragment()
-                .parse::<u32>()
-                .map_err(|e| RDFError::ConversionError { msg: e.to_string() })?;
-            NumericLiteral::decimal_from_parts(w, f)
+        recognize((opt(sign), digit0, char('.'), digit1)),
+        |number: Span<'_>| match Decimal::from_str_exact(&number) {
+            Ok(number) => Ok(NumericLiteral::Decimal(number)),
+            Err(e) => Err(RDFError::ConversionError { msg: e.to_string() }),
         },
     )
     .parse(i)
@@ -1946,22 +1895,13 @@ fn is_pn_local_start(c: char) -> bool {
     c == ':' || is_digit(c) || is_pn_chars_u(c)
 }
 
+/// The rest of a local name. It ends with a dot only if that is escaped, and other dots are given back to the input.
 fn pn_local2(src: Span<'_>) -> IRes<'_, ()> {
-    match pn_local3(src) {
-        Ok((left, m)) => {
-            // if last is a '.', remove that
-            if m.ends_with('.') {
-                // TODO!!: Original parser had this:
-                // But I need to see how to remove the last character of left...
-                // Ok(((&src[m.len() - 1..]), ()))
-                tracing::error!("This code is pending review when the last is a '.' {left}");
-                Ok((left, ()))
-            } else {
-                Ok((left, ()))
-            }
-        },
-        Err(e) => Err(e),
-    }
+    let (_, m) = pn_local3(src)?;
+    let name = m.trim_end_matches('.');
+    let escaped = usize::from(name.ends_with('\\'));
+    let (left, _name) = src.take_split(name.len() + escaped);
+    Ok((left, ()))
 }
 
 fn pn_local3(i: Span<'_>) -> IRes<'_, Span<'_>> {
