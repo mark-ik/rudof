@@ -1,4 +1,5 @@
 use std::fmt::Display;
+use std::sync::Arc;
 
 use prefixmap::{PrefixMap, PrefixMapError};
 use rbe::RbeTable;
@@ -10,13 +11,14 @@ use shex_ast::{
 
 #[derive(Debug, Clone)]
 pub struct PartitionsDisplay {
-    partitions: Vec<PartitionDisplay>,
+    /// Shared, because the reasons for each part show all of them
+    partitions: Arc<[PartitionDisplay]>,
 }
 
 impl PartitionsDisplay {
     pub fn new(partitions: &[PartitionDisplay]) -> PartitionsDisplay {
         PartitionsDisplay {
-            partitions: partitions.to_vec(),
+            partitions: partitions.into(),
         }
     }
 

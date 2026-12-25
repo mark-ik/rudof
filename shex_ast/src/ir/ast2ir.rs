@@ -53,6 +53,10 @@ const MAX_LEVELS: usize = 512;
 /// on, they double at each step.
 const MAX_INCLUDED: usize = 1 << 18;
 
+/// In how many ways a shape can extend others: the shapes that it extends, directly or through others and once
+/// for each way that leads there, and the choices that the `OR`s among them leave. A check goes through all of them.
+const MAX_EXTENDED: usize = 1 << 10;
+
 #[derive(Debug, Default)]
 /// AST2IR compile a Schema in AST (JSON) to IR (Intermediate Representation).
 pub struct AST2IR {
@@ -176,8 +180,8 @@ impl AST2IR {
         compiled_schema.set_local_shapes_counter(local_shapes);
         compiled_schema.set_imported_schemas(visited);
         compiled_schema.increment_total_shapes(local_shapes);
-        compiled_schema.build_dependency_graph();
         compiled_schema.build_inheritance_graph();
+        compiled_schema.build_dependency_graph();
         let cycles = compiled_schema.extends_cycles();
         if !cycles.is_empty() {
             let cycles = cycles
@@ -186,6 +190,12 @@ impl AST2IR {
                 .collect::<Vec<_>>()
                 .join(", ");
             return Err(Box::new(SchemaIRError::ExtendsCycle { cycles }));
+        }
+        if let Some(idx) = compiled_schema.extends_too_much(MAX_EXTENDED) {
+            return Err(Box::new(SchemaIRError::ExtendsTooMuch {
+                shape: compiled_schema.show_idx(&idx),
+                most: MAX_EXTENDED,
+            }));
         }
         Ok(())
     }

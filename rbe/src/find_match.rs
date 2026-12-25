@@ -1,17 +1,9 @@
 //! Finds one match, for a caller that knows already which references hold.
-//!
-//! There are k^n ways to give n values to k components, and [`RbeTable::matches`] goes through them one by one.
-//! With the references known, two values that the same components accept are alike, and only how many of them
-//! each component gets matters. This search goes through these numbers, without those that
-//! [`RbeStruct::feasible`] refutes.
 
 use crate::match_cond::MatchKind;
-use crate::rbe_struct::RbeStruct;
-use crate::{Bag, Component, Context, Key, Pending, RbeTable, Ref, Value};
+use crate::{Component, Context, Division, Key, Pending, RbeTable, Ref, Value};
 use core::hash::Hash;
-use indexmap::IndexMap;
 use serde::Serialize;
-use std::collections::HashMap;
 use std::fmt::Debug;
 
 impl<K, V, R, Ctx, P> RbeTable<K, V, R, Ctx, P>
@@ -22,10 +14,7 @@ where
     Ctx: Context,
     P: MatchKind<K, V, R, Ctx> + Clone + PartialEq + Eq + Hash + Debug + Serialize,
 {
-    /// Looks for a way to give each value to a component that accepts it, with numbers that fit the expression.
-    /// A component accepts a value if its condition does, and if `holds` is true for the references of that
-    /// condition. `accept` gets the component of each value and can refuse a match: the search then goes on with
-    /// other numbers. It gives up as soon as `stop` is true.
+    /// Looks for a way to give each value to a component that accepts it: see [`Division::find`].
     pub fn find_match(
         &self,
         values: &[(K, V, Ctx)],
@@ -33,217 +22,45 @@ where
         mut accept: impl FnMut(&[Component]) -> bool,
         stop: impl Fn() -> bool,
     ) -> Option<Pending<K, V, R>> {
-        let mut accepted = Vec::with_capacity(values.len());
-        // The places of the values that the same components accept
-        let mut classes: IndexMap<Vec<Component>, Vec<usize>> = IndexMap::new();
-        for (place, (key, value, ctx)) in values.iter().enumerate() {
-            if stop() {
-                return None;
-            }
-            let mut by: IndexMap<Component, Pending<K, V, R>> = IndexMap::new();
-            for component in self.key_components.get(key)? {
-                if let Ok(mut pending) = self.component_cond[component].matches(value, ctx)
-                    && pending.iter_vr().all(|(value, reference, _)| holds(value, reference))
-                {
-                    pending.annotate_key(key);
-                    by.insert(*component, pending);
-                }
-            }
-            if by.is_empty() {
-                return None;
-            }
-            classes.entry(by.keys().copied().collect()).or_default().push(place);
-            accepted.push(by);
-        }
-        // Those with the fewest choices first
-        classes.sort_by(|a, _, b, _| a.len().cmp(&b.len()));
-
-        let mut search = Search::new(
-            &self.rbe,
-            classes.iter().map(|(by, places)| (by.as_slice(), places.len())),
-        );
-        while !stop() {
-            if search.is_complete() && self.rbe.accepts(&search.bag(), self.open) {
-                let mut matched = vec![Component::new(); values.len()];
-                let mut places = classes.values().flatten();
-                for (component, count) in search.numbers() {
-                    places
-                        .by_ref()
-                        .take(count)
-                        .for_each(|place| matched[*place] = component);
-                }
-                if accept(&matched) {
-                    let mut pending = Pending::empty();
-                    for (mut by, component) in accepted.into_iter().zip(&matched) {
-                        pending.merge(by.swap_remove(component)?);
-                    }
-                    return Some(pending);
-                }
-            }
-            if !search.advance() {
-                break;
-            }
-        }
-        None
-    }
-}
-
-/// Goes through how many values of each class each of its components gets, the largest numbers first.
-struct Search<'a> {
-    rbe: &'a RbeStruct<Component>,
-    /// How many values each component has, and how many it can have at most.
-    least: HashMap<Component, usize>,
-    most: HashMap<Component, usize>,
-    /// The components of each class, and how many of its values are left.
-    classes: Vec<(&'a [Component], usize)>,
-    /// Each component of each class, as places in `classes`.
-    steps: Vec<(usize, usize)>,
-    /// How many values each step has given, and the fewest that it can give.
-    given: Vec<(usize, usize)>,
-    refuted: bool,
-}
-
-impl<'a> Search<'a> {
-    fn new(rbe: &'a RbeStruct<Component>, classes: impl Iterator<Item = (&'a [Component], usize)>) -> Self {
-        let classes: Vec<_> = classes.collect();
-        let mut most = HashMap::new();
-        let mut steps = Vec::new();
-        for (class, (components, count)) in classes.iter().enumerate() {
-            for (at, component) in components.iter().enumerate() {
-                *most.entry(*component).or_insert(0) += count;
-                steps.push((class, at));
-            }
-        }
-        let least = most.keys().map(|component| (*component, 0)).collect();
-        Search {
-            rbe,
-            least,
-            most,
-            classes,
-            steps,
-            given: Vec::new(),
-            refuted: false,
-        }
-    }
-
-    fn is_complete(&self) -> bool {
-        self.given.len() == self.steps.len()
-    }
-
-    fn numbers(&self) -> impl Iterator<Item = (Component, usize)> {
-        let components = self.steps.iter().map(|(class, at)| self.classes[*class].0[*at]);
-        components.zip(self.given.iter().map(|(count, _)| *count))
-    }
-
-    fn bag(&self) -> Bag<Component> {
-        let mut bag = Bag::new();
-        for (component, count) in self.numbers() {
-            bag.insert_many(component, count);
-        }
-        bag
-    }
-
-    /// Goes on by one step, or goes back by one if there is nothing more to try there. `false` at the end.
-    fn advance(&mut self) -> bool {
-        let next = if self.refuted || self.is_complete() {
-            let Some((count, fewest)) = self.take_back() else {
-                return false;
-            };
-            (count > fewest).then(|| (count - 1, fewest))
-        } else {
-            let (most, fewest) = self.range();
-            (most >= fewest).then_some((most, fewest))
+        let division = Division {
+            tables: vec![self],
+            limits: Vec::new(),
+            others: Vec::new(),
         };
-        match next {
-            Some((count, fewest)) => self.give(count, fewest),
-            None => self.refuted = true,
+        let mut matched = Vec::new();
+        let accept = |places: &[(usize, Component)]| {
+            matched = places.iter().map(|(_, component)| *component).collect();
+            accept(&matched)
+        };
+        let found = division.find(values, holds, accept, stop);
+        found.then(|| self.pending(values.iter().zip(matched)))?
+    }
+
+    /// The references of the conditions with which these components accept these values.
+    pub fn pending<'a>(
+        &self,
+        matched: impl IntoIterator<Item = (&'a (K, V, Ctx), Component)>,
+    ) -> Option<Pending<K, V, R>>
+    where
+        K: 'a,
+        V: 'a,
+        Ctx: 'a,
+    {
+        let mut pending = Pending::empty();
+        for ((key, value, ctx), component) in matched {
+            let mut more = self.component_cond.get(&component)?.matches(value, ctx).ok()?;
+            more.annotate_key(key);
+            pending.merge(more);
         }
-        true
+        Some(pending)
     }
-
-    /// The next component gets `count` of the values that are left in its class.
-    fn give(&mut self, count: usize, fewest: usize) {
-        let (class, at) = self.steps[self.given.len()];
-        let (components, left) = &mut self.classes[class];
-        *self.least.entry(components[at]).or_default() += count;
-        *self.most.entry(components[at]).or_default() -= *left - count;
-        *left -= count;
-        for later in &components[at + 1..] {
-            *self.most.entry(*later).or_default() -= count;
-        }
-        self.given.push((count, fewest));
-        self.refuted = !self.rbe.feasible(&self.least, &self.most);
-    }
-
-    fn take_back(&mut self) -> Option<(usize, usize)> {
-        let (count, fewest) = self.given.pop()?;
-        let (class, at) = self.steps[self.given.len()];
-        let (components, left) = &mut self.classes[class];
-        *left += count;
-        *self.least.entry(components[at]).or_default() -= count;
-        *self.most.entry(components[at]).or_default() += *left - count;
-        for later in &components[at + 1..] {
-            *self.most.entry(*later).or_default() += count;
-        }
-        Some((count, fewest))
-    }
-
-    /// The most and the fewest values that the next component can get. The rest of its class has to be enough for the
-    /// components after it, and no more than they can take.
-    fn range(&mut self) -> (usize, usize) {
-        let (class, at) = self.steps[self.given.len()];
-        let (components, left) = self.classes[class];
-        let (most, fewest) = self.bounds(components[at], left);
-        let (mut enough, mut needed) = (0, 0);
-        for later in &components[at + 1..] {
-            let (most, fewest) = self.bounds(*later, left);
-            enough += most;
-            needed += fewest;
-        }
-        (
-            most.min(left.saturating_sub(needed)),
-            fewest.max(left.saturating_sub(enough)),
-        )
-    }
-
-    /// The most and the fewest of these values that a component can get, if only its own numbers matter.
-    fn bounds(&mut self, component: Component, values: usize) -> (usize, usize) {
-        let most = first_of(values, |count| !self.allows(component, count + 1, 0));
-        let fewest = first_of(values, |count| self.allows(component, 0, values - count));
-        (most, fewest)
-    }
-
-    /// Whether a component can get at least `more` values, and `fewer` less than it could.
-    fn allows(&mut self, component: Component, more: usize, fewer: usize) -> bool {
-        let before = (self.least[&component], self.most[&component]);
-        self.least.insert(component, before.0 + more);
-        self.most.insert(component, before.1 - fewer);
-        let allows = self.rbe.feasible(&self.least, &self.most);
-        self.least.insert(component, before.0);
-        self.most.insert(component, before.1);
-        allows
-    }
-}
-
-/// The first number for which a test holds that goes on to hold, `end` if there is none before.
-fn first_of(end: usize, mut test: impl FnMut(usize) -> bool) -> usize {
-    let (mut from, mut to) = (0, end);
-    while from < to {
-        let middle = from + (to - from) / 2;
-        if test(middle) {
-            to = middle;
-        } else {
-            from = middle + 1;
-        }
-    }
-    from
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Max;
     use crate::rbe_table::tests::{Table, is_x, is_y, ref_};
+    use crate::{Max, RbeStruct};
     use proptest::collection::{hash_set, vec};
     use proptest::prelude::*;
     use proptest::sample::select;

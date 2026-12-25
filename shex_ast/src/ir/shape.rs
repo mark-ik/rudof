@@ -106,8 +106,9 @@ impl Shape {
         format!("Shape {closed}{extra}")
     }*/
 
-    /// Adds an edge to each shape referenced by a triple constraint, also when
-    /// the reference is inside an `And` (e.g. `:p @:S %ext{ ... %}`).
+    /// Adds an edge to each shape that this one extends, and to each shape referenced
+    /// by a triple constraint, also when the reference is inside an `And` (e.g.
+    /// `:p @:S %ext{ ... %}`).
     ///
     /// `EXTRA` adds no negative edge, although a value of an extra predicate
     /// that doesn't match the reference is allowed: with it, common recursive
@@ -115,9 +116,12 @@ impl Shape {
     /// non-stratified. So the negative structure test `Cycle2Extra` of the test
     /// suite (`:S EXTRA :a { :a @:S }`) is not rejected.
     pub fn add_edges(&self, source: ShapeLabelIdx, graph: &mut DependencyGraph, pos_neg: PosNeg) {
+        for extended in &self.extends {
+            graph.add_edge(source, *extended, pos_neg);
+        }
         for (_component, _pred, cond) in self.expr.components() {
             let mut refs = Vec::new();
-            collect_cond_refs(&cond, &mut refs);
+            collect_cond_refs(cond, &mut refs);
             for r in refs {
                 graph.add_edge(source, r, pos_neg);
             }
@@ -128,7 +132,7 @@ impl Shape {
         let mut result: HashMap<Pred, Vec<ShapeLabelIdx>> = HashMap::new();
         for (_component, pred, cond) in self.expr.components() {
             let mut refs = Vec::new();
-            collect_cond_refs(&cond, &mut refs);
+            collect_cond_refs(cond, &mut refs);
             if !refs.is_empty() {
                 result.entry(pred.clone()).or_default().extend(refs);
             }

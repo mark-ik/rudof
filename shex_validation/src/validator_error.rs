@@ -1,6 +1,7 @@
 use crate::PartitionsDisplay;
 use crate::Reasons;
 use crate::ValidatorErrors;
+use crate::engine::prove_deeper;
 use crate::no_match_reason::NoMatchReason;
 use prefixmap::PrefixMap;
 use prefixmap::error::PrefixMapError;
@@ -288,10 +289,10 @@ fn add_errors_to_tree<'a>(
             _ => node.is_some() && err.non_conforming_node() == node,
         };
         if repeats_the_line {
-            err.build_tree(tree, nodes_prefixmap, schema, width)?;
+            prove_deeper(|| err.build_tree(tree, nodes_prefixmap, schema, width))?;
         } else {
             let mut child_tree = Tree::new(err.root_qualified(nodes_prefixmap, schema, width)?);
-            err.build_tree(&mut child_tree, nodes_prefixmap, schema, width)?;
+            prove_deeper(|| err.build_tree(&mut child_tree, nodes_prefixmap, schema, width))?;
             tree.leaves.push(child_tree);
         }
     }
@@ -471,11 +472,11 @@ impl ValidatorError {
             | ValidatorError::ShapeAndError { errors, .. }
             | ValidatorError::ParentShapeMainShapeFailed { errors, .. }
             | ValidatorError::ParentShapeFailed { errors, .. }
-            | ValidatorError::ShapeExtendsError { errors, .. } => {
+            | ValidatorError::ShapeExtendsError { errors, .. } => prove_deeper(|| {
                 for error in errors.iter() {
                     error.collect_paths(schema, paths, constraints);
                 }
-            },
+            }),
             ValidatorError::ShapeFailed { errors, .. } => {
                 for error in errors {
                     error.collect_paths(schema, paths, constraints);

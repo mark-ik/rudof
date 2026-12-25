@@ -53,6 +53,9 @@ pub enum SchemaIRError {
     #[error("Inclusions (&label) add more than {parts} triple constraints, shapes and values to the schema")]
     TooManyInclusions { parts: usize },
 
+    #[error("The shape {shape} extends others in more than {most} ways")]
+    ExtendsTooMuch { shape: String, most: usize },
+
     #[error("Converting min value {min} must be positive")]
     MinLessZero { min: i32 },
 

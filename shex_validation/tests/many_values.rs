@@ -76,4 +76,20 @@ mod tests {
         assert!(conforms(schema, ":x :a 1, 2, 3 ; :b 1 ; :c 1, 2 ."));
         assert!(!conforms(schema, ":x :a 1, 2 ; :b 1 ; :c 1, 2 ."));
     }
+
+    #[test]
+    fn a_shape_that_extends_another_takes_its_values() {
+        let data: String = (0..1_000).map(|at| format!(":x :p {at} .\n")).collect();
+        for (own, theirs, expected) in [
+            (":p [ 1 2 3 ] {2}", "{ :p . * }", true),
+            (":p . {2}", "{ :p . {998} }", true),
+            (":p . {2}", "{ :p . {997} }", false),
+            (":p [ 1 2 ] {2} ; :p [ 1 3 ] ; :p [ 2 3 ]", "{ :p . * }", false),
+            (":p [ 1 2 3 ] {2}", "{ :p . * } AND { :p . {998} }", true),
+            (":p [ 1 2 3 ] {2}", "{ :p . * } AND NOT { :p . {998} }", false),
+        ] {
+            let schema = format!(":T {theirs} :S EXTENDS @:T {{ {own} }}");
+            assert_eq!(conforms(&schema, &data), expected, "{schema}");
+        }
+    }
 }

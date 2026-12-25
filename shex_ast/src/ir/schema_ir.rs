@@ -54,6 +54,14 @@ pub struct SchemaIR {
     start_acts: Vec<SemAct>,
 }
 
+/// What [`SchemaIR::extend_alternatives`] does with a shape expression.
+#[derive(Clone, Copy)]
+struct Alternatives {
+    steps: usize,
+    alternatives: usize,
+    has_bucket: bool,
+}
+
 impl SchemaIR {
     pub fn new(registry: SemanticActionsRegistry) -> SchemaIR {
         SchemaIR {
@@ -206,6 +214,53 @@ impl SchemaIR {
     /// Returns the descendants of the shape expression corresponding to the given index
     pub fn descendants(&self, idx: &ShapeLabelIdx) -> Vec<ShapeLabelIdx> {
         self.inheritance_graph.descendants(idx)
+    }
+
+    /// Returns the shape expressions that extend the one of the given index directly: declarations, and branches of
+    /// an `OR` (see [`Self::besides`])
+    pub fn children(&self, idx: &ShapeLabelIdx) -> Vec<ShapeLabelIdx> {
+        self.inheritance_graph.children(idx)
+    }
+
+    /// What has to hold together with the one of [`Self::children`] at `idx`: nothing for a declaration. A branch of
+    /// an `OR` needs what its declaration has around that `OR`, as in `<D> ( @<X> OR EXTENDS @<S> { … } ) AND { … }`.
+    pub fn besides(&self, idx: &ShapeLabelIdx) -> Vec<ShapeLabelIdx> {
+        let mut besides = Vec::new();
+        let mut at = *idx;
+        while let Some(ShapeExprLocation::Operand { parent, index }) =
+            self.find_shape_idx(&at).and_then(ShapeExprInfo::location)
+        {
+            if let Some(ShapeExpr::ShapeAnd { exprs }) = self.find_shape_idx(parent).map(ShapeExprInfo::expr) {
+                let others = exprs.iter().enumerate().filter(|(other, _)| other != index);
+                besides.extend(others.map(|(_, idx)| *idx));
+            }
+            at = *parent;
+        }
+        besides
+    }
+
+    /// What is below the shapes that the shape at `idx` extends (see
+    /// <https://shexspec.github.io/spec/#satisfies-descendant>): the declaration that it is a part of, as a whole. Of
+    /// an `OR` it is only the branch with this shape. There is none for a shape after `NOT` or for the value of a
+    /// triple constraint.
+    fn below(&self, idx: &ShapeLabelIdx) -> Option<ShapeLabelIdx> {
+        let mut at = *idx;
+        let mut branch = None;
+        loop {
+            let info = self.find_shape_idx(&at)?;
+            match (info.label(), info.location()) {
+                (Some(ShapeLabel::Start), _) => return None,
+                (Some(_), _) if branch.is_some() && self.is_abstract(&at) => return None,
+                (Some(_), _) => return branch.or(Some(at)),
+                (None, Some(ShapeExprLocation::Operand { parent, .. })) => {
+                    if let ShapeExpr::ShapeOr { .. } = self.find_shape_idx(parent)?.expr() {
+                        branch = branch.or(Some(at));
+                    }
+                    at = *parent;
+                },
+                _ => return None,
+            }
+        }
     }
 
     pub fn set_semantic_actions_registry(&mut self, registry: Arc<SemanticActionsRegistry>) {
@@ -604,22 +659,22 @@ impl SchemaIR {
             return None;
         };
         let expr = shape.triple_expr();
-        let predicate = expr.get_key(component)?.iri().clone();
+        let predicate = expr.get_key(component)?.iri();
         // Components are numbered in the order their triple constraints are written, which is the
         // order in which `~predicate` selects them.
         let same_predicate: Vec<Component> = expr
             .components()
-            .filter(|(_, pred, _)| *pred.iri() == predicate)
+            .filter(|(_, pred, _)| pred.iri() == predicate)
             .map(|(c, _, _)| c)
             .collect();
         let nth = match same_predicate.len() {
             0 | 1 => None,
             _ => same_predicate.iter().position(|c| c == component),
         };
-        Some(
-            self.path_of(idx)?
-                .with_step(SchemaStep::TripleConstraint { predicate, nth }),
-        )
+        Some(self.path_of(idx)?.with_step(SchemaStep::TripleConstraint {
+            predicate: predicate.clone(),
+            nth,
+        }))
     }
 
     pub fn show_label(&self, label: &ShapeLabel) -> String {
@@ -718,6 +773,87 @@ impl SchemaIR {
         indexes
     }
 
+    /// A shape with more than `most` alternatives, or steps to find them (see [`Self::extend_alternatives`]). 30 shapes
+    /// that each extend the next one twice would never end, and the same goes for a check that tries all alternatives.
+    pub(crate) fn extends_too_much(&self, most: usize) -> Option<ShapeLabelIdx> {
+        let mut known = HashMap::new();
+        for component in self.combined_components() {
+            let found: Vec<_> = component
+                .iter()
+                .map(|idx| {
+                    (
+                        *idx,
+                        self.count_alternatives(idx, &mut HashSet::new(), &known, &mut (most + 1)),
+                    )
+                })
+                .collect();
+            for (idx, count) in found {
+                if let Some(ShapeExpr::Shape(shape)) = self.find_shape_idx(&idx).map(ShapeExprInfo::expr)
+                    && !shape.extends().is_empty()
+                    && count.steps.max(count.alternatives) > most
+                {
+                    return Some(idx);
+                }
+                known.insert(idx, count);
+            }
+        }
+        None
+    }
+
+    /// Goes the same way as [`Self::extend_alternatives_rec`]. `known` has what the shape expressions in `path` don't
+    /// change, and `left` is the number of steps after which it gives up.
+    fn count_alternatives(
+        &self,
+        idx: &ShapeLabelIdx,
+        path: &mut HashSet<ShapeLabelIdx>,
+        known: &HashMap<ShapeLabelIdx, Alternatives>,
+        left: &mut usize,
+    ) -> Alternatives {
+        if let Some(count) = known.get(idx) {
+            return *count;
+        }
+        let mut all = Alternatives {
+            steps: 1,
+            alternatives: 1,
+            has_bucket: false,
+        };
+        *left = left.saturating_sub(1);
+        if *left == 0 || !path.insert(*idx) {
+            return all;
+        }
+        let mut count = |idx: &ShapeLabelIdx| {
+            let count = with_stack(|| self.count_alternatives(idx, path, known, left));
+            all.steps = all.steps.saturating_add(count.steps);
+            count
+        };
+        match self.find_shape_idx(idx).map(ShapeExprInfo::expr) {
+            Some(ShapeExpr::Shape(shape)) => {
+                let extended = shape.extends().iter().map(|it| count(it).alternatives);
+                all.alternatives = extended.fold(1, usize::saturating_mul);
+                all.has_bucket = true;
+            },
+            Some(ShapeExpr::ShapeOr { exprs }) => {
+                let found: Vec<_> = exprs.iter().map(count).collect();
+                all.alternatives = found.iter().fold(0, |sum, it| sum.saturating_add(it.alternatives));
+                all.has_bucket = found.iter().any(|it| it.has_bucket);
+            },
+            Some(ShapeExpr::ShapeAnd { exprs }) => {
+                if let Some(main) = exprs.iter().map(count).find(|it| it.has_bucket) {
+                    all.alternatives = main.alternatives;
+                    all.has_bucket = true;
+                }
+            },
+            Some(ShapeExpr::Ref { idx }) => {
+                let count = count(idx);
+                all.alternatives = count.alternatives;
+                all.has_bucket = count.has_bucket;
+            },
+            _ => {},
+        }
+        path.remove(idx);
+        all
+    }
+
     /// Shows a list of shapes with their labels: `[:S, :T]`. A shape without
     /// label (an inner shape expression) is not shown.
     pub fn show_shapes(&self, shapes: &[ShapeLabelIdx]) -> String {
@@ -751,20 +887,26 @@ impl SchemaIR {
         let mut dep_graph = DependencyGraph::new();
         for (idx, info) in self.shapes.iter() {
             info.expr().add_edges(*idx, &mut dep_graph, PosNeg::pos(), self);
+            // A node also has a shape if it has one that extends it
+            for child in self.children(idx) {
+                for needed in std::iter::once(child).chain(self.besides(&child)) {
+                    dep_graph.add_edge(*idx, needed, PosNeg::pos());
+                }
+            }
         }
         self.dependency_graph = dep_graph
     }
 
     pub(crate) fn build_inheritance_graph(&mut self) {
         let mut inheritance_graph = InheritanceGraph::new();
-        for (idx, info) in self.shapes.iter() {
-            match info.expr() {
-                ShapeExpr::Shape(shape) => {
-                    for e in shape.extends() {
-                        inheritance_graph.add_edge(*idx, *e);
-                    }
-                },
-                _ => continue,
+        for idx in self.indexes() {
+            if let Some(ShapeExpr::Shape(shape)) = self.find_shape_idx(&idx).map(ShapeExprInfo::expr)
+                && !shape.extends().is_empty()
+                && let Some(below) = self.below(&idx)
+            {
+                for e in shape.extends() {
+                    inheritance_graph.add_edge(below, *e);
+                }
             }
         }
         self.inheritance_graph = inheritance_graph

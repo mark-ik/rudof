@@ -23,6 +23,7 @@ Most users do not use this crate directly. The [`shex_validation`](https://crate
 | `Bag` | A bag (multiset) of symbols. |
 | `Cardinality`, `Min`, `Max` | Repetition bounds. |
 | `RbeTable` | Matches a bag of values against an expression with conditions. |
+| `Division` | Divides a bag of values among several expressions that must all match. |
 | `feasibility` | The feasibility layer that ShEx `EXTENDS` uses. |
 
 ## Documentation
@@ -38,7 +39,7 @@ An earlier implementation in Scala is part of [SHEX-s](https://www.weso.es/shex-
 
 ## Internals
 
-The matcher computes derivatives of the expression for each symbol of the bag. The feasibility layer is described in the [feasibility model](https://github.com/rudof-project/rudof/blob/master/dev-docs/shex/feasibility-model.md) design document.
+The matcher computes derivatives of the expression for each symbol of the bag. `Division` and `RbeTable::find_match` do not try every way to give the values to the components. They search by the number of values that each component gets. The feasibility layer is described in the [feasibility model](https://github.com/rudof-project/rudof/blob/master/dev-docs/shex/feasibility-model.md) design document.
 
 Run the benchmark with:
 

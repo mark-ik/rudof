@@ -76,6 +76,8 @@ where
     /// expanding a surviving distribution.
     perms: Option<Vec<Vec<usize>>>,
     exhausted: bool,
+    /// Asked before each step of the search, which can go on for long without a partition.
+    stop: Option<&'a dyn Fn() -> bool>,
 }
 
 impl<'a, T, K, V, R, Ctx, P> ClassPartitionIterator<'a, T, K, V, R, Ctx, P>
@@ -129,12 +131,24 @@ where
             level: 0,
             perms: None,
             exhausted: false,
+            stop: None,
         };
         // Initial feasibility: refute before enumerating anything.
         if !iter.feasible_now() {
             iter.exhausted = true;
         }
         iter
+    }
+
+    /// Ends the enumeration as soon as `stop` is true.
+    #[must_use]
+    pub fn until(mut self, stop: &'a dyn Fn() -> bool) -> Self {
+        self.stop = Some(stop);
+        self
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stop.is_some_and(|stop| stop())
     }
 
     /// The candidate pool of a bucket: values of classes that can still reach it —
@@ -257,7 +271,7 @@ where
     type Item = Partitions<T, K, V, R, Ctx, P>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.exhausted {
+        if self.exhausted || self.is_stopped() {
             return None;
         }
         // Continue expanding the current distribution
@@ -291,6 +305,9 @@ where
             let have = have && {
                 let mut ok = self.feasible_now();
                 while !ok {
+                    if self.is_stopped() {
+                        return None;
+                    }
                     if !self.next_composition(self.level) {
                         break;
                     }

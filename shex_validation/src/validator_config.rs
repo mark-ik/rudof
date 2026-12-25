@@ -3,11 +3,22 @@ use rudof_rdf::rdf_core::RdfDataConfig;
 use serde::{Deserialize, Serialize};
 use shex_ast::ir::external_resolver::{ExternalShapeResolver, ExternalShapeResolverRegistry};
 use shex_ast::shapemap::ShapemapConfig;
+use std::fmt::{Debug, Formatter};
 use std::sync::Arc;
 
 use crate::ShExConfig;
 use crate::typing::TypingObserver;
 use rudof_rdf_sink::TriplesSink;
+
+/// Says that a validation has to end, see [`ValidatorConfig::with_stop`].
+#[derive(Clone)]
+pub(crate) struct Stop(Arc<dyn Fn() -> bool + Send + Sync>);
+
+impl Debug for Stop {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Stop")
+    }
+}
 
 /// This struct can be used to customize the behavour of ShEx validators
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,6 +62,11 @@ pub struct ValidatorConfig {
     /// programmatically via [`Self::with_typing_observer`].
     #[serde(skip)]
     pub(crate) typing_observer: Option<Arc<TypingObserver>>,
+
+    /// Asked again and again during a validation, see [`Self::with_stop`].
+    /// Cannot be loaded from TOML.
+    #[serde(skip)]
+    pub(crate) stop: Option<Stop>,
 
     /// Sink that receives every triple the validator reads from the data.
     /// Cannot be loaded from TOML — install it programmatically via
@@ -113,6 +129,7 @@ impl ValidatorConfig {
             check_negation_requirement: Self::default_check_negation_requirement(),
             external_resolvers: ExternalShapeResolverRegistry::default(),
             typing_observer: None,
+            stop: None,
             read_sink: None,
             valid_sink: None,
             invalid_sink: None,
@@ -184,6 +201,15 @@ impl ValidatorConfig {
     #[must_use]
     pub fn with_typing_observer(mut self, observer: Arc<TypingObserver>) -> Self {
         self.typing_observer = Some(observer);
+        self
+    }
+
+    /// Ends a validation as soon as `stop` is true. [`crate::Engine::check`] then gives
+    /// [`crate::ValidatorError::Cancelled`], and [`crate::Validator`] what it proved until then.
+    /// [`rudof_rdf::cancellation`] ends all validations of the process instead.
+    #[must_use]
+    pub fn with_stop(mut self, stop: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.stop = Some(Stop(Arc::new(stop)));
         self
     }
 
@@ -267,6 +293,11 @@ impl ValidatorConfig {
 
     pub fn typing_observer(&self) -> Option<Arc<TypingObserver>> {
         self.typing_observer.clone()
+    }
+
+    /// Whether a validation has to end now.
+    pub fn is_stopped(&self) -> bool {
+        rudof_rdf::cancellation::is_cancelled() || self.stop.as_ref().is_some_and(|stop| (stop.0)())
     }
 
     pub fn read_sink(&self) -> Option<&TriplesSink> {

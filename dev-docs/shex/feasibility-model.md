@@ -194,13 +194,15 @@ things to say about rolls (Item's `@<RoleCode>+`, `X_Human`'s `[ex:Human]`, `X_E
 `[ex:Engineer]`). Under partition semantics each triple feeds exactly one bucket — if the
 `X_ρ` shapes were buckets, the two triples could never satisfy three buckets and every
 partition would fail on data the spec accepts. They are conjunct *constraints*: evaluated
-over the relevant triples without consuming them. rudof today flat-maps every `Shape`
-conjunct of a `ShapeAnd` into the same bucket list (`shape_expr.rs` `get_triple_exprs`,
-ShapeAnd arm) — the redesign must route non-main conjuncts to the constraint side, as
-`get_main_shape_constraints` already does for the shape's own level. (This is also where
-Jena had its one-word `putIfAbsent`/`computeIfAbsent` bug that failed all 17 of its
-extends/RESTRICTS tests — evaluate constraints against the triples of the right
-hierarchy level, and test that path explicitly.)
+over the relevant triples without consuming them. `SchemaIR::extend_alternatives` keeps the
+two apart. Each constraint has a *scope*: the bucket shapes that it was written for. A
+constraint with shapes in it is checked for each division of the triples, over the triples
+that went to its scope. If no expression of the selection mentions a predicate, the
+constraint also sees the other triples of the node with that predicate. A `CLOSED` in the
+constraint only counts the triples of its scope. (This is also where Jena had its one-word
+`putIfAbsent`/`computeIfAbsent` bug that failed all 17 of its extends/RESTRICTS tests —
+evaluate constraints against the triples of the right hierarchy level, and test that path
+explicitly.)
 
 ## 4. Selection-OneOf is not TripleExpr-OneOf {#4-selection-oneof-is-not-tripleexpr-oneof}
 
@@ -217,10 +219,10 @@ differences from the `Fx(OneOf)` table row:
    `hi(t_bootSize) = 0` → `F` refutes. All six fail → nonconformant, correctly.
 2. **Matchables, `CLOSED`, and `EXTRA` are selection-dependent.** The matchable-predicate
    set is the union of σ's bucket alphabets — *not* the union over all branches.
-   rudof's `get_preds_extends` recurses through ShapeOr today and would over-approximate,
-   silently weakening `CLOSED` (the glovesSize example above would wrongly conform).
-   The closed-remainder check, the `EXTRA` excusal test, and the case-(a)/(b) triple
-   filtering in `check_node_shape_extends` all must move inside the per-selection loop.
+   `SchemaIR::get_preds_extends` goes through every branch of an `OR`. With its predicates
+   `CLOSED` would be too weak, and the glovesSize example above would wrongly conform.
+   So `Extended::check_selection` looks at `CLOSED`, at `EXTRA` and at the values that no
+   bucket accepts for each selection.
 
 Everything else — `F`, classes, arc consistency, distribution search, exact verification —
 is unchanged inside each selection. That is the whole point: **no new matching engine, one
@@ -244,16 +246,14 @@ Ordered so each step lands independently with tests.
    conjuncts attach to every alternative. `shex_ast/tests/extend_alternatives.rs` pins the
    §3 worked example: 2 alternatives for `<Contact1>`, 3 for `<Tools>`, and 6 for
    `<Person>` each with exactly 4 buckets (Item once) and 3 constraints.
-3. **Selection loop in `engine.rs::check_node_shape_extends`** — *landed*:
-   when any parent yields more than one alternative, `check_node_shape_extends_selections`
-   iterates the cartesian product of per-parent alternatives (odometer), merging each
-   selection σ with bucket dedup; `check_node_selection` builds σ-local buckets, candidate
-   predicates and CLOSED check, applies the σ-local M^∈/M^∉ triple filtering, evaluates σ's
-   constraint conjuncts through a direct evaluator (`check_node_constraint_expr` — the
-   typing-based `check_node_ref` cannot be used because anonymous conjuncts under a
-   previously-unreachable OR are never scheduled by the solver), then runs the existing
-   partition/RBE machinery. Parents with single alternatives keep the historical code path
-   byte-identical. Two supporting fixes were required: (a) `ShapeExpr::references` now
+3. **Selection loop in `shex_validation/src/extended.rs`** — *landed*:
+   `Extended::check` goes through the cartesian product of per-parent alternatives
+   (odometer) and merges each selection σ with bucket dedup. `Extended::check_selection`
+   takes the buckets, the candidate predicates, the values and the CLOSED check of σ alone.
+   `Selection::divide` looks for a division of the values among the buckets.
+   `Selection::holds` checks σ's constraint conjuncts over a division: `Given` has the
+   triples that a conjunct sees, and `Rest` checks the conjunct. Parents with single
+   alternatives go the same way. Two supporting fixes were required: (a) `ShapeExpr::references` now
    recurses through `Ref` targets (cycle-guarded), so value-reference dependencies behind
    `@<B>` indirections and OR branches (eg `ex:rolls @<RoleCode>` inside `<Item>`) are
    scheduled into the typing that `prove`/`dep` precompute; (b) step 1's dereference.
@@ -273,23 +273,18 @@ Ordered so each step lands independently with tests.
    (Or-branch co-occurrence refutation, exact upper bounds, mandatory symbols, exclusivity
    dissolving under `Plus`, count coupling deliberately ignored).
    `RbeTable::feasible_neighs(values)` derives per-component candidate counts from
-   `MatchCond` evaluation (an over-approximation of any partition share, hence sound) and
-   both engine paths — the historical `check_node_shape_extends` and the σ-loop's
-   `check_node_selection` — refute in front of `partitions_iter` with the new
-   `ValidatorError::TripleExprRefuted`, replacing k^n partition enumeration by an O(‖E‖)
-   test whenever a bucket is structurally unsatisfiable.
-   *Second half also landed*: `shex_validation/src/class_partitions.rs` replaces
-   `KPartitionIteratorMultiPredicate` at both engine call sites. Values are grouped into
-   classes by eligible bucket set; a depth-first search assigns count compositions per
-   class, and after every commitment each bucket is re-tested with `feasible_neighs`
-   against its *candidate pool* (values of classes that can still reach it) — pools shrink
-   as classes commit elsewhere, giving the cross-bucket propagation the per-bucket guard
-   cannot see. Surviving distributions are expanded into concrete partitions (multiset
-   permutations per class, odometer across classes) and verified by the derivative matcher
-   as before. Its unit tests include the differential contract against the old enumerator:
-   no invented partitions, identical valid-partition sets, never more enumeration than the
-   Cartesian space, plus upfront refutation and empty-neighbourhood cases.
-   (`k_partitions.rs` is retained as the differential oracle.)
+   `MatchCond` evaluation (an over-approximation of any partition share, hence sound).
+   *Second half also landed*: the search is `rbe/src/division.rs`. A `Division` has the
+   expressions of all buckets. Two values that the same components accept are alike, so the
+   search only decides how many values of each class go to each component. After each
+   decision it asks `feasible` again. `rbe/src/partial_bag.rs` keeps that answer part by
+   part, so that only the parts above the changed component are worked out again. A shape
+   that a constraint needs is a `Limit` of the search, if it extends nothing and the buckets
+   mention all its predicates. The search passes over divisions in which a limit cannot match.
+   `RbeTable::find_match` is the same search with one expression.
+   `shex_validation/src/class_partitions.rs` lists divisions one by one. The validator uses
+   it to show some of the wrong divisions in an error. (`k_partitions.rs` is retained as
+   the differential oracle.)
 5. **Differential testing** — *landed for the guard*: `rbe/tests/feasibility_differential.rs`
    exhaustively checks, over every sub-bag of a 6-value pool and four adversarial table
    patterns (shared-key Or, mandatory pair, coupled Plus, Star mixing with optional
@@ -307,6 +302,10 @@ Ordered so each step lands independently with tests.
    tests had never touched. rudof's derivative-based `rbe` is a different algorithm and may
    be clean — but the harness is cheap and the class of bug (non-canonical empty/failure
    states flowing through algebraic operations) is algorithm-independent.
+   For whole schemas `shex_validation/tests/extends_by_definition.rs` compares the validator
+   with the definition of `EXTENDS`, which tries every division. It makes random schemas and
+   data, with `ABSTRACT`, `AND`, `OR`, `NOT`, `CLOSED`, `EXTRA`, references and cycles. The
+   environment variable `CASES` sets how many.
 
 ## 6. Test plan {#6-test-plan}
 

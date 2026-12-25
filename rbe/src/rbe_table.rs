@@ -265,7 +265,7 @@ where
     pub fn matches(
         &self,
         values: Vec<(K, V, Ctx)>,
-    ) -> Result<MatchTableIter<K, V, R, Ctx, P>, RbeError<K, V, R, Ctx, P>> {
+    ) -> Result<MatchTableIter<'_, K, V, R, Ctx, P>, RbeError<K, V, R, Ctx, P>> {
         /*tracing::trace!(
             "Checking if RbeTable {} matches [{}]",
             &self,
@@ -280,7 +280,7 @@ where
         // which would surface as a fatal error instead of a normal non-conformant result)
         // and let the empty per-value candidate list propagate the failure naturally.
         let mut prefilter_failed = Vec::new();
-        for (key, value, ctx) in &values {
+        for (place, (key, value, ctx)) in values.iter().enumerate() {
             let components = self.key_components.get(key).unwrap_or(&cs_empty);
             let mut pairs = Vec::new();
             if components.len() > 1 {
@@ -293,7 +293,7 @@ where
                     match cond.matches(value, ctx) {
                         Ok(_) => {
                             pairs_found += 1;
-                            pairs.push((key.clone(), value.clone(), ctx.clone(), *component, cond.clone()));
+                            pairs.push((place, *component));
                         },
                         Err(err) => {
                             // trace!("Pre-filter: condition {cond} rejected value {value} for component {component}");
@@ -309,9 +309,8 @@ where
                 }
             } else {
                 for component in components {
-                    let cond = self.component_cond.get(component).unwrap();
                     pairs_found += 1;
-                    pairs.push((key.clone(), value.clone(), ctx.clone(), *component, cond.clone()));
+                    pairs.push((place, *component));
                 }
             }
             candidates.push(pairs);
@@ -355,8 +354,8 @@ where
             Ok(MatchTableIter::NonEmpty(IterCartesianProduct {
                 ways,
                 state: mp,
-                rbe: self.rbe.clone(),
-                open: self.open,
+                values,
+                table: self,
                 failed: prefilter_failed
                     .into_iter()
                     .map(|(key, value, component, err)| (Vec::new(), key, value, component, err))
@@ -421,7 +420,7 @@ where
     table: &'a RbeTable<K, V, R, Ctx, P>,
 }
 
-impl<K, V, R, Ctx, P> Iterator for ComponentsIter<'_, K, V, R, Ctx, P>
+impl<'a, K, V, R, Ctx, P> Iterator for ComponentsIter<'a, K, V, R, Ctx, P>
 where
     K: Key,
     V: Value,
@@ -429,13 +428,13 @@ where
     Ctx: Context,
     P: MatchKind<K, V, R, Ctx> + Clone + PartialEq + Eq + Hash + Debug + Serialize,
 {
-    type Item = (Component, K, MatchCond<K, V, R, Ctx, P>);
+    type Item = (Component, &'a K, &'a MatchCond<K, V, R, Ctx, P>);
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.current < self.table.component_counter {
             let c = Component::from(self.current);
-            let cond = self.table.component_cond.get(&c)?.clone();
-            let key = self.table.component_key[&c].clone();
+            let cond = self.table.component_cond.get(&c)?;
+            let key = &self.table.component_key[&c];
             self.current += 1;
             Some((c, key, cond))
         } else {
@@ -481,7 +480,7 @@ where
 }
 
 #[derive(Debug, Clone)]
-pub enum MatchTableIter<K, V, R, Ctx, P = ()>
+pub enum MatchTableIter<'a, K, V, R, Ctx, P = ()>
 where
     K: Key,
     V: Value,
@@ -490,10 +489,10 @@ where
     P: MatchKind<K, V, R, Ctx> + Clone + PartialEq + Eq + Hash + Debug + Serialize,
 {
     Empty(EmptyIter<K, V, R, Ctx, P>),
-    NonEmpty(IterCartesianProduct<K, V, R, Ctx, P>),
+    NonEmpty(IterCartesianProduct<'a, K, V, R, Ctx, P>),
 }
 
-impl<K, V, R, Ctx, P> Iterator for MatchTableIter<K, V, R, Ctx, P>
+impl<K, V, R, Ctx, P> Iterator for MatchTableIter<'_, K, V, R, Ctx, P>
 where
     K: Key,
     V: Value,
@@ -511,7 +510,7 @@ where
     }
 }
 
-impl<K, V, R, Ctx, P> MatchTableIter<K, V, R, Ctx, P>
+impl<K, V, R, Ctx, P> MatchTableIter<'_, K, V, R, Ctx, P>
 where
     K: Key,
     V: Value,
@@ -569,10 +568,11 @@ where
     }
 }
 
-type IterState<K, V, R, Ctx, P> = MultiProduct<IntoIter<(K, V, Ctx, Component, MatchCond<K, V, R, Ctx, P>)>>;
+/// The place of a value, and a component for it.
+type IterState = MultiProduct<IntoIter<(usize, Component)>>;
 
 #[derive(Debug, Clone)]
-pub struct IterCartesianProduct<K, V, R, Ctx, P = ()>
+pub struct IterCartesianProduct<'a, K, V, R, Ctx, P = ()>
 where
     K: Key,
     V: Value,
@@ -582,9 +582,9 @@ where
 {
     // Those that are left
     ways: usize,
-    state: IterState<K, V, R, Ctx, P>,
-    rbe: RbeStruct<Component>,
-    open: bool,
+    state: IterState,
+    values: Vec<(K, V, Ctx)>,
+    table: &'a RbeTable<K, V, R, Ctx, P>,
     // Candidates previously rejected by a per-value condition failure.
     // Grows as the iterator is driven; complete once it returns `None`.
     failed: Vec<FailedCandidate<K, V, R, Ctx, P>>,
@@ -596,7 +596,7 @@ where
     matched: Vec<Component>,
 }
 
-impl<K, V, R, Ctx, P> IterCartesianProduct<K, V, R, Ctx, P>
+impl<K, V, R, Ctx, P> IterCartesianProduct<'_, K, V, R, Ctx, P>
 where
     K: Key,
     V: Value,
@@ -613,7 +613,7 @@ where
     }
 }
 
-impl<K, V, R, Ctx, P> Iterator for IterCartesianProduct<K, V, R, Ctx, P>
+impl<K, V, R, Ctx, P> Iterator for IterCartesianProduct<'_, K, V, R, Ctx, P>
 where
     K: Key,
     V: Value,
@@ -627,10 +627,12 @@ where
         while self.ways > 0 {
             self.ways -= 1;
             let vs = self.state.next()?;
-            let candidate: Vec<(K, V)> = vs.iter().map(|(k, v, _, _, _)| (k.clone(), v.clone())).collect();
+            let value = |place: usize| &self.values[place];
+            let pair = |(place, _): &(usize, Component)| (value(*place).0.clone(), value(*place).1.clone());
             let mut pending: Pending<K, V, R> = Pending::empty();
-            for (k, v, ctx, component, cond) in &vs {
-                match cond.matches(v, ctx) {
+            for (place, component) in &vs {
+                let (k, v, ctx) = value(*place);
+                match self.table.component_cond[component].matches(v, ctx) {
                     Ok(mut new_pending) => {
                         /*tracing::trace!(
                             "Condition {} matches value {}, pending: {} for key {}",
@@ -644,15 +646,16 @@ where
                     },
                     Err(err) => {
                         //tracing::trace!("Failed condition: {cond} with value: {v} and key {k}, error: {err}");
+                        let candidate = vs.iter().map(pair).collect();
                         self.failed
                             .push((candidate, k.clone(), v.clone(), Some(*component), err.clone()));
                         return Some(Err(err));
                     },
                 }
             }
-            let components: Vec<_> = vs.into_iter().map(|(_, _, _, c, _)| c).collect();
+            let components: Vec<_> = vs.iter().map(|(_, c)| *c).collect();
             let bag = Bag::from_iter(components.iter().copied());
-            match self.rbe.match_bag_interval(&bag, self.open) {
+            match self.table.rbe.match_bag_interval(&bag, self.table.open) {
                 Ok(()) => {
                     //tracing::trace!("### Rbe {} matches bag {}", self.rbe, bag);
                     self.matched = components;
@@ -661,7 +664,7 @@ where
                 Err(err) => {
                     //tracing::trace!("### Rbe {} does not match bag {}, error: {err}", self.rbe, bag);
                     //trace!("### Skipped error: {err}!\n");
-                    self.failed_cardinality.push((candidate, err));
+                    self.failed_cardinality.push((vs.iter().map(pair).collect(), err));
                 },
             }
         }

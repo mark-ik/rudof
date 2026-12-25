@@ -42,5 +42,6 @@ url.workspace = true
 stacker.workspace = true    # deep recursive proofs (long reference chains)
 
 [dev-dependencies]
+proptest.workspace = true
 tracing-test.workspace = true
 rudof_rdf = { workspace = true, default-features = false, features = ["sparql"] }

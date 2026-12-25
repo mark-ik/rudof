@@ -1,6 +1,7 @@
 use std::fmt::Display;
 
 use crate::ShapeLabelIdx;
+use petgraph::Direction;
 use petgraph::algo::toposort;
 use petgraph::graphmap::GraphMap;
 use petgraph::visit::IntoEdgeReferences;
@@ -43,6 +44,11 @@ impl InheritanceGraph {
             }
         }
         ancestors
+    }
+
+    /// The nodes that extend the given node themselves, and not only through others
+    pub fn children(&self, node: &ShapeLabelIdx) -> Vec<ShapeLabelIdx> {
+        self.graph.neighbors_directed(*node, Direction::Incoming).collect()
     }
 
     /// In an inheritance graph these are the ndoes that are extended by the given node

@@ -1,12 +1,10 @@
-//! End-to-end tests for the selections path (extended parents containing a `ShapeOr`):
-//! split-constraint validation and diamond deduplication.
+//! End-to-end tests for shapes that extend others: split-constraint validation, also with an extended `ShapeOr`,
+//! diamond deduplication, and what counts as a shape below another.
 //!
-//! The fixtures force `check_node_shape_extends_selections` (some parent resolves to
-//! several alternatives) and pin the split-constraint semantics ported from
-//! `check_node_shape_extends`: a RESTRICTS-style conjunct is validated against the
-//! triples the partition allocated to the buckets in its scope — not against the whole
-//! neighbourhood (its CLOSED would reject siblings' triples) and not as a competing
-//! partition bucket (it would starve the main constraints).
+//! In the first ones some parent resolves to several alternatives. They pin the split-constraint semantics: a
+//! RESTRICTS-style conjunct is validated against the triples the partition allocated to the buckets in its scope, not
+//! against the whole neighbourhood (its CLOSED would reject siblings' triples) and not as a competing partition bucket
+//! (it would starve the main constraints).
 
 use rudof_iri::IriS;
 use rudof_rdf::rdf_core::RDFFormat;
@@ -147,5 +145,87 @@ BASE <http://a.example/>
                       <http://a.example/q> "x" ;
                       <http://a.example/r> "bad" ."#;
         assert!(!conforms(NOT_SCHEMA, bad, "http://a.example/NBottom"));
+    }
+
+    /// Whether `<s>` with these arcs conforms to `<S>`.
+    fn has(schema: &str, arcs: &str) -> bool {
+        let data = format!("@base <http://a.example/> . <s> {arcs} .");
+        conforms(schema, &data, "http://a.example/S")
+    }
+
+    #[test]
+    fn a_shape_below_another_counts_with_all_that_its_declaration_says() {
+        let schema = "ABSTRACT <S> { <p> . } <B> EXTENDS @<S> { <q> . } AND { <r> . }";
+        assert!(!has(schema, "<p> 1 ; <q> 1"));
+        assert!(has(schema, "<p> 1 ; <q> 1 ; <r> 1"));
+        let schema = "ABSTRACT <S> { <p> . } <B> NOT { <z> . } AND EXTENDS @<S> { <q> . }";
+        assert!(has(schema, "<p> 1 ; <q> 1"));
+        assert!(!has(schema, "<p> 1 ; <q> 1 ; <z> 1"));
+        let schema = "<S> { <p> [ 1 ] } <B> EXTENDS @<S> { <p> [ 2 ] } AND { <r> . }";
+        assert!(!has(schema, "<p> 1 , 2"));
+        assert!(has(schema, "<p> 1 , 2 ; <r> 1"));
+    }
+
+    #[test]
+    fn an_abstract_shape_below_another_does_not_count_itself() {
+        let schema = "ABSTRACT <S> { <p> . } ABSTRACT <B> EXTENDS @<S> { <q> . }";
+        assert!(!has(schema, "<p> 1 ; <q> 1"));
+        assert!(!has(&format!("{schema} AND {{ <r> . }}"), "<p> 1 ; <q> 1 ; <r> 1"));
+        assert!(has(&format!("{schema} <C> EXTENDS @<B> {{ }}"), "<p> 1 ; <q> 1"));
+    }
+
+    #[test]
+    fn a_branch_that_extends_another_shape_counts_with_what_is_around_it() {
+        let schema = "ABSTRACT <S> { <p> . } <B> ( { <z> . } OR EXTENDS @<S> { <q> . } ) AND { <r> . }";
+        assert!(!has(schema, "<p> 1 ; <q> 1"));
+        assert!(has(schema, "<p> 1 ; <q> 1 ; <r> 1"));
+        assert!(!has(schema, "<p> 1 ; <z> 1 ; <r> 1"));
+    }
+
+    #[test]
+    fn a_circle_through_not_and_extends_is_refused() {
+        let config = ValidatorConfig::default();
+        let refused = |schema: &str| Validator::new(&compile(schema, &config), &config).is_err();
+        assert!(refused("<S> { <p> . } <B> EXTENDS @<S> { } AND NOT @<S>"));
+        assert!(refused("<S> { <p> NOT @<B> } <B> EXTENDS @<S> { }"));
+        assert!(refused(
+            "<S> { <p> . } AND NOT @<T> <T> { <q> @<B> } <B> EXTENDS @<S> { }"
+        ));
+        assert!(!refused(
+            "<S> { <p> . } <B> EXTENDS @<S> { } AND NOT @<T> <T> { <q> . }"
+        ));
+        assert!(!refused("<S> { <p> @<B> ? } <B> EXTENDS @<S> { }"));
+    }
+
+    #[test]
+    fn a_closed_shape_has_only_arcs_that_a_triple_constraint_is_about() {
+        // EXTRA is about the values that a triple constraint doesn't accept
+        assert!(!has("<S> CLOSED EXTRA <q> { <p> . }", "<p> 1 ; <q> 1"));
+        assert!(has("<S> CLOSED EXTRA <q> { <p> . ; <q> [ 2 ] ? }", "<p> 1 ; <q> 1"));
+        let extended = |shape| format!("<T> {shape} <S> EXTENDS @<T> CLOSED EXTRA <q> {{ }}");
+        assert!(!has(&extended("{ <p> . }"), "<p> 1 ; <q> 1"));
+        assert!(has(&extended("{ <p> . ; <q> [ 2 ] ? }"), "<p> 1 ; <q> 1"));
+    }
+
+    #[test]
+    fn a_node_that_fails_a_shape_with_many_others_below_it() {
+        // Each step doubles the ways down
+        let steps = (0..7).map(|at| {
+            let next = at + 1;
+            format!(
+                "<A{at}> EXTENDS @<S{at}> {{ }} <B{at}> EXTENDS @<S{at}> {{ }}
+                 <S{next}> EXTENDS @<A{at}> EXTENDS @<B{at}> {{ }}\n"
+            )
+        });
+        let ladder: String = steps.collect();
+        let chain: String = (1..60)
+            .map(|at| format!("<C{}> EXTENDS @<C{at}> {{ }}\n", at + 1))
+            .collect();
+        for schema in [
+            format!("<S> {{ <p> . }} <S0> EXTENDS @<S> {{ }} {ladder}"),
+            format!("<S> {{ <p> . }} <C1> EXTENDS @<S> {{ }} {chain}"),
+        ] {
+            assert!(!has(&schema, "<q> 1"));
+        }
     }
 }

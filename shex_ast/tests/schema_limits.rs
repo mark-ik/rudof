@@ -141,6 +141,73 @@ mod tests {
     }
 
     #[test]
+    fn a_shape_can_extend_others_in_1024_ways() {
+        let refused = |schema: String, shape: &str| {
+            let error = load(schema).expect_err(shape);
+            assert_eq!(
+                error,
+                format!("The shape {shape} extends others in more than 1024 ways")
+            );
+        };
+        let chain = |end| {
+            let shapes = each(end, |at| format!("<S{}> EXTENDS @<S{at}> {{ }}\n", at + 1));
+            format!("<S0> {{ }} {shapes}")
+        };
+        assert!(load(chain(1_000)).is_ok());
+        refused(chain(5_000), "<http://a.example/S1024>");
+
+        // Each step doubles the ways up
+        let diamonds = |end| {
+            let shapes = each(end, |at| {
+                let next = at + 1;
+                format!(
+                    "<A{at}> EXTENDS @<S{at}> {{ }} <B{at}> EXTENDS @<S{at}> {{ }}
+                     <S{next}> EXTENDS @<A{at}> EXTENDS @<B{at}> {{ }}\n"
+                )
+            });
+            format!("<S0> {{ }} {shapes}")
+        };
+        assert!(load(diamonds(8)).is_ok());
+        assert!(load(diamonds(60)).is_err());
+
+        // Each step doubles the choices
+        let choices = |end| {
+            let shapes = each(end, |at| {
+                format!(
+                    "<S{}> EXTENDS @<C{at}> {{ }} <C{at}> @<S{at}> OR {{ <p{at}> . }}\n",
+                    at + 1
+                )
+            });
+            let both = each(end, |at| format!("EXTENDS @<C{at}> "));
+            format!("<S0> {{ }} {shapes} <S> {both} {{ }}")
+        };
+        assert!(load(choices(3)).is_ok());
+        assert!(load(choices(60)).is_err());
+    }
+
+    #[test]
+    fn a_reference_back_to_the_shape_can_be_extended() {
+        assert!(load("<A> @<A> AND { <p> . } <B> EXTENDS @<A> { }".to_owned()).is_ok());
+        // An AND is extended through its first operand with a shape, an OR through each of its operands
+        for (operator, is_ok) in [("AND", true), ("OR", false)] {
+            let all = each(20, |to| format!("@<A{to}> {operator} "));
+            let shapes = each(20, |at| format!("<A{at}> {all} {{ }}\n"));
+            assert_eq!(
+                load(format!("{shapes} <B> EXTENDS @<A0> {{ }}")).is_ok(),
+                is_ok,
+                "{operator}"
+            );
+        }
+    }
+
+    #[test]
+    fn choices_after_the_main_shape_are_not_ways_to_extend_it() {
+        let choices = each(2_000, |at| format!("{{ <p> [ {at} ] }} OR "));
+        let schema = format!("<A> {{ <p> . }} AND ( {choices} {{ }} ) <B> EXTENDS @<A> {{ }}");
+        assert!(load(schema).is_ok());
+    }
+
+    #[test]
     fn a_part_can_include_itself_in_an_inner_shape() {
         // The inner shapes that an inclusion adds refer to themselves, so they are there once more and not endlessly
         let schema = load("<S> { $<l> <p> { &<l> } ? }".to_owned()).unwrap();

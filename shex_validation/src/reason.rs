@@ -1,3 +1,4 @@
+use crate::engine::prove_deeper;
 use crate::{PartitionsDisplay, Reasons, ValidatorErrors};
 use prefixmap::PrefixMap;
 use prefixmap::error::PrefixMapError;
@@ -138,11 +139,11 @@ impl Reason {
             | Reason::ShapeOr { reasons, .. }
             | Reason::ParentShapePassed { reasons, .. }
             | Reason::PartitionComponent { reasons, .. }
-            | Reason::Partition { reasons, .. } => {
+            | Reason::Partition { reasons, .. } => prove_deeper(|| {
                 for r in reasons.iter() {
                     r.collect_matched(arcs, refs);
                 }
-            },
+            }),
             Reason::ShapeNot { .. }
             | Reason::NodeConstraint { .. }
             | Reason::ParentShapeNodeConstraint { .. }
@@ -479,11 +480,13 @@ fn add_reasons_to_tree(
     schema: &SchemaIR,
     width: usize,
 ) -> Result<(), PrefixMapError> {
-    for reason in reasons.iter() {
-        let child_root = reason.root_qualified(nodes_prefixmap, schema, width)?;
-        let mut child_tree = Tree::new(child_root);
-        reason.build_tree(&mut child_tree, nodes_prefixmap, schema, width)?;
-        tree.leaves.push(child_tree);
-    }
-    Ok(())
+    prove_deeper(|| {
+        for reason in reasons.iter() {
+            let child_root = reason.root_qualified(nodes_prefixmap, schema, width)?;
+            let mut child_tree = Tree::new(child_root);
+            reason.build_tree(&mut child_tree, nodes_prefixmap, schema, width)?;
+            tree.leaves.push(child_tree);
+        }
+        Ok(())
+    })
 }

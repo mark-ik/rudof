@@ -4,6 +4,7 @@
 pub mod atom;
 pub mod class_partitions;
 pub mod engine;
+mod extended;
 pub mod k_partitions;
 pub mod no_match_reason;
 pub mod partition;
