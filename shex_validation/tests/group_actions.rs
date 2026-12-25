@@ -1,0 +1,133 @@
+//! Semantic actions of a group of triple constraints, and of a shape. They run
+//! once a match gives the group a part, and a match that they refuse is none.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use rudof_iri::IriS;
+use rudof_rdf::rdf_core::RDFFormat;
+use rudof_rdf::rdf_impl::{OxigraphInMemory, ReaderMode};
+use shex_ast::ir::actions::semantic_action_error::SemanticActionError;
+use shex_ast::ir::actions::semantic_action_extension::SemanticActionExtension;
+use shex_ast::ir::semantic_action_context::SemanticActionContext;
+use shex_ast::ir::shape_label::ShapeLabel;
+use shex_ast::ir::{schema_ir::SchemaIR, semantic_actions_registry::SemanticActionsRegistry};
+use shex_ast::{Node, ResolveMethod, ShExParser, ir::ast2ir::AST2IR};
+use shex_validation::{Validator, ValidatorConfig};
+
+const BASE: &str = "http://a.example/";
+
+/// Notes the code of each action with its subject, and refuses the code `no`.
+#[derive(Debug, Clone, Default)]
+struct Log(Arc<Mutex<Vec<String>>>);
+
+impl SemanticActionExtension for Log {
+    fn action_iri(&self) -> IriS {
+        IriS::new_unchecked("http://a.example/log")
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn run_action(&self, code: Option<&str>, context: &SemanticActionContext) -> Result<(), SemanticActionError> {
+        let code = code.unwrap_or_default();
+        let subject = context.s().map(|node| node.to_string()).unwrap_or_default();
+        let subject = subject.trim_start_matches(BASE);
+        let mut log = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        log.push(format!("{subject} {code}"));
+        match code {
+            "no" => Err(SemanticActionError::FailAction { message: code.into() }),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Whether `:x` with a `:p` and a `:q` conforms to the shape, and which actions ran.
+fn validate(shape: &str) -> (bool, Vec<String>) {
+    let base = IriS::new_unchecked(BASE);
+    let ast = ShExParser::parse(&format!("prefix : <{BASE}>\n:S {shape}"), None, &base).expect("parse schema");
+    let log = Log::default();
+    let registry = SemanticActionsRegistry::new().with(vec![Box::new(log.clone())]);
+    let config = ValidatorConfig::default();
+    let mut schema = SchemaIR::new(registry.clone());
+    AST2IR::with_registry(&ResolveMethod::default(), Arc::new(registry))
+        .compile(
+            &ast,
+            &base,
+            &Some(base.clone()),
+            &mut schema,
+            config.external_resolvers(),
+        )
+        .expect("compile to IR");
+    let data = format!("prefix : <{BASE}>\n:x :p 1 ; :q 2 .");
+    let graph = OxigraphInMemory::from_str(&data, &RDFFormat::Turtle, None, &ReaderMode::Strict).expect("parse graph");
+    let node = Node::parse(&format!("{BASE}x"), None).expect("parse focus");
+    let label = ShapeLabel::iri(IriS::new_unchecked("http://a.example/S"));
+    let result = Validator::new(&schema, &config)
+        .expect("validator")
+        .validate_node_shape(&node, &label, &graph, &schema, &None)
+        .expect("validate");
+    let conforms = result.get_info(&node, &label).expect("status").is_conformant();
+    let ran = log.0.lock().unwrap().clone();
+    (conforms, ran)
+}
+
+#[track_caller]
+fn runs(shape: &str, actions: &[&str]) {
+    let (conforms, ran) = validate(shape);
+    assert!(conforms, "{shape}");
+    assert_eq!(ran, actions, "{shape}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inner_groups_come_before_outer_ones_and_the_shape() {
+        runs("{ ( :p . ; :q . ) %:log{group%} }", &["x group"]);
+        runs(
+            "{ ( ( :p . ; :q . ) %:log{inner%} ; :r . ? ) %:log{outer%} } %:log{shape%}",
+            &["x inner", "x outer", "x shape"],
+        );
+    }
+
+    #[test]
+    fn a_match_without_values_runs_them_too() {
+        runs("{ :r . ? } %:log{shape%}", &["x shape"]);
+        runs("{ } %:log{shape%}", &["x shape"]);
+        let included = "{ :p . ; :q . ; &:e } :T { $:e ( :r . ? ; :s . ? ) %:log{included%} }";
+        runs(included, &["x included"]);
+    }
+
+    #[test]
+    fn only_the_alternative_that_matches_runs_its_actions() {
+        runs(
+            "{ ( :p . ; :r . ) %:log{first%} | ( :p . ; :q . ) %:log{second%} }",
+            &["x second"],
+        );
+        runs("{ ( :p . | :r . ) %:log{either%} ; :q . }", &["x either"]);
+    }
+
+    #[test]
+    fn a_group_that_is_left_out_runs_only_its_own_actions() {
+        // The empty match is one of the matches of an optional group, but it has no part for what is inside.
+        runs(
+            "{ :p . ; :q . ; ( ( :r . ; :s . ) %:log{inside%} ; :t . )? %:log{optional%} }",
+            &["x optional"],
+        );
+    }
+
+    #[test]
+    fn a_match_that_an_action_refuses_is_none() {
+        assert_eq!(
+            validate("{ ( :p . ; :q . ) %:log{no%} }"),
+            (false, vec!["x no".to_owned()])
+        );
+        assert!(!validate("{ :p . ; :q . } %:log{no%}").0);
+        runs(
+            "{ ( :p . ; :q . ) %:log{no%} | ( :p . ; :q . ) %:log{yes%} }",
+            &["x no", "x yes"],
+        );
+    }
+}

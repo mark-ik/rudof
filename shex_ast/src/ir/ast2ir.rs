@@ -44,7 +44,7 @@ use rudof_iri::error::IriSError;
 use rudof_rdf::rdf_core::term::literal::NumericLiteral;
 use std::collections::HashMap;
 use std::sync::Arc;
-use tracing::{info, trace};
+use tracing::trace;
 
 #[derive(Debug, Default)]
 /// AST2IR compile a Schema in AST (JSON) to IR (Intermediate Representation).
@@ -399,6 +399,7 @@ impl AST2IR {
                     let rbe = self.triple_expr2rbe(&tew.te, compiled_schema, &mut rbe_table, source_iri, base)?;
                     rbe_table.with_rbe(rbe);
                 }
+                self.add_group_sem_acts(&shape.sem_acts, Component::new(), true, compiled_schema, &mut rbe_table)?;
                 let preds = self.get_preds_shape(shape)?;
                 let extends = shape
                     .extends()
@@ -520,9 +521,29 @@ impl AST2IR {
             source_iri,
             &mut visited_refs,
             base,
+            true,
         )
     }
 
+    /// Adds the semantic actions of the group that was compiled to the components from `first` on, which
+    /// run when the whole group has matched. `always` as in [`RbeTable::add_group`].
+    fn add_group_sem_acts(
+        &self,
+        sem_acts: &Option<Vec<ast::SemAct>>,
+        first: Component,
+        always: bool,
+        compiled_schema: &SchemaIR,
+        current_table: &mut Expr,
+    ) -> CResult<()> {
+        let actions = self.cnv_sem_actions(sem_acts, &compiled_schema.prefixmap())?;
+        if !actions.is_empty() {
+            current_table.add_group(first, always, self.sem_acts_to_conds(actions)?);
+        }
+        Ok(())
+    }
+
+    /// `always` says that every match has a part for `triple_expr`: it is no alternative of a `OneOf`, and
+    /// no group around it can be left out.
     fn triple_expr2rbe_with_refs(
         &self,
         triple_expr: &ASTTripleExpr,
@@ -531,6 +552,7 @@ impl AST2IR {
         source_iri: &IriS,
         visited_refs: &mut Vec<ASTTripleExprLabel>,
         base: &Option<IriS>,
+        always: bool,
     ) -> CResult<RbeStruct<Component>> {
         match triple_expr {
             ASTTripleExpr::EachOf {
@@ -540,6 +562,8 @@ impl AST2IR {
                 sem_acts,
                 ..
             } => {
+                let first = current_table.next_component();
+                let card = self.cnv_min_max(min, max)?;
                 let mut cs = Vec::new();
                 for e in expressions {
                     let c = self.triple_expr2rbe_with_refs(
@@ -549,17 +573,11 @@ impl AST2IR {
                         source_iri,
                         visited_refs,
                         base,
+                        always && card.min.value > 0,
                     )?;
                     cs.push(c)
                 }
-                let card = self.cnv_min_max(min, max)?;
-                if sem_acts.is_some() {
-                    info!("Semantic actions in EachOf ignored: {sem_acts:?}");
-                    let actions = self.cnv_sem_actions(sem_acts, &compiled_schema.prefixmap())?;
-                    let _conds = self.sem_acts_to_conds(actions)?;
-                    // cs.extend(actions);
-                    // TODO: how to combine semantic actions with the triple expressions in EachOf?
-                };
+                self.add_group_sem_acts(sem_acts, first, always, compiled_schema, current_table)?;
                 Ok(Self::mk_card_group(RbeStruct::and(cs), card))
             },
             ASTTripleExpr::OneOf {
@@ -569,6 +587,7 @@ impl AST2IR {
                 sem_acts,
                 ..
             } => {
+                let first = current_table.next_component();
                 let mut cs = Vec::new();
                 for e in expressions {
                     let c = self.triple_expr2rbe_with_refs(
@@ -578,13 +597,12 @@ impl AST2IR {
                         source_iri,
                         visited_refs,
                         base,
+                        false,
                     )?;
                     cs.push(c)
                 }
                 let card = self.cnv_min_max(min, max)?;
-                if sem_acts.is_some() {
-                    info!("Semantic actions in OneOf ignored: {sem_acts:?}");
-                }
+                self.add_group_sem_acts(sem_acts, first, always, compiled_schema, current_table)?;
                 Ok(Self::mk_card_group(RbeStruct::or(cs), card))
             },
             ASTTripleExpr::TripleConstraint {
@@ -640,6 +658,7 @@ impl AST2IR {
                     source_iri,
                     visited_refs,
                     base,
+                    always,
                 )?;
                 visited_refs.pop();
                 Ok(rbe)

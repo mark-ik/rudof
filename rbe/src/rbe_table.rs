@@ -22,6 +22,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::fmt::Display;
+use std::ops::Range;
 use std::vec::IntoIter;
 // use tracing::trace;
 
@@ -54,6 +55,26 @@ where
     // traced back to where it was declared.
     #[serde(default)]
     owner: Option<R>,
+
+    // Inner groups come before outer ones.
+    groups: Vec<Group<K, V, R, Ctx, P>>,
+}
+
+/// Conditions that a match has to meet if it has a part for this group of components, such as the
+/// semantic actions of a group of triple constraints in ShEx.
+#[derive(Debug, PartialEq, Eq, Clone, Serialize, Deserialize)]
+struct Group<K, V, R, Ctx, P = ()>
+where
+    K: Key,
+    V: Value,
+    R: Ref,
+    Ctx: Context,
+    P: MatchKind<K, V, R, Ctx> + Clone + PartialEq + Eq + Hash + Debug + Serialize,
+{
+    components: Range<Component>,
+    // Also when the group has no values.
+    always: bool,
+    conds: Vec<MatchCond<K, V, R, Ctx, P>>,
 }
 
 /// A value rejected by the condition of a component: the candidate assignment it was tried in, its
@@ -78,6 +99,7 @@ where
             open: false,
             component_counter: 0,
             owner: None,
+            groups: Vec::new(),
         }
     }
 }
@@ -115,6 +137,25 @@ where
     /// The component the next call to [`Self::add_component`] will return.
     pub fn next_component(&self) -> Component {
         Component::from(self.component_counter)
+    }
+
+    /// Adds conditions for the group of the components from `first` on. `always` says that every
+    /// match has this group, even if it gives the group no values. Inner groups have to be added
+    /// before outer ones, as their conditions are checked first.
+    pub fn add_group(&mut self, first: Component, always: bool, conds: Vec<MatchCond<K, V, R, Ctx, P>>) {
+        self.groups.push(Group {
+            components: first..self.next_component(),
+            always,
+            conds,
+        });
+    }
+
+    /// The conditions of the groups that have a part in a match with the components `matched`.
+    pub fn group_conditions(&self, matched: &[Component]) -> impl Iterator<Item = &MatchCond<K, V, R, Ctx, P>> {
+        self.groups
+            .iter()
+            .filter(|group| group.always || matched.iter().any(|component| group.components.contains(component)))
+            .flat_map(|group| &group.conds)
     }
 
     /// Translates a cardinality-matching error against `Component` ids (as
@@ -320,6 +361,7 @@ where
                     .map(|(key, value, component, err)| (Vec::new(), key, value, component, err))
                     .collect(),
                 failed_cardinality: Vec::new(),
+                matched: Vec::new(),
             }))
         }
     }
@@ -501,6 +543,14 @@ where
             MatchTableIter::NonEmpty(cp) => cp.failed_cardinality(),
         }
     }
+
+    /// The components that the last match gave its values to, one for each value.
+    pub fn matched_components(&self) -> &[Component] {
+        match self {
+            MatchTableIter::Empty(_) => &[],
+            MatchTableIter::NonEmpty(cp) => &cp.matched,
+        }
+    }
 }
 
 type IterState<K, V, R, Ctx, P> = MultiProduct<IntoIter<(K, V, Ctx, Component, MatchCond<K, V, R, Ctx, P>)>>;
@@ -526,6 +576,7 @@ where
     // ids) since translating `Component` back to the real key requires the
     // `RbeTable`, which this iterator doesn't hold onto.
     failed_cardinality: Vec<(Vec<(K, V)>, DerivError<Component>)>,
+    matched: Vec<Component>,
 }
 
 impl<K, V, R, Ctx, P> IterCartesianProduct<K, V, R, Ctx, P>
@@ -592,9 +643,11 @@ where
                         },
                     }
                 }
-                let bag = Bag::from_iter(vs.into_iter().map(|(_, _, _, c, _)| c));
+                let components: Vec<_> = vs.into_iter().map(|(_, _, _, c, _)| c).collect();
+                let bag = Bag::from_iter(components.iter().copied());
                 match self.rbe.match_bag_interval(&bag, self.open) {
                     Ok(()) => {
+                        self.matched = components;
                         //tracing::trace!("### Rbe {} matches bag {}", self.rbe, bag);
                         self.is_first = false;
                         Some(Ok(pending))
@@ -946,6 +999,45 @@ mod tests {
 
         let mut iter = rbe_table.matches(vec![('p', 'y', ' ')]).unwrap();
         assert_eq!(iter.next(), Some(Ok(Pending::empty())));
+    }
+
+    /// A match has to meet the conditions of the groups that it has a part for, inner ones first.
+    #[test]
+    fn test_rbe_table_group_conditions() {
+        // ( p is_x ; q is_y ) | r is_a
+        let mut rbe_table: Table = RbeTable::new();
+        let c1 = rbe_table.add_component('p', &is_x());
+        let c2 = rbe_table.add_component('q', &is_y());
+        rbe_table.add_group(c1, false, vec![ref_("first", '1')]);
+        let c3 = rbe_table.add_component('r', &is_a());
+        rbe_table.add_group(c3, false, vec![ref_("second", '2')]);
+        rbe_table.add_group(c1, true, vec![ref_("whole", '0')]);
+        rbe_table.with_rbe(RbeStruct::or(vec![
+            RbeStruct::and(vec![
+                RbeStruct::symbol(c1, 1, Max::IntMax(1)),
+                RbeStruct::symbol(c2, 1, Max::IntMax(1)),
+            ]),
+            RbeStruct::symbol(c3, 1, Max::IntMax(1)),
+        ]));
+        let conditions =
+            |matched: &[Component]| -> Vec<Cond> { rbe_table.group_conditions(matched).cloned().collect() };
+
+        let mut iter = rbe_table.matches(vec![('p', 'x', ' '), ('q', 'y', ' ')]).unwrap();
+        assert_eq!(iter.next(), Some(Ok(Pending::empty())));
+        assert_eq!(iter.matched_components(), [c1, c2]);
+        assert_eq!(
+            conditions(iter.matched_components()),
+            [ref_("first", '1'), ref_("whole", '0')]
+        );
+
+        let mut iter = rbe_table.matches(vec![('r', 'a', ' ')]).unwrap();
+        assert_eq!(iter.next(), Some(Ok(Pending::empty())));
+        assert_eq!(
+            conditions(iter.matched_components()),
+            [ref_("second", '2'), ref_("whole", '0')]
+        );
+
+        assert_eq!(conditions(&[]), [ref_("whole", '0')]);
     }
 
     #[test]

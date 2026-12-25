@@ -6,7 +6,7 @@ use std::fmt::Display;
 /// A wrapper around a usize to represent a component in the RBE table.
 /// This is used to identify components in the RBE table and is used as a key in the
 /// `RbeTable` struct.
-#[derive(PartialEq, Eq, Hash, Default, Serialize, Deserialize, Clone, Copy)]
+#[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize, Clone, Copy)]
 pub struct Component(usize);
 
 impl Component {

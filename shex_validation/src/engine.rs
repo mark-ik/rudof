@@ -956,7 +956,7 @@ impl Engine {
                 declared: Preds::new(candidate_preds),
             });
         }
-        check_expr_neigh(shape.triple_expr(), &values_ctx, node, shape, idx, typing)
+        check_expr_neigh(shape.triple_expr(), &values_ctx, node, shape, idx, schema, typing)
     }
 
     pub(crate) fn check_node_shape_extends<R>(
@@ -1221,7 +1221,7 @@ impl Engine {
                 let mut allocated: HashMap<Option<ShapeLabelIdx>, Vec<_>> = HashMap::new();
                 for (maybe_label, rbes, neighs_subset) in partition.iter() {
                     allocated.insert(*maybe_label, neighs_subset.clone());
-                    let result = check_exprs_neigh(rbes, neighs_subset, node, shape, idx, typing)?;
+                    let result = check_exprs_neigh(rbes, neighs_subset, node, shape, idx, schema, typing)?;
                     match result {
                         Either::Right(reasons) => {
                             /*debug!(
@@ -1281,6 +1281,7 @@ impl Engine {
                                 node,
                                 shape,
                                 idx,
+                                schema,
                                 typing,
                             )? {
                                 Either::Right(_) => {},
@@ -1541,7 +1542,7 @@ impl Engine {
             let mut allocated: HashMap<Option<ShapeLabelIdx>, Vec<_>> = HashMap::new();
             for (maybe_label, rbes, neighs_subset) in partition.iter() {
                 allocated.insert(*maybe_label, neighs_subset.clone());
-                let result = check_exprs_neigh(rbes, neighs_subset, node, shape, idx, typing)?;
+                let result = check_exprs_neigh(rbes, neighs_subset, node, shape, idx, schema, typing)?;
                 match result {
                     Either::Right(rs) => {
                         reasons_in_loop.push(Reason::PartitionComponent {
@@ -1582,8 +1583,15 @@ impl Engine {
                         }
                     }
                     for te in tes {
-                        match check_exprs_neigh(std::slice::from_ref(te), &constraint_neighs, node, shape, idx, typing)?
-                        {
+                        match check_exprs_neigh(
+                            std::slice::from_ref(te),
+                            &constraint_neighs,
+                            node,
+                            shape,
+                            idx,
+                            schema,
+                            typing,
+                        )? {
                             Either::Right(_) => {},
                             Either::Left(errs) => {
                                 errors_in_loop.push(ValidatorError::ShapeExtendsError {
@@ -1759,7 +1767,7 @@ impl Engine {
                         })
                         .cloned()
                         .collect();
-                    match check_expr_neigh(main_shape.triple_expr(), &filtered, node, shape, idx, typing)? {
+                    match check_expr_neigh(main_shape.triple_expr(), &filtered, node, shape, idx, schema, typing)? {
                         Either::Left(errs) => {
                             errors.push(ValidatorError::ParentShapeMainShapeFailed {
                                 node: Box::new(node.clone()),
@@ -2284,11 +2292,12 @@ fn check_exprs_neigh(
     node: &Node,
     shape: &Shape,
     idx: &ShapeLabelIdx,
+    schema: &SchemaIR,
     typing: &RefTyping,
 ) -> Result<ValidationResult> {
     let mut matched = Matched::default();
     for rbe in exprs.iter() {
-        match check_expr_neigh(rbe, neighs, node, shape, idx, typing)? {
+        match check_expr_neigh(rbe, neighs, node, shape, idx, schema, typing)? {
             Either::Left(errors) => {
                 return fail(ValidatorError::ShapeFailed {
                     node: Box::new(node.clone()),
@@ -2320,12 +2329,28 @@ fn matched_arcs(neighs: &[(Pred, Node, SemanticActionContext)]) -> Vec<(Pred, No
     neighs.iter().map(|(p, v, _)| (p.clone(), v.clone())).collect()
 }
 
+/// Runs the semantic actions of the groups, and of the shape itself, that a match of `expr` with
+/// the components `matched` has a part for.
+fn run_group_sem_acts(
+    expr: &Expr,
+    matched: &[Component],
+    node: &Node,
+    schema: &SchemaIR,
+) -> std::result::Result<(), ValidatorError> {
+    let context = SemanticActionContext::subject(node).with_registry(schema.semantic_actions_registry_arc());
+    for condition in expr.group_conditions(matched) {
+        condition.matches(node, &context).map_err(ValidatorError::RbeError)?;
+    }
+    Ok(())
+}
+
 fn check_expr_neigh(
     expr: &Expr,
     neighs: &[(Pred, Node, SemanticActionContext)],
     node: &Node,
     shape: &Shape,
     idx: &ShapeLabelIdx,
+    schema: &SchemaIR,
     typing: &RefTyping,
 ) -> Result<ValidationResult> {
     /*trace!(
@@ -2380,7 +2405,8 @@ fn check_expr_neigh(
         });
     }
     let mut errors = Vec::new();
-    for result in first_result.into_iter().chain(result_iter.by_ref()) {
+    let mut next_result = first_result;
+    while let Some(result) = next_result {
         /*trace!(
             "Result of {expr} with neighs: {}: {:?}",
             neighs.iter().map(|(p, o, _ctx)| format!("{p} {o}")).join(", "),
@@ -2388,65 +2414,44 @@ fn check_expr_neigh(
         );*/
         match result {
             Ok(pending_values) => {
-                if !pending_values.is_empty() {
-                    /*tracing::trace!(
-                        "Pending values for expr {expr} with neighs: [{}]:\n{pending_values}",
-                        neighs.iter().map(|(p, o, _ctx)| format!("{p} {o}")).join(", "),
-                    );*/
-                    let mut failed_pending = Vec::new();
-                    // Check if all pending values are in typing
-                    for (n, idx, ks) in pending_values.iter_vr() {
-                        let pair = (n.clone(), *idx);
-                        if !typing.contains(&pair) {
-                            /*tracing::trace!(
-                                "Pending value ({},{}) is not in typing, keys: [{}]",
-                                n.clone(),
-                                *idx,
-                                ks.iter().map(|k| k.to_string()).join(", ")
-                            );*/
-                            failed_pending.push((
-                                n.clone(),
-                                *idx,
-                                ks.iter().cloned().collect::<Vec<_>>(),
-                                without_nested_references(typing.errors_for(&pair)),
-                            ))
-                            // TODO: if (stop_at_first) break
-                            // We don't need to compute all the failed pending values once we find the first pair
-                        }
+                let mut failed_pending = Vec::new();
+                // Check if all pending values are in typing
+                for (n, idx, ks) in pending_values.iter_vr() {
+                    let pair = (n.clone(), *idx);
+                    if !typing.contains(&pair) {
+                        /*tracing::trace!(
+                            "Pending value ({},{}) is not in typing, keys: [{}]",
+                            n.clone(),
+                            *idx,
+                            ks.iter().map(|k| k.to_string()).join(", ")
+                        );*/
+                        failed_pending.push((
+                            n.clone(),
+                            *idx,
+                            ks.iter().cloned().collect::<Vec<_>>(),
+                            without_nested_references(typing.errors_for(&pair)),
+                        ))
+                        // TODO: if (stop_at_first) break
+                        // We don't need to compute all the failed pending values once we find the first pair
                     }
-                    if failed_pending.is_empty() {
-                        //tracing::trace!("All pending values were in typing {pending_values}");
-                        return pass(Reason::Shape {
-                            node: node.clone(),
-                            shape: Box::new(shape.clone()),
-                            idx: *idx,
-                            matched: Matched {
-                                arcs: matched_arcs(neighs),
-                                refs: pending_values.iter_vr().map(|(n, idx, _)| (n.clone(), *idx)).collect(),
-                            },
-                        });
-                    }
-                    /*tracing::trace!(
-                        "Failed pending values: {}",
-                        failed_pending
-                            .iter()
-                            .map(|(n, idx, _ks)| format!("{n}@{idx}"))
-                            .join(", ")
-                    );*/
-                    errors.push(ValidatorError::FailedPending {
-                        failed_pending: failed_pending.clone(),
-                    })
+                }
+                if !failed_pending.is_empty() {
+                    errors.push(ValidatorError::FailedPending { failed_pending })
                 } else {
-                    // No Pending values
-                    return pass(Reason::Shape {
-                        node: node.clone(),
-                        shape: Box::new(shape.clone()),
-                        idx: *idx,
-                        matched: Matched {
-                            arcs: matched_arcs(neighs),
-                            refs: Vec::new(),
+                    match run_group_sem_acts(expr, result_iter.matched_components(), node, schema) {
+                        Ok(()) => {
+                            return pass(Reason::Shape {
+                                node: node.clone(),
+                                shape: Box::new(shape.clone()),
+                                idx: *idx,
+                                matched: Matched {
+                                    arcs: matched_arcs(neighs),
+                                    refs: pending_values.iter_vr().map(|(n, idx, _)| (n.clone(), *idx)).collect(),
+                                },
+                            });
                         },
-                    });
+                        Err(error) => errors.push(error),
+                    }
                 }
             },
             Err(err) => {
@@ -2502,8 +2507,10 @@ fn check_expr_neigh(
                 return fail(ValidatorError::RbeError(err));
             },
         }
+        next_result = result_iter.next();
     }
-    // If we reach this point, all results have been processed and all of them have pending values that are not in typing, so the shape failed
+    // If we reach this point, all results have been processed and all of them have pending values that are not in typing
+    // or a semantic action that failed, so the shape failed
     // We can collect all the failed pending values from all the results and return them as errors
     /*debug!(
         "expr failed {expr} with neighs: [{}]. No matching found. Errors: [{}]",
