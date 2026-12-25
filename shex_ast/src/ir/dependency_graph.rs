@@ -3,6 +3,7 @@ use petgraph::graphmap::GraphMap;
 use petgraph::visit::EdgeRef;
 use petgraph::visit::IntoEdgeReferences;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fmt::Display;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -27,22 +28,15 @@ impl DependencyGraph {
     }
 
     pub fn neg_cycles(&self) -> Vec<Vec<(ShapeLabelIdx, ShapeLabelIdx, Vec<ShapeLabelIdx>)>> {
+        let components = self.components();
+        let number = numbers(&components);
         let mut result = Vec::new();
-        let scc = petgraph::algo::tarjan_scc(&self.graph);
-        for component in &scc {
+        for component in &components {
             let mut neg_cycle = Vec::new();
-            for node in component.iter().as_slice() {
-                let edges = self.graph.edges_directed(*node, petgraph::Direction::Outgoing);
-                for edge in edges {
-                    if component.contains(&edge.target()) && edge.weight().is_neg() {
-                        let mut shapes = Vec::new();
-                        for node in component.iter() {
-                            shapes.push(*node);
-                        }
-                        let target = edge.target();
-                        neg_cycle.push((*node, target, shapes));
-                        break;
-                    }
+            for node in component {
+                let mut edges = self.graph.edges_directed(*node, petgraph::Direction::Outgoing);
+                if let Some(edge) = edges.find(|it| it.weight().is_neg() && number[&it.target()] == number[node]) {
+                    neg_cycle.push((*node, edge.target(), component.clone()));
                 }
             }
             if !neg_cycle.is_empty() {
@@ -53,8 +47,15 @@ impl DependencyGraph {
     }
 
     pub fn has_neg_cycle(&self) -> bool {
-        let neg_cycles = self.neg_cycles();
-        !neg_cycles.is_empty()
+        let components = self.components();
+        let number = numbers(&components);
+        let mut edges = self.graph.all_edges();
+        edges.any(|(from, to, pos_neg)| pos_neg.is_neg() && number[&from] == number[&to])
+    }
+
+    /// The strongly connected components. `tarjan_scc` would recurse once for each shape along a chain.
+    fn components(&self) -> Vec<Vec<ShapeLabelIdx>> {
+        petgraph::algo::kosaraju_scc(&self.graph)
     }
 
     pub fn all_edges(&self) -> DependencyGraphIter<'_> {
@@ -71,6 +72,14 @@ impl Display for DependencyGraph {
         }
         Ok(())
     }
+}
+
+/// The number of its component for each shape
+fn numbers(components: &[Vec<ShapeLabelIdx>]) -> HashMap<ShapeLabelIdx, usize> {
+    let numbered = components.iter().enumerate();
+    numbered
+        .flat_map(|(number, shapes)| shapes.iter().map(move |idx| (*idx, number)))
+        .collect()
 }
 
 /// Iterator over the edges of the dependency graph.

@@ -15,6 +15,7 @@ use crate::ir::shape_expr_info::ShapeExprLocation;
 use crate::ir::shape_label::ShapeLabel;
 use crate::ir::test_action_extension::TestActionExtension;
 use crate::ir::value_set::ValueSet;
+use crate::stack::{with_large_stack, with_stack};
 use crate::{CResult, Cond, Expr, Node, Pred, ResolveMethod, ShExFormat, ShExParser, ir};
 use crate::{SchemaIRError, ShapeLabelIdx, ast, ast::Schema as SchemaAST};
 use crate::{ShapeExprLabel, ast::iri_exclusion::IriExclusion};
@@ -28,7 +29,6 @@ use ast::ValueSetValue as ASTValueSetValue;
 use ast::XsFacet as ASTXsFacet;
 use ast::language_exclusion::LanguageExclusion as ASTLanguageExclusion;
 use ast::literal_exclusion::LiteralExclusion as ASTLiteralExclusion;
-use core::panic;
 use ir::exclusion::IriExclusion as IRIriExclusion;
 use ir::exclusion::LanguageExclusion as IRLanguageExclusion;
 use ir::exclusion::LiteralExclusion as IRLiteralExclusion;
@@ -42,9 +42,16 @@ use rbe::{Component, MatchCond, Max, Min, RbeStruct, RbeTable};
 use rudof_iri::IriS;
 use rudof_iri::error::IriSError;
 use rudof_rdf::rdf_core::term::literal::NumericLiteral;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tracing::trace;
+
+/// How deep a schema can go with its inclusions (`&label`). Without them the readers set a lower limit.
+const MAX_LEVELS: usize = 512;
+
+/// How many parts inclusions can add to a schema: with a label that includes the next one twice, and so
+/// on, they double at each step.
+const MAX_INCLUDED: usize = 1 << 18;
 
 #[derive(Debug, Default)]
 /// AST2IR compile a Schema in AST (JSON) to IR (Intermediate Representation).
@@ -52,7 +59,14 @@ pub struct AST2IR {
     shape_decls_counter: usize,
     resolve_method: ResolveMethod,
     semantic_actions_registry: Arc<SemanticActionsRegistry>,
-    triple_expr_labels: HashMap<ASTTripleExprLabel, ASTTripleExpr>,
+    triple_expr_labels: HashMap<ASTTripleExprLabel, Arc<ASTTripleExpr>>,
+    /// The anonymous shapes of the declaration that is being compiled, by the address of their expression.
+    anonymous_shapes: HashMap<usize, ShapeLabelIdx>,
+    /// The levels and the inclusions around what is being compiled.
+    levels: usize,
+    inclusions: usize,
+    /// The parts that inclusions have added so far.
+    included: usize,
 }
 
 impl AST2IR {
@@ -61,12 +75,7 @@ impl AST2IR {
             Box::new(TestActionExtension::new()),
             Box::new(MapActionExtension::new(map_state)),
         ]);
-        Self {
-            resolve_method: resolve_method.clone(),
-            shape_decls_counter: 0,
-            semantic_actions_registry: Arc::new(semantic_actions_registry),
-            triple_expr_labels: HashMap::new(),
-        }
+        Self::with_registry(resolve_method, Arc::new(semantic_actions_registry))
     }
 
     /// Build an `AST2IR` from an existing registry handle.
@@ -77,9 +86,8 @@ impl AST2IR {
     pub fn with_registry(resolve_method: &ResolveMethod, registry: Arc<SemanticActionsRegistry>) -> Self {
         Self {
             resolve_method: resolve_method.clone(),
-            shape_decls_counter: 0,
             semantic_actions_registry: registry,
-            triple_expr_labels: HashMap::new(),
+            ..Self::default()
         }
     }
 
@@ -91,6 +99,18 @@ impl AST2IR {
         compiled_schema: &mut SchemaIR,
         external_resolvers: &ExternalShapeResolverRegistry,
     ) -> CResult<()> {
+        with_large_stack(|| self.compile_schema(schema_ast, source_iri, base, compiled_schema, external_resolvers))
+    }
+
+    fn compile_schema(
+        &mut self,
+        schema_ast: &SchemaAST,
+        source_iri: &IriS,
+        base: &Option<IriS>,
+        compiled_schema: &mut SchemaIR,
+        external_resolvers: &ExternalShapeResolverRegistry,
+    ) -> CResult<()> {
+        self.included = 0;
         // Apply the external-shape resolver registry to the root schema before any other
         // processing. Imported schemas are rewritten as they are resolved inside
         // `collect_imports_labels`. Cloning is necessary because `rewrite_ast` takes ownership;
@@ -129,21 +149,23 @@ impl AST2IR {
         if let Some(start_actions) = schema_ast.start_actions() {
             let mut compiled_start_acts = Vec::new();
             for sa in start_actions {
-                let compiled = self.cnv_sem_action(&sa, &compiled_schema.prefixmap())?;
+                let compiled = self.cnv_sem_action(&sa, compiled_schema.prefixes())?;
                 compiled_start_acts.push(compiled);
             }
             compiled_schema.set_start_actions(compiled_start_acts);
         }
-        // Root labels (may include `start`).
-
-        // trace!("Collecting shape labels for root schema {source_iri}");
-        let local_shapes = self.collect_shape_labels(schema_ast, compiled_schema, source_iri, base)?;
-        // trace!("Collected shape labels for root schema {source_iri}: {local_shapes} shapes");
+        // Before anything is compiled, as `start` can have inclusions too.
         self.triple_expr_labels.clear();
         for (ast, _) in imported_asts.iter() {
             self.collect_triple_expr_labels_schema(ast)?;
         }
         self.collect_triple_expr_labels_schema(schema_ast)?;
+
+        // Root labels (may include `start`).
+
+        // trace!("Collecting shape labels for root schema {source_iri}");
+        let local_shapes = self.collect_shape_labels(schema_ast, compiled_schema, source_iri, base)?;
+        // trace!("Collected shape labels for root schema {source_iri}: {local_shapes} shapes");
 
         // Phase 2: compile shape expressions in the order they were collected
         // (imports bottom-up, then root).
@@ -203,15 +225,17 @@ impl AST2IR {
 
                 // Nested imports must resolve relative to the imported schema's URL (RFC 3986).
                 let nested_base = Some(import_iri.clone());
-                self.collect_imports_labels(
-                    &imported_schema,
-                    &import_iri,
-                    compiled_schema,
-                    visited_sources,
-                    &nested_base,
-                    imported_asts,
-                    external_resolvers,
-                )?;
+                with_stack(|| {
+                    self.collect_imports_labels(
+                        &imported_schema,
+                        &import_iri,
+                        compiled_schema,
+                        visited_sources,
+                        &nested_base,
+                        imported_asts,
+                        external_resolvers,
+                    )
+                })?;
                 // Register labels of this imported schema. Per spec, the imported schema's
                 // `start` is ignored — only shape declarations contribute.
                 self.collect_imported_shape_labels(&imported_schema, compiled_schema, &import_iri)?;
@@ -277,7 +301,8 @@ impl AST2IR {
         if let Some(shape_expr_start) = &schema_ast.start() {
             let start_label = ShapeLabel::Start;
             let idx = compiled_schema.add_shape(start_label.clone(), ShapeExpr::Empty, source_iri);
-            let start_compiled = self.compile_shape_expr(shape_expr_start, &idx, compiled_schema, source_iri, base)?;
+            let start_compiled =
+                self.compile_declared_expr(shape_expr_start, &idx, compiled_schema, source_iri, base)?;
             compiled_schema.replace_shape(&idx, start_compiled);
             self.shape_decls_counter += 1;
             shape_labels_counter += 1;
@@ -323,15 +348,50 @@ impl AST2IR {
     }
 
     fn compile_shape_decl(
-        &self,
+        &mut self,
         sd: &ast::ShapeDecl,
         idx: &ShapeLabelIdx,
         compiled_schema: &mut SchemaIR,
         source_iri: &IriS,
         base: &Option<IriS>,
     ) -> CResult<ShapeExpr> {
-        let se = self.compile_shape_expr(&sd.shape_expr, idx, compiled_schema, source_iri, base)?;
+        let se = self.compile_declared_expr(&sd.shape_expr, idx, compiled_schema, source_iri, base)?;
         Ok(se)
+    }
+
+    fn compile_declared_expr(
+        &mut self,
+        se: &ASTShapeExpr,
+        idx: &ShapeLabelIdx,
+        compiled_schema: &mut SchemaIR,
+        source_iri: &IriS,
+        base: &Option<IriS>,
+    ) -> CResult<ShapeExpr> {
+        self.anonymous_shapes.clear();
+        self.compile_shape_expr(se, idx, compiled_schema, source_iri, base)
+    }
+
+    /// Compiles something that is one level deeper in the schema.
+    fn one_level<T>(&mut self, compile: impl FnOnce(&mut Self) -> CResult<T>) -> CResult<T> {
+        self.count_included(1)?;
+        if self.levels == MAX_LEVELS {
+            return Err(Box::new(SchemaIRError::TooManyLevels { levels: MAX_LEVELS }));
+        }
+        self.levels += 1;
+        let compiled = with_stack(|| compile(self));
+        self.levels -= 1;
+        compiled
+    }
+
+    /// Counts parts of the schema if they are there once more because of an inclusion.
+    fn count_included(&mut self, parts: usize) -> CResult<()> {
+        if self.inclusions > 0 {
+            self.included += parts;
+            if self.included > MAX_INCLUDED {
+                return Err(Box::new(SchemaIRError::TooManyInclusions { parts: MAX_INCLUDED }));
+            }
+        }
+        Ok(())
     }
 
     fn ref2idx(&self, sref: &ShapeExprLabel, compiled_schema: &mut SchemaIR) -> CResult<ShapeLabelIdx> {
@@ -340,7 +400,18 @@ impl AST2IR {
     }
 
     fn compile_shape_expr(
-        &self,
+        &mut self,
+        se: &ASTShapeExpr,
+        idx: &ShapeLabelIdx,
+        compiled_schema: &mut SchemaIR,
+        source_iri: &IriS,
+        base: &Option<IriS>,
+    ) -> CResult<ShapeExpr> {
+        self.one_level(|this| this.compile_one_shape_expr(se, idx, compiled_schema, source_iri, base))
+    }
+
+    fn compile_one_shape_expr(
+        &mut self,
         se: &ASTShapeExpr,
         idx: &ShapeLabelIdx,
         compiled_schema: &mut SchemaIR,
@@ -392,7 +463,7 @@ impl AST2IR {
                 Ok(not_se)
             },
             ASTShapeExpr::Shape(shape) => {
-                let new_extra = self.cnv_extra(&shape.extra, &compiled_schema.prefixmap())?;
+                let new_extra = self.cnv_extra(&shape.extra, compiled_schema.prefixes())?;
                 let mut rbe_table: Expr = RbeTable::new();
                 rbe_table.set_owner(*idx);
                 if let Some(tew) = &shape.expression {
@@ -400,14 +471,14 @@ impl AST2IR {
                     rbe_table.with_rbe(rbe);
                 }
                 self.add_group_sem_acts(&shape.sem_acts, Component::new(), true, compiled_schema, &mut rbe_table)?;
-                let preds = self.get_preds_shape(shape)?;
+                let preds = rbe_table.keys().cloned().collect();
                 let extends = shape
                     .extends()
                     .iter()
                     .map(|s| self.ref2idx(s, compiled_schema))
                     .collect::<CResult<Vec<_>>>()?;
 
-                let sem_acts = self.cnv_sem_actions(&shape.sem_acts, &compiled_schema.prefixmap())?;
+                let sem_acts = self.cnv_sem_actions(&shape.sem_acts, compiled_schema.prefixes())?;
 
                 let shape = Shape::new(
                     Self::cnv_closed(&shape.closed),
@@ -421,7 +492,7 @@ impl AST2IR {
                 Ok(ShapeExpr::Shape(Box::new(shape)))
             },
             ASTShapeExpr::NodeConstraint(nc) => {
-                let (cond, display) = self.cnv_node_constraint_with_sem_acts(nc, &compiled_schema.prefixmap(), base)?;
+                let (cond, display) = self.cnv_node_constraint_with_sem_acts(nc, compiled_schema.prefixes(), base)?;
                 let node_constraint = NodeConstraint::new(nc.clone(), cond, display);
                 Ok(ShapeExpr::NodeConstraint(Box::new(node_constraint)))
             },
@@ -454,16 +525,18 @@ impl AST2IR {
     /// as extra conditions, so they run only after the node constraint's own
     /// checks have succeeded.
     fn cnv_node_constraint_with_sem_acts(
-        &self,
+        &mut self,
         nc: &ast::NodeConstraint,
         prefixmap: &PrefixMap,
         base: &Option<IriS>,
     ) -> CResult<(Cond, String)> {
+        let values = nc.values();
+        self.count_included(values.as_ref().map_or(0, Vec::len))?;
         let (cond, display) = self.cnv_node_constraint(
             &nc.node_kind(),
             &nc.datatype(),
             &nc.xs_facet(),
-            &nc.values(),
+            &values,
             prefixmap,
             base,
         )?;
@@ -506,14 +579,14 @@ impl AST2IR {
     }
 
     fn triple_expr2rbe(
-        &self,
+        &mut self,
         triple_expr: &ASTTripleExpr,
         compiled_schema: &mut SchemaIR,
         current_table: &mut RbeTable<Pred, Node, ShapeLabelIdx, SemanticActionContext, CondKind>,
         source_iri: &IriS,
         base: &Option<IriS>,
     ) -> CResult<RbeStruct<Component>> {
-        let mut visited_refs = Vec::new();
+        let mut visited_refs = HashSet::new();
         self.triple_expr2rbe_with_refs(
             triple_expr,
             compiled_schema,
@@ -535,7 +608,7 @@ impl AST2IR {
         compiled_schema: &SchemaIR,
         current_table: &mut Expr,
     ) -> CResult<()> {
-        let actions = self.cnv_sem_actions(sem_acts, &compiled_schema.prefixmap())?;
+        let actions = self.cnv_sem_actions(sem_acts, compiled_schema.prefixes())?;
         if !actions.is_empty() {
             current_table.add_group(first, always, self.sem_acts_to_conds(actions)?);
         }
@@ -545,12 +618,35 @@ impl AST2IR {
     /// `always` says that every match has a part for `triple_expr`: it is no alternative of a `OneOf`, and
     /// no group around it can be left out.
     fn triple_expr2rbe_with_refs(
-        &self,
+        &mut self,
         triple_expr: &ASTTripleExpr,
         compiled_schema: &mut SchemaIR,
         current_table: &mut RbeTable<Pred, Node, ShapeLabelIdx, SemanticActionContext, CondKind>,
         source_iri: &IriS,
-        visited_refs: &mut Vec<ASTTripleExprLabel>,
+        visited_refs: &mut HashSet<ASTTripleExprLabel>,
+        base: &Option<IriS>,
+        always: bool,
+    ) -> CResult<RbeStruct<Component>> {
+        self.one_level(|this| {
+            this.one_triple_expr2rbe(
+                triple_expr,
+                compiled_schema,
+                current_table,
+                source_iri,
+                visited_refs,
+                base,
+                always,
+            )
+        })
+    }
+
+    fn one_triple_expr2rbe(
+        &mut self,
+        triple_expr: &ASTTripleExpr,
+        compiled_schema: &mut SchemaIR,
+        current_table: &mut RbeTable<Pred, Node, ShapeLabelIdx, SemanticActionContext, CondKind>,
+        source_iri: &IriS,
+        visited_refs: &mut HashSet<ASTTripleExprLabel>,
         base: &Option<IriS>,
         always: bool,
     ) -> CResult<RbeStruct<Component>> {
@@ -618,13 +714,13 @@ impl AST2IR {
                 let min = self.cnv_min(min)?;
                 let max = self.cnv_max(max)?;
                 let iri = Self::cnv_predicate(predicate, inverse)?;
-                let actions = self.cnv_sem_actions(sem_acts, &compiled_schema.prefixmap())?;
+                let actions = self.cnv_sem_actions(sem_acts, compiled_schema.prefixes())?;
                 // Where an anonymous value expression is: in the component about to be added.
                 let location = current_table.owner().map(|shape| ShapeExprLocation::ValueExpr {
                     shape: *shape,
                     component: current_table.next_component(),
                 });
-                let (cond, _display) =
+                let cond =
                     self.value_expr2match_cond(value_expr, actions, location, compiled_schema, source_iri, base)?;
                 let component = current_table.add_component(iri, &cond);
                 // A labelled triple constraint is named by its label, `$label`.
@@ -640,7 +736,7 @@ impl AST2IR {
                 Ok(RbeStruct::symbol(component, min.value, max))
             },
             ASTTripleExpr::Ref(r) => {
-                if visited_refs.contains(r) {
+                if !visited_refs.insert(r.clone()) {
                     return Err(Box::new(SchemaIRError::Internal {
                         msg: format!("Cyclic TripleExprRef detected while compiling: {r}"),
                     }));
@@ -650,7 +746,7 @@ impl AST2IR {
                         msg: format!("TripleExprRef not found in schema imports closure: {r}"),
                     })
                 })?;
-                visited_refs.push(r.clone());
+                self.inclusions += 1;
                 let rbe = self.triple_expr2rbe_with_refs(
                     &referenced,
                     compiled_schema,
@@ -659,9 +755,10 @@ impl AST2IR {
                     visited_refs,
                     base,
                     always,
-                )?;
-                visited_refs.pop();
-                Ok(rbe)
+                );
+                self.inclusions -= 1;
+                visited_refs.remove(r);
+                rbe
             },
         }
     }
@@ -725,172 +822,55 @@ impl AST2IR {
     }
 
     fn value_expr2match_cond(
-        &self,
+        &mut self,
         value_expr: &Option<Box<ASTShapeExpr>>,
         actions: Vec<SemAct>,
         location: Option<ShapeExprLocation>,
         compiled_schema: &mut SchemaIR,
         source_iri: &IriS,
         base: &Option<IriS>,
-    ) -> CResult<(Cond, String)> {
-        // Records that the anonymous shape expression at `idx` is the value expression.
-        let locate = |compiled_schema: &mut SchemaIR, idx: &ShapeLabelIdx| {
-            if let Some(location) = location {
-                compiled_schema.set_location(idx, location);
-            }
-        };
-        // Records that each of `operands` is an operand of the shape expression at `parent`.
-        let locate_operands = |compiled_schema: &mut SchemaIR, parent: &ShapeLabelIdx, operands: &[ShapeLabelIdx]| {
-            for (index, operand) in operands.iter().enumerate() {
-                compiled_schema.set_location(operand, ShapeExprLocation::Operand { parent: *parent, index });
-            }
-        };
+    ) -> CResult<Cond> {
         let mut sem_actions_conds = self.sem_acts_to_conds(actions)?;
-        let (cond, display) = if let Some(se) = value_expr.as_deref() {
-            match se {
-                ASTShapeExpr::NodeConstraint(nc) => {
-                    self.cnv_node_constraint_with_sem_acts(nc, &compiled_schema.prefixmap(), base)
-                },
-
-                ASTShapeExpr::Ref(sref) => {
-                    let idx = self.ref2idx(sref, compiled_schema)?;
-                    Ok((mk_cond_ref(idx), format!("ShapeRef {sref}")))
-                },
-                ASTShapeExpr::Shape { .. } => {
-                    // TODO: avoid recompiling the same shape expression?
-                    // I think this code should be reviewed....
-                    let idx = compiled_schema.new_index(source_iri);
-                    locate(compiled_schema, &idx);
-                    let se = self.compile_shape_expr(se, &idx, compiled_schema, source_iri, base)?;
-                    compiled_schema.replace_shape(&idx, se.clone());
-                    // trace!("Returning SHAPE cond with idx {idx}");
-                    Ok((mk_cond_ref(idx), format!("Shape {idx}")))
-                },
-                ASTShapeExpr::ShapeAnd { shape_exprs } => {
-                    let mut ands = Vec::new();
-                    for shape_expr in shape_exprs {
-                        let idx_se = compiled_schema.new_index(source_iri);
-                        let se = self.compile_shape_expr(&shape_expr.se, &idx_se, compiled_schema, source_iri, base)?;
-                        compiled_schema.replace_shape(&idx_se, se.clone());
-                        ands.push(idx_se);
-                    }
-                    let and_se = ShapeExpr::ShapeAnd { exprs: ands.clone() };
-                    let idx_and = compiled_schema.new_index(source_iri);
-                    compiled_schema.replace_shape(&idx_and, and_se);
-                    locate(compiled_schema, &idx_and);
-                    locate_operands(compiled_schema, &idx_and, &ands);
-                    let display = format!(
-                        "AND({})",
-                        ands.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
-                    );
-                    Ok((mk_cond_ref(idx_and), display))
-                },
-                ASTShapeExpr::ShapeOr { shape_exprs } => {
-                    let mut ors = Vec::new();
-                    for se in shape_exprs {
-                        let idx_se = compiled_schema.new_index(source_iri);
-                        let se = self.compile_shape_expr(&se.se, &idx_se, compiled_schema, source_iri, base)?;
-                        compiled_schema.replace_shape(&idx_se, se.clone());
-                        ors.push(idx_se);
-                    }
-                    let or_se = ShapeExpr::ShapeOr { exprs: ors.clone() };
-                    let display = format!(
-                        "OR({})",
-                        ors.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
-                    );
-                    let idx_or = compiled_schema.new_index(source_iri);
-                    compiled_schema.replace_shape(&idx_or, or_se);
-                    locate(compiled_schema, &idx_or);
-                    locate_operands(compiled_schema, &idx_or, &ors);
-                    Ok((mk_cond_ref(idx_or), display))
-                },
-                ASTShapeExpr::ShapeNot { shape_expr } => {
-                    let idx_shape_expr = compiled_schema.new_index(source_iri);
-                    trace!(
-                        "value_expr2matchcond: Compiling ShapeNot with {shape_expr:?}, idx_shape_expr {idx_shape_expr}"
-                    );
-                    let se =
-                        self.compile_shape_expr(&shape_expr.se, &idx_shape_expr, compiled_schema, source_iri, base)?;
-                    compiled_schema.replace_shape(&idx_shape_expr, se.clone());
-                    let display = format!("NOT {idx_shape_expr}");
-                    let not_se = ShapeExpr::ShapeNot { expr: idx_shape_expr };
-                    let idx_not = compiled_schema.new_index(source_iri);
-                    compiled_schema.replace_shape(&idx_not, not_se);
-                    locate(compiled_schema, &idx_not);
-                    compiled_schema.set_location(&idx_shape_expr, ShapeExprLocation::Negated { parent: idx_not });
-                    trace!("Returning NOT cond with idx {idx_not}");
-                    Ok((mk_cond_ref(idx_not), display))
-                },
-                ASTShapeExpr::External => {
-                    let idx_ext = compiled_schema.new_index(source_iri);
-                    compiled_schema.replace_shape(&idx_ext, ShapeExpr::External {});
-                    locate(compiled_schema, &idx_ext);
-                    let display = format!("EXTERNAL {idx_ext}");
-                    Ok((mk_cond_ref(idx_ext), display))
-                },
-            }
+        let cond = match value_expr.as_deref() {
+            None => MatchCond::single(SingleCond::new().with_name(".").with_kind(CondKind::Any)),
+            Some(ASTShapeExpr::NodeConstraint(nc)) => {
+                self.cnv_node_constraint_with_sem_acts(nc, compiled_schema.prefixes(), base)?
+                    .0
+            },
+            Some(ASTShapeExpr::Ref(sref)) => mk_cond_ref(self.ref2idx(sref, compiled_schema)?),
+            Some(se) => mk_cond_ref(self.compile_anonymous_shape(se, location, compiled_schema, source_iri, base)?),
+        };
+        if sem_actions_conds.is_empty() {
+            Ok(cond)
         } else {
-            Ok((
-                MatchCond::single(SingleCond::new().with_name(".").with_kind(CondKind::Any)),
-                ".".to_owned(),
-            ))
-        }?;
-        if !sem_actions_conds.is_empty() {
             sem_actions_conds.push(cond);
-            Ok((
-                MatchCond::and(sem_actions_conds),
-                format!("value expression {display} + semantic actions"),
-            ))
-        } else {
-            Ok((cond, display))
+            Ok(MatchCond::and(sem_actions_conds))
         }
     }
 
-    fn get_preds_shape(&self, shape: &ast::Shape) -> CResult<Vec<Pred>> {
-        let mut visited_refs = Vec::new();
-        match shape.triple_expr() {
-            None => Ok(Vec::new()),
-            Some(te) => self.get_preds_triple_expr(&te, &mut visited_refs),
+    /// The index of a shape expression without a label that is the value expression at `location`.
+    fn compile_anonymous_shape(
+        &mut self,
+        se: &ASTShapeExpr,
+        location: Option<ShapeExprLocation>,
+        compiled_schema: &mut SchemaIR,
+        source_iri: &IriS,
+        base: &Option<IriS>,
+    ) -> CResult<ShapeLabelIdx> {
+        // A shape inside of a labelled expression can include that expression: `$<e> <p> { &<e> }`.
+        // Then it refers to itself, and its index has to be there before its parts.
+        let address = std::ptr::from_ref(se) as usize;
+        if let Some(idx) = self.anonymous_shapes.get(&address) {
+            return Ok(*idx);
         }
-    }
-
-    fn get_preds_triple_expr(
-        &self,
-        te: &ASTTripleExpr,
-        visited_refs: &mut Vec<ASTTripleExprLabel>,
-    ) -> CResult<Vec<Pred>> {
-        match te {
-            ASTTripleExpr::EachOf { expressions, .. } => expressions
-                .iter()
-                .map(|te| self.get_preds_triple_expr(&te.te, visited_refs))
-                .collect::<CResult<Vec<Vec<Pred>>>>()
-                .map(|vss| vss.into_iter().flatten().collect()),
-            ASTTripleExpr::OneOf { expressions, .. } => expressions
-                .iter()
-                .map(|te| self.get_preds_triple_expr(&te.te, visited_refs))
-                .collect::<CResult<Vec<Vec<Pred>>>>()
-                .map(|vss| vss.into_iter().flatten().collect()),
-            ASTTripleExpr::TripleConstraint { predicate, inverse, .. } => {
-                let pred = iri_ref2iri_s(predicate);
-                let is_direct = if let Some(inverse) = inverse { !inverse } else { true };
-                Ok(vec![Pred::new(pred, is_direct)])
-            },
-            ASTTripleExpr::Ref(r) => {
-                if visited_refs.contains(r) {
-                    // Ignore already visited references while collecting predicates to avoid loops.
-                    return Ok(Vec::new());
-                }
-                let referenced = self.triple_expr_labels.get(r).cloned().ok_or_else(|| {
-                    Box::new(SchemaIRError::Internal {
-                        msg: format!("TripleExprRef not found while collecting predicates: {r}"),
-                    })
-                })?;
-                visited_refs.push(r.clone());
-                let preds = self.get_preds_triple_expr(&referenced, visited_refs)?;
-                visited_refs.pop();
-                Ok(preds)
-            },
+        let idx = compiled_schema.new_index(source_iri);
+        self.anonymous_shapes.insert(address, idx);
+        if let Some(location) = location {
+            compiled_schema.set_location(&idx, location);
         }
+        let compiled = self.compile_shape_expr(se, &idx, compiled_schema, source_iri, base)?;
+        compiled_schema.replace_shape(&idx, compiled);
+        Ok(idx)
     }
 
     fn collect_triple_expr_labels_schema(&mut self, schema_ast: &SchemaAST) -> CResult<()> {
@@ -915,8 +895,8 @@ impl AST2IR {
             },
             ASTShapeExpr::ShapeNot { shape_expr } => self.collect_triple_expr_labels_shape_expr(&shape_expr.se),
             ASTShapeExpr::Shape(shape) => {
-                if let Some(expr) = shape.triple_expr() {
-                    self.collect_triple_expr_labels_triple_expr(&expr)?;
+                if let Some(tew) = &shape.expression {
+                    self.collect_triple_expr_labels_triple_expr(&tew.te)?;
                 }
                 Ok(())
             },
@@ -933,7 +913,13 @@ impl AST2IR {
                 }
                 Ok(())
             },
-            ASTTripleExpr::TripleConstraint { id, .. } => self.register_triple_expr_label(id, triple_expr),
+            ASTTripleExpr::TripleConstraint { id, value_expr, .. } => {
+                self.register_triple_expr_label(id, triple_expr)?;
+                if let Some(se) = value_expr {
+                    self.collect_triple_expr_labels_shape_expr(se)?;
+                }
+                Ok(())
+            },
             ASTTripleExpr::Ref(_) => Ok(()),
         }
     }
@@ -949,7 +935,8 @@ impl AST2IR {
                     label: Box::new(label.clone()),
                 }));
             }
-            self.triple_expr_labels.insert(label.clone(), triple_expr.clone());
+            self.triple_expr_labels
+                .insert(label.clone(), Arc::new(triple_expr.clone()));
         }
         Ok(())
     }
@@ -964,15 +951,6 @@ impl AST2IR {
                 Ok(mk_cond_sem_act(a.name().clone(), a.code().cloned()))
             })
             .collect::<Result<Vec<_>, Box<SchemaIRError>>>()
-    }
-}
-
-fn iri_ref2iri_s(iri_ref: &IriRef) -> IriS {
-    match iri_ref {
-        IriRef::Iri(iri) => iri.clone(),
-        IriRef::Prefixed { prefix, local } => {
-            panic!("Compiling schema...found prefixed iri: {prefix}:{local}")
-        },
     }
 }
 
@@ -1196,14 +1174,11 @@ fn iri_ref_2_shape_label(id: &IriRef) -> CResult<ShapeLabel> {
 }
 
 fn mk_cond_value_set(value_set: ValueSet, prefixmap: &PrefixMap) -> Cond {
-    MatchCond::single(
-        SingleCond::new()
-            .with_name(value_set.show_qualified(prefixmap).as_str())
-            .with_kind(CondKind::ValueSet {
-                vs: value_set,
-                prefixmap: prefixmap.clone(),
-            }),
-    )
+    let qualified = value_set.show_qualified(prefixmap);
+    MatchCond::single(SingleCond::new().with_name(&qualified).with_kind(CondKind::ValueSet {
+        vs: value_set,
+        qualified,
+    }))
 }
 
 fn create_value_set(values: &Vec<ASTValueSetValue>, prefixmap: &PrefixMap) -> CResult<ValueSet> {
@@ -1236,7 +1211,7 @@ fn cnv_value(v: &ASTValueSetValue, prefixmap: &PrefixMap) -> CResult<ValueSetVal
         },
         ASTValueSetValue::IriStemRange { stem, exclusions } => {
             let stem = cnv_iriref_or_wildcard(stem, prefixmap)?;
-            let exclusions = cnv_iri_exclusions(exclusions)?;
+            let exclusions = cnv_iri_exclusions(exclusions, prefixmap)?;
             Ok(ValueSetValue::IriStemRange { stem, exclusions })
         },
         ASTValueSetValue::LanguageStem { stem } => {
@@ -1307,13 +1282,16 @@ fn cnv_literal_exclusions(exclusions: &Option<Vec<ASTLiteralExclusion>>) -> CRes
     }
 }
 
-fn cnv_iri_exclusions(exclusions: &Option<Vec<IriExclusion>>) -> CResult<Option<Vec<IRIriExclusion>>> {
+fn cnv_iri_exclusions(
+    exclusions: &Option<Vec<IriExclusion>>,
+    prefixmap: &PrefixMap,
+) -> CResult<Option<Vec<IRIriExclusion>>> {
     match exclusions {
         None => Ok(None),
         Some(exs) => {
             let mut rs = Vec::new();
             for ex in exs {
-                let cnv_ex = cnv_iri_exclusion(ex)?;
+                let cnv_ex = cnv_iri_exclusion(ex, prefixmap)?;
                 rs.push(cnv_ex);
             }
             Ok(Some(rs))
@@ -1369,14 +1347,14 @@ fn cnv_literal_exclusion(le: &ASTLiteralExclusion) -> CResult<IRLiteralExclusion
     }
 }
 
-fn cnv_iri_exclusion(le: &IriExclusion) -> CResult<IRIriExclusion> {
+fn cnv_iri_exclusion(le: &IriExclusion, prefixmap: &PrefixMap) -> CResult<IRIriExclusion> {
     match le {
         IriExclusion::Iri(s) => {
-            let iri_s = iri_ref2iri_s(s);
+            let iri_s = cnv_iri_ref(s, prefixmap)?;
             Ok(IRIriExclusion::Iri(iri_s))
         },
         IriExclusion::IriStem(s) => {
-            let iri_s = iri_ref2iri_s(s);
+            let iri_s = cnv_iri_ref(s, prefixmap)?;
             Ok(IRIriExclusion::IriStem(iri_s))
         },
     }

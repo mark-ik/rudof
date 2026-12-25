@@ -10,7 +10,7 @@ pub const MAGIC: &[u8; 4] = b"RSIR";
 
 /// On-disk envelope version. Bump when the layout of magic + version + header
 /// changes in a way older readers cannot understand.
-pub const CACHE_VERSION: u32 = 2;
+pub const CACHE_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CacheReaderMode {

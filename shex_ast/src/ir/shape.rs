@@ -3,6 +3,7 @@ use super::{
     dependency_graph::{DependencyGraph, PosNeg},
     sem_act::SemAct,
 };
+use crate::stack::with_stack;
 use crate::{Expr, Pred, ShapeLabelIdx, ir::schema_ir::SchemaIR};
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
@@ -76,7 +77,7 @@ impl Shape {
             if visited.insert(*e)
                 && let Some(info) = schema.find_shape_idx(e)
             {
-                let refs = info.expr().references_visited(schema, visited);
+                let refs = with_stack(|| info.expr().references_visited(schema, visited));
                 for (p, v) in refs {
                     result.entry(p).or_default().extend(v);
                 }

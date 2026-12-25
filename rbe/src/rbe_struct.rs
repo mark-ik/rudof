@@ -161,12 +161,9 @@ where
     where
         I: IntoIterator<Item = RbeStruct<A>>,
     {
-        let items: Vec<RbeStruct<A>> = values.into_iter().collect();
-        let has_repeats = items.iter().any(|v| v.has_repeats) || Self::has_symbol_overlap(&items);
-        let symbols: HashSet<A> = items.iter().flat_map(|v| v.symbols.iter().cloned()).collect();
-        let rbe_values: Vec<Rbe<A>> = items.into_iter().map(|v| v.rbe).collect();
+        let (values, symbols, has_repeats) = Self::parts(values);
         RbeStruct {
-            rbe: Rbe::Or { values: rbe_values },
+            rbe: Rbe::Or { values },
             has_repeats,
             symbols,
         }
@@ -176,12 +173,9 @@ where
     where
         I: IntoIterator<Item = RbeStruct<A>>,
     {
-        let items: Vec<RbeStruct<A>> = values.into_iter().collect();
-        let has_repeats = items.iter().any(|v| v.has_repeats) || Self::has_symbol_overlap(&items);
-        let symbols: HashSet<A> = items.iter().flat_map(|v| v.symbols.iter().cloned()).collect();
-        let rbe_values: Vec<Rbe<A>> = items.into_iter().map(|v| v.rbe).collect();
+        let (values, symbols, has_repeats) = Self::parts(values);
         RbeStruct {
-            rbe: Rbe::And { values: rbe_values },
+            rbe: Rbe::And { values },
             has_repeats,
             symbols,
         }
@@ -232,17 +226,24 @@ where
         self.rbe.is_nullable()
     }
 
-    /// Returns `true` if any symbol appears in more than one item's symbol set.
-    fn has_symbol_overlap(items: &[RbeStruct<A>]) -> bool {
-        let mut seen: HashSet<&A> = HashSet::new();
+    /// The expressions of `items`, all their symbols, and whether a symbol is there more than once.
+    fn parts(items: impl IntoIterator<Item = RbeStruct<A>>) -> (Vec<Rbe<A>>, HashSet<A>, bool) {
+        let mut symbols = HashSet::new();
+        let mut has_repeats = false;
+        let mut values = Vec::new();
         for item in items {
-            for sym in &item.symbols {
-                if !seen.insert(sym) {
-                    return true;
-                }
+            has_repeats |= item.has_repeats;
+            // The smaller set goes into the larger one, so that each level of a nested group is cheap
+            let mut more = item.symbols;
+            if more.len() > symbols.len() {
+                std::mem::swap(&mut more, &mut symbols);
             }
+            for symbol in more {
+                has_repeats |= !symbols.insert(symbol);
+            }
+            values.push(item.rbe);
         }
-        false
+        (values, symbols, has_repeats)
     }
 }
 

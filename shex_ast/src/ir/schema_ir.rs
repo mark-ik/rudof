@@ -12,8 +12,11 @@ use crate::ir::semantic_actions_registry::SemanticActionsRegistry;
 use crate::ir::shape::Shape;
 use crate::ir::shape_expr_info::{ShapeExprInfo, ShapeExprLocation};
 use crate::ir::source_idx::SourceIdx;
+use crate::stack::with_stack;
 use crate::{CResult, SchemaIRError, ShapeExprLabel, ShapeLabelIdx, ast::Schema as SchemaJson, ir::ast2ir::AST2IR};
 use crate::{Expr, Node, Pred, ResolveMethod};
+use petgraph::algo::kosaraju_scc;
+use petgraph::graphmap::DiGraphMap;
 use prefixmap::{IriRef, PrefixMap};
 use rbe::Component;
 use rudof_iri::IriS;
@@ -121,6 +124,11 @@ impl SchemaIR {
     /// to resolve prefixed names in shape labels and shape expressions.
     pub fn prefixmap(&self) -> PrefixMap {
         self.prefixmap.clone()
+    }
+
+    /// The prefix map used in the schema, without a copy.
+    pub(crate) fn prefixes(&self) -> &PrefixMap {
+        &self.prefixmap
     }
 
     /// Returns true if the shape label corresponding to the given index is marked as abstract in the schema, false otherwise.
@@ -295,21 +303,21 @@ impl SchemaIR {
             Some(ShapeExpr::Shape(shape)) => {
                 let mut acc = vec![ExtendAlternative::with_bucket(idx)];
                 for parent in shape.extends() {
-                    let parent_alts = self.extend_alternatives_rec(parent, path);
+                    let parent_alts = with_stack(|| self.extend_alternatives_rec(parent, path));
                     acc = cross_merge(acc, parent_alts);
                 }
                 acc
             },
             Some(ShapeExpr::ShapeOr { exprs }) => exprs
                 .iter()
-                .flat_map(|e| self.extend_alternatives_rec(e, path))
+                .flat_map(|e| with_stack(|| self.extend_alternatives_rec(e, path)))
                 .collect(),
             Some(ShapeExpr::ShapeAnd { exprs }) => {
                 let mut main_alts: Option<Vec<ExtendAlternative>> = None;
                 let mut constraints = Vec::new();
                 for e in exprs {
                     if main_alts.is_none() {
-                        let alts = self.extend_alternatives_rec(e, path);
+                        let alts = with_stack(|| self.extend_alternatives_rec(e, path));
                         if alts.iter().any(|a| !a.bucket_shapes().is_empty()) {
                             main_alts = Some(alts);
                             continue;
@@ -628,20 +636,17 @@ impl SchemaIR {
     /// the shape that has the `EXTENDS`. A cycle without `EXTENDS`, e.g.
     /// `:A @:A AND { :p . }`, is a recursive reference and is valid.
     pub fn extends_cycles(&self) -> Vec<Vec<ShapeLabelIdx>> {
-        // A shape points to the shapes it extends and to the shapes it combines
-        // (AND, OR, NOT and references). Triple constraints are not followed.
-        let edges = |idx: &ShapeLabelIdx| -> Vec<ShapeLabelIdx> {
-            match self.find_shape_idx(idx).map(ShapeExprInfo::expr) {
-                Some(ShapeExpr::Shape(shape)) => shape.extends().to_vec(),
-                Some(se) => se.direct_references(),
-                None => Vec::new(),
-            }
-        };
-        let mut indexes: Vec<ShapeLabelIdx> = self.shapes.keys().copied().collect();
-        indexes.sort_unstable();
+        // Only the shapes of one component can be in a cycle. Most schemas have none, so
+        // a long chain of `EXTENDS` isn't followed again from each of its shapes.
+        let components: HashMap<ShapeLabelIdx, usize> = self
+            .combined_components()
+            .into_iter()
+            .enumerate()
+            .flat_map(|(component, shapes)| shapes.into_iter().map(move |idx| (idx, component)))
+            .collect();
         let mut cycles = Vec::new();
         let mut in_cycle = HashSet::new();
-        for source in indexes {
+        for source in self.indexes() {
             let Some(ShapeExpr::Shape(shape)) = self.find_shape_idx(&source).map(ShapeExprInfo::expr) else {
                 continue;
             };
@@ -649,23 +654,30 @@ impl SchemaIR {
                 continue;
             }
             for parent in shape.extends() {
+                if components.get(parent) != components.get(&source) {
+                    continue;
+                }
                 // Depth first search of a path from `parent` back to `source`
-                let mut stack = vec![vec![*parent]];
-                let mut seen = HashSet::from([*parent]);
-                while let Some(path) = stack.pop() {
-                    let last = *path.last().unwrap();
+                let mut stack = vec![*parent];
+                let mut reached_from = HashMap::from([(*parent, *parent)]);
+                while let Some(last) = stack.pop() {
                     if last == source {
+                        let mut path = Vec::new();
+                        let mut at = source;
+                        while at != *parent {
+                            at = reached_from[&at];
+                            path.push(at);
+                        }
                         let mut cycle = vec![source];
-                        cycle.extend(path.into_iter().filter(|idx| *idx != source));
+                        cycle.extend(path.into_iter().rev());
                         in_cycle.extend(cycle.iter().copied());
                         cycles.push(cycle);
                         break;
                     }
-                    for next in edges(&last) {
-                        if seen.insert(next) || next == source {
-                            let mut longer = path.clone();
-                            longer.push(next);
-                            stack.push(longer);
+                    for next in self.combined(&last) {
+                        if next == source || !reached_from.contains_key(&next) {
+                            reached_from.insert(next, last);
+                            stack.push(next);
                         }
                     }
                 }
@@ -675,6 +687,35 @@ impl SchemaIR {
             }
         }
         cycles
+    }
+
+    /// The shapes that the one at `idx` extends or combines (AND, OR, NOT and references).
+    /// Triple constraints are not followed.
+    fn combined(&self, idx: &ShapeLabelIdx) -> Vec<ShapeLabelIdx> {
+        match self.find_shape_idx(idx).map(ShapeExprInfo::expr) {
+            Some(ShapeExpr::Shape(shape)) => shape.extends().to_vec(),
+            Some(se) => se.direct_references(),
+            None => Vec::new(),
+        }
+    }
+
+    /// The strongly connected components of [`Self::combined`]. A component comes after those that it leads to.
+    fn combined_components(&self) -> Vec<Vec<ShapeLabelIdx>> {
+        let mut graph: DiGraphMap<ShapeLabelIdx, ()> = DiGraphMap::new();
+        for idx in self.indexes() {
+            graph.add_node(idx);
+            for next in self.combined(&idx) {
+                graph.add_edge(idx, next, ());
+            }
+        }
+        kosaraju_scc(&graph)
+    }
+
+    /// All shape expressions, in an order that is the same in each run
+    fn indexes(&self) -> Vec<ShapeLabelIdx> {
+        let mut indexes: Vec<_> = self.shapes.keys().copied().collect();
+        indexes.sort_unstable();
+        indexes
     }
 
     /// Shows a list of shapes with their labels: `[:S, :T]`. A shape without
@@ -709,9 +750,7 @@ impl SchemaIR {
     pub(crate) fn build_dependency_graph(&mut self) {
         let mut dep_graph = DependencyGraph::new();
         for (idx, info) in self.shapes.iter() {
-            let mut visited = Vec::new();
-            info.expr()
-                .add_edges(*idx, &mut dep_graph, PosNeg::pos(), self, &mut visited);
+            info.expr().add_edges(*idx, &mut dep_graph, PosNeg::pos(), self);
         }
         self.dependency_graph = dep_graph
     }

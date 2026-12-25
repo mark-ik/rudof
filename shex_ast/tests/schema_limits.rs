@@ -31,6 +31,17 @@ fn load(schema: String) -> Result<SchemaIR, String> {
     })
 }
 
+/// The same for a shape in ShExJ.
+fn load_json(shape: String) -> Result<SchemaIR, String> {
+    small_stack(move || {
+        let schema = format!(
+            r#"{{ "@context": "http://www.w3.org/ns/shex.jsonld", "type": "Schema",
+                  "shapes": [ {{ "type": "ShapeDecl", "id": "http://a.example/S", "shapeExpr": {shape} }} ] }}"#
+        );
+        compile(&Schema::from_json_str(&schema).map_err(|error| error.to_string())?)
+    })
+}
+
 fn small_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     let thread = std::thread::Builder::new().stack_size(1 << 20);
     thread.spawn(work).unwrap().join().unwrap()
@@ -69,6 +80,13 @@ mod tests {
     }
 
     #[test]
+    fn up_to_64_levels_are_read_and_compiled() {
+        for (kind, schema) in kinds(63) {
+            assert!(load(schema).is_ok(), "{kind}");
+        }
+    }
+
+    #[test]
     fn more_levels_are_refused() {
         for (kind, schema) in kinds(66).into_iter().chain(kinds(5_000)) {
             let error = load(schema).expect_err(kind);
@@ -81,9 +99,75 @@ mod tests {
     }
 
     #[test]
+    fn levels_in_shexj() {
+        let shape = r#"{ "type": "Shape" }"#;
+        for (open, close) in [
+            (r#"{ "type": "ShapeNot", "shapeExpr": "#, " }"),
+            (r#"{ "type": "ShapeAnd", "shapeExprs": [ { "type": "Shape" }, "#, " ] }"),
+            (
+                r#"{ "type": "Shape", "expression": { "type": "TripleConstraint", "predicate": "http://a.example/p", "valueExpr": "#,
+                " } }",
+            ),
+        ] {
+            assert!(load_json(nested(60, open, shape, close)).is_ok(), "{open}");
+            assert!(load_json(nested(5_000, open, shape, close)).is_err(), "{open}");
+        }
+    }
+
+    #[test]
     fn a_long_line_is_read_once() {
         // Each error that the parser drops on its way went through the whole line
         let schema = load(each(2_000, |at| format!("<S{at}> {{ <p> [ {at} ] }} ")));
         assert_eq!(schema.unwrap().shapes().count(), 2_000);
+    }
+
+    #[test]
+    fn long_lists_and_chains_compile() {
+        for operator in ["AND", "OR"] {
+            let list = each(5_000, |at| format!("{operator} {{ <p{at}> . }}\n"));
+            assert!(load(format!("<S> {{ }} {list}")).is_ok(), "{operator}");
+        }
+        let chain = each(20_000, |at| format!("<S{at}> @<S{}>\n", at + 1));
+        assert!(load(format!("{chain} <S20000> {{ }}")).is_ok());
+    }
+
+    #[test]
+    fn a_negated_reference_counts_next_to_a_plain_one() {
+        let has_circle = |schema: &str| load(schema.to_owned()).unwrap().has_neg_cycle();
+        assert!(has_circle("<S> { <p> @<T> } <T> NOT @<S>"));
+        assert!(has_circle("<S> { <p> @<T> } <T> @<S> AND NOT @<S>"));
+        assert!(!has_circle("<S> { <p> @<T> } <T> @<S> AND @<S>"));
+        assert!(!has_circle("<S> { <p> @<T> } <T> @<S> AND NOT @<U> <U> { }"));
+    }
+
+    #[test]
+    fn a_part_can_include_itself_in_an_inner_shape() {
+        // The inner shapes that an inclusion adds refer to themselves, so they are there once more and not endlessly
+        let schema = load("<S> { $<l> <p> { &<l> } ? }".to_owned()).unwrap();
+        assert_eq!(schema.shapes_counter(), 1 + 2);
+        let schema = load("<S> { $<l> <p> { <q> { &<l> } } }".to_owned()).unwrap();
+        assert_eq!(schema.shapes_counter(), 1 + 2 * 2);
+    }
+
+    #[test]
+    fn labels_of_inner_shapes_and_inclusions_in_the_start() {
+        assert!(load("<S> { <p> { $<l> <q> . } } <T> { &<l> }".to_owned()).is_ok());
+        assert!(load("start = { &<l> } <S> { $<l> <p> . }".to_owned()).is_ok());
+    }
+
+    #[test]
+    fn long_chains_of_inclusions_and_those_that_double_are_refused() {
+        let chain = |end: usize, part: fn(usize) -> String| {
+            let shapes = each(end, |at| format!("<T{at}> {{ $<l{at}> ( {} ) }}\n", part(at + 1)));
+            load(format!("<S> {{ &<l0> }} {shapes} <T> {{ $<l{end}> <p> . }}"))
+        };
+        let once = |next| format!("<p> . ; &<l{next}>");
+        assert!(chain(200, once).is_ok());
+        let error = chain(5_000, once).unwrap_err();
+        assert!(error.contains("nested more than 512 levels deep"), "{error}");
+        let twice = |next| format!("&<l{next}> ; &<l{next}>");
+        assert!(chain(8, twice).is_ok());
+        let error = chain(60, twice).unwrap_err();
+        assert!(error.starts_with("Inclusions (&label) add more than 262144"), "{error}");
     }
 }

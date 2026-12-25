@@ -5,6 +5,7 @@ use super::{
     node_constraint::NodeConstraint,
     shape::Shape,
 };
+use crate::stack::with_stack;
 use crate::{Expr, Pred, ShapeLabelIdx, ir::schema_ir::SchemaIR};
 use std::{
     collections::{HashMap, HashSet},
@@ -89,7 +90,7 @@ impl ShapeExpr {
                 let refs = if visited.insert(*expr) {
                     schema
                         .find_shape_idx(expr)
-                        .map(|info| info.expr().references_visited(schema, visited))
+                        .map(|info| with_stack(|| info.expr().references_visited(schema, visited)))
                         .unwrap_or_default()
                 } else {
                     HashMap::new()
@@ -103,7 +104,7 @@ impl ShapeExpr {
                 let refs = if visited.insert(*expr) {
                     schema
                         .find_shape_idx(expr)
-                        .map(|info| info.expr().references_visited(schema, visited))
+                        .map(|info| with_stack(|| info.expr().references_visited(schema, visited)))
                         .unwrap_or_default()
                 } else {
                     HashMap::new()
@@ -117,7 +118,7 @@ impl ShapeExpr {
                 if visited.insert(*expr) {
                     schema
                         .find_shape_idx(expr)
-                        .map(|info| info.expr().references_visited(schema, visited))
+                        .map(|info| with_stack(|| info.expr().references_visited(schema, visited)))
                         .unwrap_or_default()
                 } else {
                     HashMap::new()
@@ -134,7 +135,7 @@ impl ShapeExpr {
                 if visited.insert(*idx)
                     && let Some(info) = schema.find_shape_idx(idx)
                 {
-                    for (p, v) in info.expr().references_visited(schema, visited) {
+                    for (p, v) in with_stack(|| info.expr().references_visited(schema, visited)) {
                         map.entry(p).or_default().extend(v);
                     }
                 }
@@ -165,7 +166,7 @@ impl ShapeExpr {
         let mut visit = |idx: &ShapeLabelIdx, preds: &mut HashSet<Pred>| {
             if visited.insert(*idx) {
                 let info = schema.find_shape_idx(idx).unwrap();
-                preds.extend(info.expr().preds_visited(schema, visited));
+                preds.extend(with_stack(|| info.expr().preds_visited(schema, visited)));
             }
         };
         match self {
@@ -186,35 +187,25 @@ impl ShapeExpr {
     }
 
     /// Adds PosNeg edges to the dependency graph.
-    pub(crate) fn add_edges<'a>(
-        &'a self,
+    /// The operands are of this shape expression alone, so none of them comes twice.
+    pub(crate) fn add_edges(
+        &self,
         source: ShapeLabelIdx,
         graph: &mut DependencyGraph,
         pos_neg: PosNeg,
-        schema: &'a SchemaIR,
-        visited: &mut Vec<&'a ShapeExpr>,
+        schema: &SchemaIR,
     ) {
         match self {
             ShapeExpr::ShapeOr { exprs, .. } | ShapeExpr::ShapeAnd { exprs, .. } => {
                 for expr in exprs {
                     if let Some(info) = schema.find_shape_idx(expr) {
-                        let expr = info.expr();
-                        if visited.contains(&expr) {
-                            continue;
-                        }
-                        visited.push(expr);
-                        expr.add_edges(source, graph, pos_neg, schema, visited);
+                        info.expr().add_edges(source, graph, pos_neg, schema);
                     }
                 }
             },
             ShapeExpr::ShapeNot { expr, .. } => {
                 if let Some(info) = schema.find_shape_idx(expr) {
-                    let expr = info.expr();
-                    if visited.contains(&expr) {
-                    } else {
-                        visited.push(expr);
-                        expr.add_edges(source, graph, pos_neg.change(), schema, visited);
-                    }
+                    info.expr().add_edges(source, graph, pos_neg.change(), schema);
                 }
             },
             ShapeExpr::Shape(s) => s.add_edges(source, graph, pos_neg),

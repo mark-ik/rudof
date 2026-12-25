@@ -44,6 +44,12 @@ pub enum SchemaIRError {
     #[error("Duplicated triple expression label in schema: {label}")]
     DuplicatedTripleExprLabel { label: Box<TripleExprLabel> },
 
+    #[error("Groups, shapes and inclusions (&label) are nested more than {levels} levels deep")]
+    TooManyLevels { levels: usize },
+
+    #[error("Inclusions (&label) add more than {parts} triple constraints, shapes and values to the schema")]
+    TooManyInclusions { parts: usize },
+
     #[error("Converting min value {min} must be positive")]
     MinLessZero { min: i32 },
 
