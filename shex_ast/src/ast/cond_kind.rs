@@ -266,6 +266,14 @@ fn check_literal_datatype(sliteral: &ConcreteLiteral, expected: &IriS, node: &No
             expected: expected.clone(),
             lexical_form: lexical_form.to_string(),
         }))
+    } else if checked_literal.is_ill_formed_time() {
+        // ShEx only asks for the operand datatypes of SPARQL, but the first example of 5.4.3 has this
+        Err(Box::new(SchemaIRError::WrongDatatypeLiteralMatch {
+            datatype: checked_literal.datatype(),
+            error: format!("{} is not in the lexical space", checked_literal.lexical_form()),
+            expected: expected.clone(),
+            lexical_form: checked_literal.lexical_form(),
+        }))
     } else {
         let node_dt = checked_literal.datatype();
         let node_dt_iri = node_dt.get_iri().map_err(|e| {

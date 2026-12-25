@@ -96,6 +96,33 @@ fn values_without_an_order_are_not_comparable() {
 }
 
 #[test]
+fn dates_times_and_durations_have_the_lexical_forms_of_xsd() {
+    for (datatype, right, wrong) in [
+        ("date", "2026-02-28Z", "2026-02-30"),
+        ("time", "24:00:00", "12:00"),
+        ("dateTimeStamp", "2026-01-01T12:00:00Z", "2026-01-01T12:00:00"),
+        ("gYear", "-0044", "26"),
+        ("gYearMonth", "2026-12", "2026-13"),
+        ("gMonth", "--12", "12"),
+        ("gMonthDay", "--02-29", "--02-30"),
+        ("gDay", "---31", "---32"),
+        ("duration", "-P1Y2M3DT4H5M6.7S", "P"),
+        ("yearMonthDuration", "P1Y", "P1D"),
+        ("dayTimeDuration", "P1D", "P1Y"),
+    ] {
+        assert!(
+            !literal(right, datatype).is_ill_formed_time(),
+            "{right} is an xsd:{datatype}"
+        );
+        assert!(
+            literal(wrong, datatype).is_ill_formed_time(),
+            "{wrong} is no xsd:{datatype}"
+        );
+    }
+    assert!(!literal("P", "string").is_ill_formed_time());
+}
+
+#[test]
 fn strings_are_comparable_within_a_language_and_a_direction() {
     let tagged = |text: &str, lang: &str| -> ConcreteLiteral {
         Literal::new_language_tagged_literal(text, lang)

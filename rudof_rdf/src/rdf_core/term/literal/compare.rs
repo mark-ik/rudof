@@ -1,10 +1,11 @@
-//! The order of literals by their values, which SHACL takes from the `<` operator of SPARQL.
+//! The order of literals by their values, which SHACL takes from the `<` operator of SPARQL, and the lexical forms of
+//! dates, times and durations.
 
 use super::literal::{check_literal_datatype, is_long_number};
 use super::{ConcreteLiteral, NumericLiteral};
 use crate::rdf_core::vocabs::XsdVocab;
 use oxsdatatypes::{
-    Date, DayTimeDuration, Duration, GDay, GMonth, GMonthDay, GYear, GYearMonth, Time, YearMonthDuration,
+    Date, DateTime, DayTimeDuration, Duration, GDay, GMonth, GMonthDay, GYear, GYearMonth, Time, YearMonthDuration,
 };
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -53,6 +54,33 @@ impl ConcreteLiteral {
         }
     }
 
+    /// Whether this is a date, a time or a duration whose lexical form XSD does not have, such as
+    /// `"2016-07"^^xsd:date`. [`Self::into_checked_literal`] only looks at the datatypes that are operands in SPARQL.
+    /// Of these times, `xsd:dateTime` is the only one.
+    pub fn is_ill_formed_time(&self) -> bool {
+        let Self::DatatypeLiteral { lexical_form, datatype } = self else {
+            return false;
+        };
+        let datatype = datatype.get_iri().map_or("", |iri| iri.as_str());
+        match datatype {
+            XsdVocab::XSD_DATE_TIME_STAMP => {
+                let date_time = lexical_form.parse::<DateTime>().ok();
+                date_time.and_then(DateTime::timezone_offset).is_none()
+            },
+            XsdVocab::XSD_DATE => lexical_form.parse::<Date>().is_err(),
+            XsdVocab::XSD_TIME => lexical_form.parse::<Time>().is_err(),
+            XsdVocab::XSD_G_YEAR => lexical_form.parse::<GYear>().is_err(),
+            XsdVocab::XSD_G_YEAR_MONTH => lexical_form.parse::<GYearMonth>().is_err(),
+            XsdVocab::XSD_G_MONTH => lexical_form.parse::<GMonth>().is_err(),
+            XsdVocab::XSD_G_MONTH_DAY => lexical_form.parse::<GMonthDay>().is_err(),
+            XsdVocab::XSD_G_DAY => lexical_form.parse::<GDay>().is_err(),
+            XsdVocab::XSD_DURATION | XsdVocab::XSD_YEAR_MONTH_DURATION | XsdVocab::XSD_DAY_TIME_DURATION => {
+                duration(lexical_form, datatype).is_none()
+            },
+            _ => false,
+        }
+    }
+
     /// The literal as the variant of its value, if there is one.
     pub(super) fn typed(&self) -> Option<Cow<'_, Self>> {
         let Self::DatatypeLiteral { lexical_form, datatype } = self else {
@@ -75,18 +103,19 @@ impl ConcreteLiteral {
     }
 }
 
+fn duration(lexical_form: &str, datatype: &str) -> Option<Duration> {
+    match datatype {
+        XsdVocab::XSD_DURATION => lexical_form.parse().ok(),
+        XsdVocab::XSD_YEAR_MONTH_DURATION => Some(lexical_form.parse::<YearMonthDuration>().ok()?.into()),
+        XsdVocab::XSD_DAY_TIME_DURATION => Some(lexical_form.parse::<DayTimeDuration>().ok()?.into()),
+        _ => None,
+    }
+}
+
 /// Compares two dates, times or durations, each given as its lexical form and its datatype.
 fn compare_times((a, a_datatype): (&str, &str), (b, b_datatype): (&str, &str)) -> Option<Ordering> {
     fn compare<T: FromStr + PartialOrd>(a: &str, b: &str) -> Option<Ordering> {
         a.parse::<T>().ok()?.partial_cmp(&b.parse().ok()?)
-    }
-    fn duration(lexical_form: &str, datatype: &str) -> Option<Duration> {
-        match datatype {
-            XsdVocab::XSD_DURATION => lexical_form.parse().ok(),
-            XsdVocab::XSD_YEAR_MONTH_DURATION => Some(lexical_form.parse::<YearMonthDuration>().ok()?.into()),
-            XsdVocab::XSD_DAY_TIME_DURATION => Some(lexical_form.parse::<DayTimeDuration>().ok()?.into()),
-            _ => None,
-        }
     }
     match a_datatype {
         _ if a_datatype != b_datatype => duration(a, a_datatype)?.partial_cmp(&duration(b, b_datatype)?),

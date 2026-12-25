@@ -359,6 +359,59 @@ mod tests {
                     "\"2016-07-08\"^^xsd:date",
                 ],
             ),
+            // From the example of 5.4.3
+            (
+                "xsd:date",
+                &["\"2016-07-08\"^^xsd:date", "\"2016-07-08Z\"^^xsd:date"],
+                &[
+                    "\"2016-07-08T01:23:45Z\"^^xsd:dateTime",
+                    "\"2016-07\"^^xsd:date",
+                    "\"2016-02-30\"^^xsd:date",
+                    "\"yesterday\"^^xsd:date",
+                ],
+            ),
+            (
+                "xsd:time",
+                &["\"01:23:45\"^^xsd:time", "\"24:00:00Z\"^^xsd:time"],
+                &["\"01:23\"^^xsd:time", "\"25:00:00\"^^xsd:time"],
+            ),
+            (
+                "xsd:gYear",
+                &["\"2016\"^^xsd:gYear", "\"-0044\"^^xsd:gYear"],
+                &["\"16\"^^xsd:gYear", "\"2016-07\"^^xsd:gYear"],
+            ),
+            (
+                "xsd:gYearMonth",
+                &["\"2016-07\"^^xsd:gYearMonth"],
+                &["\"2016-13\"^^xsd:gYearMonth"],
+            ),
+            ("xsd:gMonth", &["\"--07\"^^xsd:gMonth"], &["\"07\"^^xsd:gMonth"]),
+            (
+                "xsd:gMonthDay",
+                &["\"--02-29\"^^xsd:gMonthDay"],
+                &["\"--02-30\"^^xsd:gMonthDay"],
+            ),
+            ("xsd:gDay", &["\"---31\"^^xsd:gDay"], &["\"---32\"^^xsd:gDay"]),
+            (
+                "xsd:duration",
+                &["\"P1Y2M3DT4H5M6.7S\"^^xsd:duration", "\"-P1D\"^^xsd:duration"],
+                &["\"P\"^^xsd:duration", "\"1 day\"^^xsd:duration"],
+            ),
+            (
+                "xsd:yearMonthDuration",
+                &["\"P1Y\"^^xsd:yearMonthDuration"],
+                &["\"P1D\"^^xsd:yearMonthDuration"],
+            ),
+            (
+                "xsd:dayTimeDuration",
+                &["\"PT1S\"^^xsd:dayTimeDuration"],
+                &["\"P1Y\"^^xsd:dayTimeDuration"],
+            ),
+            (
+                "xsd:dateTimeStamp",
+                &["\"2016-07-08T01:23:45Z\"^^xsd:dateTimeStamp"],
+                &["\"2016-07-08T01:23:45\"^^xsd:dateTimeStamp"],
+            ),
             (
                 "xsd:int",
                 &["\"1\"^^xsd:int", "\"-2147483648\"^^xsd:int"],
