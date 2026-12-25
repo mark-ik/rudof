@@ -444,6 +444,34 @@ impl TripleExpr {
         self
     }
 
+    /// Adds semantic actions after those that the expression has.
+    pub fn add_sem_acts(&mut self, new_sem_acts: Vec<SemAct>) {
+        match self {
+            Self::EachOf { sem_acts, .. } | Self::OneOf { sem_acts, .. } | Self::TripleConstraint { sem_acts, .. } => {
+                if !new_sem_acts.is_empty() {
+                    sem_acts.get_or_insert_default().extend(new_sem_acts);
+                }
+            },
+            Self::Ref(lbl) => panic!("Can't add sem_acts to TripleExprRef({lbl:?}"),
+        }
+    }
+
+    pub fn id(&self) -> Option<&TripleExprLabel> {
+        match self {
+            Self::EachOf { id, .. } | Self::OneOf { id, .. } | Self::TripleConstraint { id, .. } => id.as_ref(),
+            Self::Ref(_) => None,
+        }
+    }
+
+    pub fn has_cardinality(&self) -> bool {
+        match self {
+            Self::EachOf { min, max, .. } | Self::OneOf { min, max, .. } | Self::TripleConstraint { min, max, .. } => {
+                min.is_some() || max.is_some()
+            },
+            Self::Ref(_) => false,
+        }
+    }
+
     pub fn add_annotation(&mut self, annotation: Annotation) {
         match self {
             Self::EachOf { annotations, .. }

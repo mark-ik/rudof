@@ -192,20 +192,32 @@ fn inline_shape_or(i: Span<'_>) -> IRes<'_, ShapeExpr> {
 
 /// `[14] shapeAnd ::= shapeNot ("AND" shapeNot)*`
 fn shape_and(i: Span<'_>) -> IRes<'_, ShapeExpr> {
-    many1_sep(shape_not, symbol("AND"), make_shape_and, i)
+    many1_sep(shape_not, symbol("AND"), make_shape_and(i), i)
 }
 
-fn make_shape_and(ses: Vec<ShapeExpr>) -> ShapeExpr {
-    if ses.len() == 1 {
-        ses[0].clone()
-    } else {
-        ShapeExpr::and(ses)
+/// Joins the parts of the AND that starts at `i`. `IRI { ... } AND { ... }` is one AND of three parts in the
+/// test suite. With parentheses around the first two, they stay an AND of their own.
+fn make_shape_and(i: Span<'_>) -> impl Fn(Vec<ShapeExpr>) -> ShapeExpr {
+    let parentheses = tws0(i).is_ok_and(|(i, ())| i.fragment().starts_with('('));
+    move |mut ses| {
+        let first = ses.remove(0);
+        if ses.is_empty() {
+            return first;
+        }
+        let mut parts = match first {
+            ShapeExpr::ShapeAnd { shape_exprs } if !parentheses => {
+                shape_exprs.into_iter().map(|part| part.se).collect()
+            },
+            first => vec![first],
+        };
+        parts.append(&mut ses);
+        ShapeExpr::and(parts)
     }
 }
 
 /// `[15] inlineShapeAnd ::= inlineShapeNot ("AND" inlineShapeNot)*`
 fn inline_shape_and(i: Span<'_>) -> IRes<'_, ShapeExpr> {
-    many1_sep(inline_shape_not, symbol("AND"), make_shape_and, i)
+    many1_sep(inline_shape_not, symbol("AND"), make_shape_and(i), i)
 }
 
 /// `[16] shapeNot ::= "NOT"? shapeAtom`
@@ -268,7 +280,7 @@ fn non_lit_opt_shape_or_ref<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, ShapeExpr>
                         }
                         ShapeExpr::and(new_ses)
                     },
-                    other => make_shape_and(vec![nc, other]),
+                    other => ShapeExpr::and(vec![nc, other]),
                 },
             };
             Ok((i, se_result))
@@ -316,7 +328,7 @@ fn non_lit_inline_opt_shape_or_ref<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, Sha
             let nc = ShapeExpr::node_constraint(non_lit);
             let se_result = match maybe_se {
                 None => nc,
-                Some(se) => make_shape_and(vec![nc, se]),
+                Some(se) => ShapeExpr::and(vec![nc, se]),
             };
             Ok((i, se_result))
         },
@@ -807,6 +819,7 @@ fn unary_triple_expr_opt1(i: Span<'_>) -> IRes<'_, TripleExpr> {
     match (id, te) {
         (Some(_), TripleExpr::Ref(_)) => Err(Err::Failure(ShExParseError::InclusionWithLabel.at(i))),
         (None, te) => Ok((i, te)),
+        (id, te) if te.id().is_some() => Ok((i, TripleExpr::each_of(vec![te]).with_id(id))),
         (id, te) => Ok((i, te.with_id(id))),
     }
 }
@@ -843,13 +856,18 @@ fn bracketed_triple_expr<'a>() -> impl FnMut(Span<'a>) -> IRes<'a, TripleExpr> {
             }
             let mut te = te;
             if let Some(card) = maybe_card {
+                if te.has_cardinality() {
+                    // `( :p .{2} )*` repeats pairs, and an expression has only one cardinality
+                    te = TripleExpr::each_of(vec![te]);
+                }
                 te = te.with_min(card.min());
                 te = te.with_max(card.max());
             };
-            if !annotations.is_empty() {
-                te = te.with_annotations(Some(annotations));
+            // What is written inside the parentheses comes first
+            for annotation in annotations {
+                te.add_annotation(annotation);
             }
-            te = te.with_sem_acts(sem_acts);
+            te.add_sem_acts(sem_acts.unwrap_or_default());
             Ok((i, te))
         },
         || ShExParseError::BracketedTripleExpr,
