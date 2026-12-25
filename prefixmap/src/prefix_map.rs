@@ -688,8 +688,8 @@ impl PrefixMap {
                 if local.is_empty() {
                     return Ok(iri.clone());
                 }
-                let new_iri = iri.extend(local.as_str())?;
-                Ok(new_iri)
+                // Not `IriS::extend`, which adds a `/` to some namespaces
+                Ok(IriS::new(&format!("{}{local}", iri.as_str()))?)
             },
             None => Err(PrefixMapError::PrefixNotFound {
                 prefix,
@@ -754,6 +754,22 @@ mod tests {
 
         let relative = IriS::new_unchecked("relative");
         assert_eq!(pm.qualify(&relative), "<relative>");
+    }
+
+    #[test]
+    fn test_a_namespace_can_end_with_any_character() {
+        let pm: PrefixMap = HashMap::from([("bfo", "http://a.example/obo/BFO_"), ("urn", "urn:x:")])
+            .try_into()
+            .unwrap();
+        for (name, iri) in [
+            ("bfo:0000001", "http://a.example/obo/BFO_0000001"),
+            ("bfo:", "http://a.example/obo/BFO_"),
+            ("urn:a", "urn:x:a"),
+        ] {
+            let iri = IriS::new_unchecked(iri);
+            assert_eq!(pm.resolve(name).unwrap(), iri);
+            assert_eq!(pm.qualify(&iri), name);
+        }
     }
 
     #[test]
