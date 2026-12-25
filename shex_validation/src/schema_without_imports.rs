@@ -120,6 +120,12 @@ impl SchemaWithoutImports {
                     },
                     ResolveMethod::ByGuessingExtension => todo!(),
                     ResolveMethod::ByContentNegotiation => todo!(),
+                    ResolveMethod::Given(schemas) => schemas.get(&candidate_iri).cloned().ok_or_else(|| {
+                        SchemaWithoutImportsError::SchemaFromIriRotatingFormats {
+                            iri: candidate_iri.clone(),
+                            formats: "the given schemas".to_owned(),
+                        }
+                    }),
                 }?;
                 /*for i in new_schema.imports() {
                     if !visited.contains(&i) {

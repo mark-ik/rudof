@@ -208,7 +208,7 @@ impl AST2IR {
             if !visited_sources.contains(&import_iri) {
                 visited_sources.push(import_iri.clone());
                 // For imported schemas, the base for dereferencing is the source IRI of the importer.
-                let imported_schema = self.resolve(&import_iri, Some(source_iri))?;
+                let imported_schema = self.resolve_method.imported(&import_iri, Some(source_iri))?;
                 // Apply the external-resolver registry so EXTERNAL decls inside imported schemas are
                 // substituted before their labels are registered.
                 let imported_schema = external_resolvers.rewrite_ast(imported_schema);
@@ -264,15 +264,6 @@ impl AST2IR {
             }
         }
         Ok(shape_labels_counter)
-    }
-
-    fn resolve(&self, iri: &IriS, base: Option<&IriS>) -> CResult<SchemaAST> {
-        let new_schema = match &self.resolve_method {
-            ResolveMethod::RotatingFormats(formats) => find_schema_rotating_formats(iri, formats.clone(), base),
-            ResolveMethod::ByGuessingExtension => todo!(),
-            ResolveMethod::ByContentNegotiation => todo!(),
-        }?;
-        Ok(new_schema)
     }
 
     pub fn collect_shape_labels(

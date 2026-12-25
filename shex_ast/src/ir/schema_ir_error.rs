@@ -38,6 +38,9 @@ pub enum SchemaIRError {
     #[error("Import IRI error: {error}")]
     ImportIriError { error: String },
 
+    #[error("The schema imports {iri}, which is not among the given ones")]
+    ImportNotGiven { iri: IriS },
+
     #[error("SchemaJson Error")]
     SchemaJsonError { source: Box<ast::SchemaJsonError> },
 
