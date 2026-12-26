@@ -28,6 +28,7 @@ use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::{NeighsRDF, Rdf, SHACLPath};
 use std::fmt::Debug;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 // TODO - Move to crate::validator
 pub trait Validator<RDF: NeighsRDF + Debug> {
@@ -294,34 +295,50 @@ impl<'a, S: QueryRDF + NeighsRDF + Debug + 'static> ValidatorDeref<'a, dyn Basic
 
 /// Makes the results and evidences of one constraint of a shape.
 struct Reporter<'a> {
-    component: Object,
+    component: Arc<Object>,
+    source: Arc<Object>,
     shape: &'a IRShape,
-    path: Option<&'a SHACLPath>,
+    path: Option<Arc<SHACLPath>>,
 }
 
 impl<'a> Reporter<'a> {
-    fn new(component: &IRComponent, shape: &'a IRShape, path: Option<&'a SHACLPath>) -> Self {
+    fn new(component: &IRComponent, shape: &'a IRShape, path: Option<&SHACLPath>) -> Self {
         Self {
-            component: Object::iri(component.into()),
+            component: Arc::new(Object::iri(component.into())),
+            source: Arc::new(shape.id().clone()),
             shape,
-            path,
+            path: path.cloned().map(Arc::new),
         }
     }
 
-    fn result(&self, focus: Object, value: Option<Object>, message: String) -> ValidationResult {
+    fn result(&self, focus: impl Into<Arc<Object>>, value: Option<Object>, message: String) -> ValidationResult {
+        self.result_with(focus, value, shared_message(message))
+    }
+
+    fn result_with(
+        &self,
+        focus: impl Into<Arc<Object>>,
+        value: Option<Object>,
+        message: Arc<MessageMap>,
+    ) -> ValidationResult {
         ValidationResult::new(focus, self.component.clone(), self.shape.severity().clone())
-            .with_source(Some(self.shape.id().clone()))
-            .with_message(MessageMap::from(message))
-            .with_path(self.path.cloned())
+            .with_shared_source(Some(self.source.clone()))
+            .with_message(message)
+            .with_shared_path(self.path.clone())
             .with_value(value)
     }
 
-    fn evidence(&self, focus: Object, value: Option<Object>) -> Evidence {
+    fn evidence(&self, focus: impl Into<Arc<Object>>, value: Option<Object>) -> Evidence {
         Evidence::new(focus, self.component.clone())
-            .with_source(Some(self.shape.id().clone()))
-            .with_path(self.path.cloned())
+            .with_shared_source(Some(self.source.clone()))
+            .with_shared_path(self.path.clone())
             .with_value(value)
     }
+}
+
+/// A message that any number of results can have.
+fn shared_message(message: String) -> Arc<MessageMap> {
+    Arc::new(MessageMap::from(message))
 }
 
 /// The results that keep `node` from conforming to `shape`, which `parent` refers to, or `None` if it conforms.
@@ -351,19 +368,27 @@ fn apply<S: Rdf, I: IterationStrategy<S>>(
     value_nodes: &ValueNodes<S>,
     strategy: I,
     violates: impl Fn(&S::Term, &I::Item) -> Result<bool, ValidationError>,
-    msg: impl Fn(&I::Item) -> String,
+    msg: impl Fn(&I::Item) -> Arc<MessageMap>,
     maybe_path: Option<&SHACLPath>,
 ) -> Result<ValidationOutcome, ValidationError> {
     let report = Reporter::new(component, shape, maybe_path);
     let mut outcome = ValidationOutcome::new();
+    let mut last: Option<(&S::Term, Arc<Object>)> = None;
     for (focus_node, item) in strategy.iterate(value_nodes) {
-        value_nodes.check_stop()?;
-        let focus = S::term_as_object(focus_node)?;
-        let value = strategy.to_object(item);
+        value_nodes.check_limits(shape, &outcome)?;
+        // The items of a focus node come one after the other
+        let focus = match &last {
+            Some((node, focus)) if std::ptr::eq(*node, focus_node) => focus.clone(),
+            _ => {
+                let focus = Arc::new(S::term_as_object(focus_node)?);
+                last = Some((focus_node, focus.clone()));
+                focus
+            },
+        };
         if violates(focus_node, item)? {
-            outcome.push_violation(report.result(focus, value, msg(item)));
-        } else {
-            outcome.push_evidence(report.evidence(focus, value));
+            outcome.push_violation(report.result_with(focus, strategy.to_object(item), msg(item)));
+        } else if value_nodes.keeps_evidences() {
+            outcome.push_evidence(report.evidence(focus, strategy.to_object(item)));
         }
     }
     Ok(outcome)
@@ -379,13 +404,14 @@ fn validate_with<S: Rdf, I: IterationStrategy<S>>(
     msg: &str,
     maybe_path: Option<&SHACLPath>,
 ) -> Result<ValidationOutcome, ValidationError> {
+    let message = shared_message(msg.to_owned());
     apply(
         component,
         shape,
         value_nodes,
         strategy,
         |_, item| Ok(evaluator(item)),
-        |_| msg.to_owned(),
+        |_| message.clone(),
         maybe_path,
     )
 }
@@ -406,7 +432,7 @@ fn validate_with_message<S: Rdf, I: IterationStrategy<S>>(
         value_nodes,
         strategy,
         |_, item| Ok(evaluator(item)),
-        msg,
+        |item| shared_message(msg(item)),
         maybe_path,
     )
 }
@@ -425,6 +451,7 @@ fn validate_ask_with_opt<S: QueryRDF>(
     msg: &str,
     maybe_path: Option<&SHACLPath>,
 ) -> Result<ValidationOutcome, ValidationError> {
+    let message = shared_message(msg.to_owned());
     apply(
         component,
         shape,
@@ -437,7 +464,7 @@ fn validate_ask_with_opt<S: QueryRDF>(
                 Err(err) => Err(ValidationError::ask_query_error::<S>(err)),
             },
         },
-        |_| msg.to_owned(),
+        |_| message.clone(),
         maybe_path,
     )
 }

@@ -12,6 +12,7 @@ use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 /// A check whether `path` leads from a focus node to a node.
 ///
@@ -44,13 +45,13 @@ fn validate_order<S: NeighsRDF>(
             .iter()
             .map(|other| (other, S::term_as_sliteral(other).ok()))
             .collect();
-        let focus = S::term_as_object(focus)?;
+        let focus = Arc::new(S::term_as_object(focus)?);
         for node in nodes.iter() {
             let literal = S::term_as_sliteral(node).ok();
             let value = S::term_as_object(node)?;
             let mut conforms = true;
             for (other, other_literal) in &others {
-                value_nodes.check_stop()?;
+                value_nodes.check_limits(report.shape, &outcome)?;
                 let order = literal
                     .as_ref()
                     .zip(other_literal.as_ref())

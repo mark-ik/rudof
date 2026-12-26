@@ -2,7 +2,7 @@ use crate::error::ValidationError;
 use crate::ir::components::{RootClass, joined};
 use crate::ir::{IRComponent, IRSchema, IRShape};
 use crate::rdf::instances::is_subclass;
-use crate::validator::constraints::{Validator, apply};
+use crate::validator::constraints::{Validator, apply, shared_message};
 use crate::validator::engine::Engine;
 use crate::validator::iteration::ValueNodeIteration;
 use crate::validator::nodes::ValueNodes;
@@ -31,7 +31,7 @@ impl<S: NeighsRDF + Debug> Validator<S> for RootClass {
             value_nodes,
             ValueNodeIteration,
             |_, vn| Ok(!vn.is_iri() || !is_subclass(store, HashSet::from([vn.clone()]), &classes)?),
-            |vn| format!("{vn} is not {} or a subclass of it", joined(self.classes())),
+            |vn| shared_message(format!("{vn} is not {} or a subclass of it", joined(self.classes()))),
             maybe_path,
         )
     }

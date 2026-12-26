@@ -1,12 +1,10 @@
 use crate::error::ValidationError;
 use crate::ir::components::UniqueLang;
 use crate::ir::{IRComponent, IRSchema, IRShape};
-use crate::types::MessageMap;
-use crate::validator::constraints::Validator;
+use crate::validator::constraints::{Reporter, Validator};
 use crate::validator::engine::Engine;
 use crate::validator::nodes::ValueNodes;
-use crate::validator::report::{Evidence, ValidationOutcome, ValidationResult};
-use rudof_rdf::rdf_core::term::Object;
+use crate::validator::report::ValidationOutcome;
 use rudof_rdf::rdf_core::term::literal::{ConcreteLiteral, Literal};
 use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
 use std::collections::BTreeMap;
@@ -30,7 +28,7 @@ impl<S: NeighsRDF + Debug> Validator<S> for UniqueLang {
         }
 
         let mut outcome = ValidationOutcome::new();
-        let component = Object::iri(component.into());
+        let report = Reporter::new(component, shape, maybe_path);
 
         // Collect langs
         for (fnode, nodes) in value_nodes.iter() {
@@ -60,19 +58,12 @@ impl<S: NeighsRDF + Debug> Validator<S> for UniqueLang {
                     // The value nodes come in no fixed order
                     v.sort();
                     let msg = format!("Unique lang failed for lang {k} with values: {}", v.join(", "));
-                    let vr = ValidationResult::new(fnode_obj.clone(), component.clone(), shape.severity().clone())
-                        .with_path(maybe_path.cloned())
-                        .with_message(MessageMap::from(msg))
-                        .with_source(Some(shape.id().clone()));
-                    outcome.push_violation(vr);
+                    outcome.push_violation(report.result(fnode_obj.clone(), None, msg));
                 }
             }
 
             if !had_duplicate {
-                let ev = Evidence::new(fnode_obj, component.clone())
-                    .with_path(maybe_path.cloned())
-                    .with_source(Some(shape.id().clone()));
-                outcome.push_evidence(ev);
+                outcome.push_evidence(report.evidence(fnode_obj, None));
             }
         }
 

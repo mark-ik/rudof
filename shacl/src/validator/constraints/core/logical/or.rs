@@ -1,15 +1,14 @@
 use crate::error::ValidationError;
 use crate::ir::components::Or;
 use crate::ir::{IRComponent, IRSchema, IRShape};
-use crate::types::MessageMap;
-use crate::validator::constraints::Validator;
+use crate::validator::constraints::{Reporter, Validator, shared_message};
 use crate::validator::engine::{Engine, Validate};
 use crate::validator::nodes::FocusNodes;
 use crate::validator::nodes::ValueNodes;
-use crate::validator::report::{Evidence, ValidationOutcome, ValidationResult};
-use rudof_rdf::rdf_core::term::Object;
+use crate::validator::report::{ValidationOutcome, ValidationResult};
 use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
 use std::fmt::Debug;
+use std::sync::Arc;
 
 impl<S: NeighsRDF + Debug> Validator<S> for Or {
     fn validate(
@@ -24,11 +23,13 @@ impl<S: NeighsRDF + Debug> Validator<S> for Or {
         shapes_graph: &IRSchema,
     ) -> Result<ValidationOutcome, ValidationError> {
         let mut outcome = ValidationOutcome::new();
-        let component = Object::iri(component.into());
+        let report = Reporter::new(component, shape, maybe_path);
+        let message = shared_message("OR not satisfied".to_owned());
 
         for (fnode, nodes) in value_nodes.iter() {
-            let fnode_obj = S::term_as_object(fnode)?;
+            let fnode_obj = Arc::new(S::term_as_object(fnode)?);
             for node in nodes.iter() {
+                value_nodes.check_limits(shape, &outcome)?;
                 let focus_nodes = FocusNodes::single(node.clone());
                 let mut conforms = false;
                 let mut details = Vec::new();
@@ -50,20 +51,10 @@ impl<S: NeighsRDF + Debug> Validator<S> for Or {
                 }
                 let node_obj = S::term_as_object(node).ok();
                 if conforms {
-                    let ev = Evidence::new(fnode_obj.clone(), component.clone())
-                        .with_path(maybe_path.cloned())
-                        .with_value(node_obj)
-                        .with_source(Some(shape.id().clone()));
-                    outcome.push_evidence(ev);
+                    outcome.push_evidence(report.evidence(fnode_obj.clone(), node_obj));
                 } else {
-                    let msg = "OR not satisfied".to_owned();
-                    let vr = ValidationResult::new(fnode_obj.clone(), component.clone(), shape.severity().clone())
-                        .with_message(MessageMap::from(msg))
-                        .with_path(maybe_path.cloned())
-                        .with_value(node_obj)
-                        .with_source(Some(shape.id().clone()))
-                        .with_details(details);
-                    outcome.push_violation(vr);
+                    let result = report.result_with(fnode_obj.clone(), node_obj, message.clone());
+                    outcome.push_violation(result.with_details(details));
                 }
             }
         }

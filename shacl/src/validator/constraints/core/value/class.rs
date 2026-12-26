@@ -2,7 +2,8 @@ use crate::error::ValidationError;
 use crate::ir::components::{Class, joined};
 use crate::ir::{IRComponent, IRSchema, IRShape};
 use crate::rdf::instances::is_instance;
-use crate::validator::constraints::{NativeValidator, apply};
+use crate::types::MessageMap;
+use crate::validator::constraints::{NativeValidator, apply, shared_message};
 use crate::validator::engine::Engine;
 use crate::validator::iteration::ValueNodeIteration;
 use crate::validator::nodes::ValueNodes;
@@ -10,6 +11,7 @@ use crate::validator::report::ValidationOutcome;
 #[cfg(feature = "sparql-constraints")]
 use rudof_rdf::rdf_core::term::Term;
 use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
+use std::sync::Arc;
 
 #[cfg(feature = "sparql-constraints")]
 use crate::validator::constraints::{BasicSparqlValidator, term_as_sparql};
@@ -33,13 +35,14 @@ impl<S: NeighsRDF + 'static> NativeValidator<S> for Class {
         _: &IRSchema,
     ) -> Result<ValidationOutcome, ValidationError> {
         let classes: Vec<S::Term> = self.classes().iter().cloned().map(Into::into).collect();
+        let message = message(self);
         apply(
             component,
             shape,
             value_nodes,
             ValueNodeIteration,
             |_, vn| Ok(!is_instance(store, vn, &classes)?),
-            |_| message(self),
+            |_| message.clone(),
             maybe_path,
         )
     }
@@ -75,18 +78,22 @@ impl<S: QueryRDF + NeighsRDF + Debug + 'static> BasicSparqlValidator<S> for Clas
             ", patterns.collect::<Vec<_>>().join(" UNION ")};
             store.query_ask(&query).map_err(ValidationError::ask_query_error::<S>)
         };
+        let message = message(self);
         apply(
             component,
             shape,
             value_nodes,
             ValueNodeIteration,
             |_, vn| Ok(!has_class(vn)?),
-            |_| message(self),
+            |_| message.clone(),
             maybe_path,
         )
     }
 }
 
-fn message(class: &Class) -> String {
-    format!("Class constraint not satisfied for class {}", joined(class.classes()))
+fn message(class: &Class) -> Arc<MessageMap> {
+    shared_message(format!(
+        "Class constraint not satisfied for class {}",
+        joined(class.classes())
+    ))
 }

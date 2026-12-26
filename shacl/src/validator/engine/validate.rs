@@ -13,6 +13,7 @@ use rudof_rdf::rdf_core::term::Object;
 use rudof_rdf::rdf_core::{NeighsRDF, Rdf};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
+use std::sync::Arc;
 
 /// Validate RDF data using SHACL
 pub trait Validate<RDF: Rdf> {
@@ -241,7 +242,7 @@ impl IRShape {
         // ValueNodes = set of nodes that are going to be used during validation
         // This set of nodes is obtained from the set of (uncached) focus nodes
         let value_nodes = self.value_nodes(store, &uncached_focus_nodes, runner, shapes_graph)?;
-        let value_nodes = value_nodes.with_stop(runner.stop());
+        let value_nodes = value_nodes.with_limits_of(runner);
 
         let components = self.components();
 
@@ -308,14 +309,11 @@ impl IRShape {
             }
         }
 
-        // Collect all NEW outcome (from uncached focus nodes)
-        let mut new_outcome = ValidationOutcome::new();
-        new_outcome.extend(component_outcome.clone());
-        for outcome in nested_by_focus.values() {
-            new_outcome.extend(outcome.clone());
-        }
+        // There can be very many of them, and from here on only the results count
+        drop(value_nodes);
 
         // Record new outcome in the cache per focus node
+        let mut shape_evidences = Vec::new();
         if let Some(idx) = idx {
             // Group violations/evidences by focus node in O(M), then record each in O(1)
             let mut by_focus: HashMap<Object, ValidationOutcome> = uncached_focus_nodes
@@ -328,6 +326,7 @@ impl IRShape {
             // it directly from this shape's own value-node pairing), so matching by
             // `focus_node()` is safe here.
             for v in component_outcome.violations() {
+                runner.check_stop()?;
                 if let Some(bucket) = by_focus.get_mut(v.focus_node()) {
                     bucket.push_violation(v.clone());
                 }
@@ -367,7 +366,7 @@ impl IRShape {
                     if runner.conforms(node_outcome) {
                         let evidence = Evidence::new_shape(node_object.clone(), self.id().clone());
                         node_outcome.push_evidence(evidence.clone());
-                        new_outcome.push_evidence(evidence);
+                        shape_evidences.push(evidence);
                     }
                 }
             }
@@ -387,7 +386,13 @@ impl IRShape {
         }
 
         // Merge cached outcome with newly computed outcome
-        cached_outcome.extend(new_outcome);
+        cached_outcome.extend(component_outcome);
+        for outcome in nested_by_focus.into_values() {
+            cached_outcome.extend(outcome);
+        }
+        for evidence in shape_evidences {
+            cached_outcome.push_evidence(evidence);
+        }
         // Counted whole, with the cut references, reifier shapes and shape-level evidences
         check_max_results(self, &mut 0, &cached_outcome, runner)?;
         Ok(cached_outcome)
@@ -438,7 +443,7 @@ impl IRShape {
         let active = active_focus_nodes(deactivated, key, store, runner, focus_nodes, shapes_graph)?;
         let active = value_nodes.iter().filter(|(focus, _)| active.contains(*focus));
         let active: ValueNodes<RDF> = active.map(|(focus, nodes)| (focus.clone(), nodes.clone())).collect();
-        Ok(Some(active.with_stop(runner.stop())))
+        Ok(Some(active.with_limits_of(runner)))
     }
 }
 
@@ -457,9 +462,10 @@ fn with_declarations(
     }
     // The messages of a SPARQL query, constraint or validator come first
     let has_own_messages = matches!(component, IRComponent::BasicSparql(_));
+    let message = message.cloned().map(Arc::new);
     let (violations, evidences) = outcome.into_parts();
     let violations = violations.into_iter().map(|mut result| {
-        if let Some(message) = message
+        if let Some(message) = &message
             && (!has_own_messages || result.message().is_empty())
         {
             result = result.with_message(message.clone());

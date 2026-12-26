@@ -1,14 +1,13 @@
 use crate::error::ValidationError;
 use crate::ir::components::Node;
 use crate::ir::{IRComponent, IRSchema, IRShape};
-use crate::types::MessageMap;
-use crate::validator::constraints::Validator;
+use crate::validator::constraints::{Reporter, Validator};
 use crate::validator::engine::{Engine, Validate};
 use crate::validator::nodes::{FocusNodes, ValueNodes};
-use crate::validator::report::{Evidence, ValidationOutcome, ValidationResult};
-use rudof_rdf::rdf_core::term::Object;
+use crate::validator::report::{ValidationOutcome, ValidationResult};
 use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
 use std::fmt::Debug;
+use std::sync::Arc;
 
 impl<S: NeighsRDF + Debug> Validator<S> for Node {
     fn validate(
@@ -25,12 +24,12 @@ impl<S: NeighsRDF + Debug> Validator<S> for Node {
         let mut outcome = ValidationOutcome::new();
         let shape_idx = self.shape();
         let node_shape = shapes_graph.get_shape_from_idx_e(shape_idx)?;
-        let component_obj = Object::iri(component.into());
+        let report = Reporter::new(component, shape, maybe_path);
 
         for (fnode, nodes) in value_nodes.iter() {
-            let fnode_obj = S::term_as_object(fnode)?;
+            let fnode_obj = Arc::new(S::term_as_object(fnode)?);
             for node in nodes.iter() {
-                value_nodes.check_stop()?;
+                value_nodes.check_limits(shape, &outcome)?;
                 let node_object = S::term_as_object(node)?;
                 let focus_nodes = FocusNodes::single(node.clone());
 
@@ -46,26 +45,12 @@ impl<S: NeighsRDF + Debug> Validator<S> for Node {
                         shape.id(),
                         node_shape.id()
                     );
-                    let vr = ValidationResult::new(fnode_obj.clone(), component_obj.clone(), shape.severity().clone())
-                        .with_path(maybe_path.cloned())
-                        .with_message(MessageMap::from(msg))
-                        .with_value(Some(node_object.clone()))
-                        .with_source(Some(shape.id().clone()))
-                        .with_details(
-                            inner_outcome
-                                .violations()
-                                .iter()
-                                .cloned()
-                                .map(ValidationResult::without_details)
-                                .collect(),
-                        );
-                    outcome.push_violation(vr);
+                    let details = inner_outcome.violations().iter().cloned();
+                    let details = details.map(ValidationResult::without_details).collect();
+                    let result = report.result(fnode_obj.clone(), Some(node_object), msg);
+                    outcome.push_violation(result.with_details(details));
                 } else {
-                    let ev = Evidence::new(fnode_obj.clone(), component_obj.clone())
-                        .with_path(maybe_path.cloned())
-                        .with_value(Some(node_object.clone()))
-                        .with_source(Some(shape.id().clone()));
-                    outcome.push_evidence(ev);
+                    outcome.push_evidence(report.evidence(fnode_obj.clone(), Some(node_object)));
                 }
             }
         }

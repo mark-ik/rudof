@@ -56,8 +56,8 @@ impl ValidationOutcome {
     }
 
     pub fn extend(&mut self, other: ValidationOutcome) {
-        self.violations.extend(other.violations);
-        self.evidences.extend(other.evidences);
+        append(&mut self.violations, other.violations);
+        append(&mut self.evidences, other.evidences);
     }
 
     /// Whether there is no result at all. Whether the node conforms to the shape also depends on
@@ -84,6 +84,15 @@ impl ValidationOutcome {
 
     pub fn into_parts(self) -> (Vec<ValidationResult>, Vec<Evidence>) {
         (self.violations, self.evidences)
+    }
+}
+
+/// Adds `more` to `all`, and moves none of them if `all` is empty.
+fn append<T>(all: &mut Vec<T>, more: Vec<T>) {
+    if all.is_empty() {
+        *all = more;
+    } else {
+        all.extend(more);
     }
 }
 

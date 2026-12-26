@@ -12,6 +12,7 @@ use rudof_rdf::rdf_core::vocabs::RdfVocab;
 use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
 use std::collections::HashSet;
 use std::fmt::Debug;
+use std::sync::Arc;
 
 impl<S: NeighsRDF + Debug> Validator<S> for MemberShape {
     fn validate(
@@ -132,13 +133,13 @@ fn validate_lists<S: NeighsRDF>(
     report: &Reporter<'_>,
     store: &S,
     value_nodes: &ValueNodes<S>,
-    mut check: impl FnMut(&Object, &[S::Term]) -> Result<Refusal, ValidationError>,
+    mut check: impl FnMut(&Arc<Object>, &[S::Term]) -> Result<Refusal, ValidationError>,
 ) -> Result<ValidationOutcome, ValidationError> {
     let mut outcome = ValidationOutcome::new();
     for (focus, nodes) in value_nodes.iter() {
-        let focus = S::term_as_object(focus)?;
+        let focus = Arc::new(S::term_as_object(focus)?);
         for node in nodes.iter() {
-            value_nodes.check_stop()?;
+            value_nodes.check_limits(report.shape, &outcome)?;
             let refused = match list_members(store, node)? {
                 Some(members) => check(&focus, &members)?,
                 None => Some(("The value is not a SHACL list".to_owned(), vec![])),

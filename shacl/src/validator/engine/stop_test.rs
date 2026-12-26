@@ -1,9 +1,9 @@
-//! A caller can stop a validation, also one of a single node with very many values.
+//! A caller can stop a validation and limit its results, also with a single node that has very many values.
 
 use crate::error::ValidationError;
 use crate::ir::IRSchema;
 use crate::rdf::ShaclParser;
-use crate::validator::engine::{NativeEngine, Validate};
+use crate::validator::engine::{Engine, NativeEngine, Retention, Validate};
 use crate::validator::nodes::FocusNodes;
 use oxrdf::{NamedNode, Term};
 use rudof_rdf::rdf_core::RDFFormat;
@@ -15,7 +15,7 @@ const VALUES: usize = 300;
 
 /// Validates `:a` against `:S`, whose `:p`, `:q` and `:r` have [`VALUES`] values each: the numbers from 0, those from
 /// 100, and lists of one number. Has to end after it asked `questions` times. Also gives how often it asked.
-fn validate(shapes: &str, questions: usize) -> (Result<usize, ValidationError>, usize) {
+fn validate(shapes: &str, questions: usize, most: Option<usize>) -> (Result<usize, ValidationError>, usize) {
     let values: String = (0..VALUES)
         .map(|at| format!(":a :p {at} ; :q {} ; :r ( {at} ) .\n", at + 100))
         .collect();
@@ -28,6 +28,11 @@ fn validate(shapes: &str, questions: usize) -> (Result<usize, ValidationError>, 
     let asked = Arc::new(AtomicUsize::new(0));
     let count = asked.clone();
     let mut engine = NativeEngine::default().with_stop(move || count.fetch_add(1, Relaxed) >= questions);
+    let keeps: &mut dyn Engine<OxigraphInMemory> = &mut engine;
+    keeps.set_retention(Retention {
+        max_results: most,
+        store_evidences: false,
+    });
     let shape = schema
         .iter()
         .map(|(_, shape)| shape)
@@ -66,8 +71,8 @@ const RULES: &[(&str, usize)] = &[
     ("sh:reifierShape :T ; sh:reificationRequired true", VALUES),
 ];
 
-#[test]
-fn every_rule_asks_for_each_value() {
+/// All rules as shapes, with the number of their results.
+fn shapes() -> impl Iterator<Item = (String, usize)> {
     let property = |rule: &str| {
         format!(
             ":S a sh:PropertyShape ; sh:path :p ; {rule} . :T a sh:NodeShape ; sh:nodeKind sh:IRI .
@@ -76,15 +81,33 @@ fn every_rule_asks_for_each_value() {
     };
     let list = ":S a sh:PropertyShape ; sh:path :r ; sh:memberShape [ sh:nodeKind sh:IRI ] .".to_owned();
     let closed = ":S a sh:NodeShape ; sh:closed true .".to_owned();
-    let rules = RULES.iter().map(|(rule, results)| (property(rule), *results));
-    for (shapes, results) in rules.chain([(list, VALUES), (closed, 3 * VALUES)]) {
-        let (outcome, asked) = validate(&shapes, usize::MAX);
+    let rules = RULES.iter().map(move |(rule, results)| (property(rule), *results));
+    rules.chain([(list, VALUES), (closed, 3 * VALUES)])
+}
+
+#[test]
+fn every_rule_asks_for_each_value() {
+    for (shapes, results) in shapes() {
+        let (outcome, asked) = validate(&shapes, usize::MAX, None);
         assert_eq!(outcome.unwrap(), results, "{shapes}");
         assert!(asked >= VALUES, "{asked}: {shapes}");
         for questions in [0, 1, VALUES / 2] {
-            let (outcome, asked) = validate(&shapes, questions);
+            let (outcome, asked) = validate(&shapes, questions, None);
             assert!(matches!(outcome, Err(ValidationError::Cancelled)), "{shapes}");
             assert_eq!(asked, questions + 1, "{shapes}");
         }
+    }
+}
+
+#[test]
+fn every_rule_ends_with_too_many_results() {
+    for (shapes, results) in shapes().filter(|(_, results)| *results > 20) {
+        let (outcome, asked) = validate(&shapes, usize::MAX, Some(20));
+        assert!(
+            matches!(outcome, Err(ValidationError::TooManyResults(_, 20))),
+            "{shapes}"
+        );
+        // `sh:lessThan` asks for each pair of values, and some values have no result in any
+        assert!(asked < VALUES.max(results / 2), "{asked}: {shapes}");
     }
 }

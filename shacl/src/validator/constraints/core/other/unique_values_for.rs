@@ -41,9 +41,9 @@ impl<S: NeighsRDF + Debug> Validator<S> for UniqueValuesFor {
         let report = Reporter::new(component, shape, maybe_path);
         let mut outcome = ValidationOutcome::new();
         for (focus, nodes) in value_nodes.iter() {
-            let focus = S::term_as_object(focus)?;
+            let focus = Arc::new(S::term_as_object(focus)?);
             for node in nodes.iter() {
-                value_nodes.check_stop()?;
+                value_nodes.check_limits(shape, &outcome)?;
                 let owner = values_of(store, node, &properties)?.and_then(|values| owners.get(&values));
                 if owner.is_some_and(|owner| *owner != Owner::One(node.to_string())) {
                     let message = format!("Another target node has the same values as {node} for {self}");

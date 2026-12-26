@@ -8,6 +8,7 @@ use crate::validator::report::ValidationOutcome;
 use rudof_rdf::rdf_core::term::Triple;
 use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
 use std::fmt::Debug;
+use std::sync::Arc;
 
 impl<S: NeighsRDF + Debug> Validator<S> for ReifierShape {
     fn validate(
@@ -30,9 +31,9 @@ impl<S: NeighsRDF + Debug> Validator<S> for ReifierShape {
         let report = Reporter::new(component, shape, maybe_path);
         let reifier_shape = shapes_graph.get_shape_from_idx_e(self.shape())?;
         for (focus, nodes) in value_nodes.iter() {
-            let focus_object = S::term_as_object(focus)?;
+            let focus_object = Arc::new(S::term_as_object(focus)?);
             for node in nodes.iter() {
-                value_nodes.check_stop()?;
+                value_nodes.check_limits(shape, &outcome)?;
                 let value = S::term_as_object(node)?;
                 let mut results = Vec::new();
                 let reifiers = reifiers_of(store, focus, &path, node)?;

@@ -2,6 +2,7 @@ use rudof_rdf::rdf_core::SHACLPath;
 use rudof_rdf::rdf_core::term::Object;
 use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 /// Which granularity of pass a piece of [`Evidence`] is recorded at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -28,21 +29,21 @@ pub enum EvidenceKind {
 /// ([`EvidenceKind::Shape`]) created via [`Self::new_shape`].
 #[derive(Debug, Clone, Eq)]
 pub struct Evidence {
-    focus_node: Object,
-    constraint_component: Object,
+    focus_node: Arc<Object>,
+    constraint_component: Arc<Object>,
     kind: EvidenceKind,
 
-    path: Option<SHACLPath>,
-    value: Option<Object>,
-    source: Option<Object>,
+    path: Option<Arc<SHACLPath>>,
+    value: Option<Arc<Object>>,
+    source: Option<Arc<Object>>,
 }
 
 impl Evidence {
     /// Evidence that one constraint component was satisfied.
-    pub fn new(focus_node: Object, constraint_component: Object) -> Self {
+    pub fn new(focus_node: impl Into<Arc<Object>>, constraint_component: impl Into<Arc<Object>>) -> Self {
         Self {
-            focus_node,
-            constraint_component,
+            focus_node: focus_node.into(),
+            constraint_component: constraint_component.into(),
             kind: EvidenceKind::Component,
             path: None,
             value: None,
@@ -52,10 +53,10 @@ impl Evidence {
 
     /// Evidence that `focus_node` conforms to `shape_id` as a whole (see
     /// [`EvidenceKind::Shape`]).
-    pub fn new_shape(focus_node: Object, shape_id: Object) -> Self {
+    pub fn new_shape(focus_node: impl Into<Arc<Object>>, shape_id: impl Into<Arc<Object>>) -> Self {
         Self {
-            focus_node,
-            constraint_component: shape_id,
+            focus_node: focus_node.into(),
+            constraint_component: shape_id.into(),
             kind: EvidenceKind::Shape,
             path: None,
             value: None,
@@ -64,19 +65,29 @@ impl Evidence {
     }
 
     #[must_use]
-    pub fn with_path(mut self, path: Option<SHACLPath>) -> Self {
+    pub fn with_path(self, path: Option<SHACLPath>) -> Self {
+        self.with_shared_path(path.map(Arc::new))
+    }
+
+    #[must_use]
+    pub(crate) fn with_shared_path(mut self, path: Option<Arc<SHACLPath>>) -> Self {
         self.path = path;
         self
     }
 
     #[must_use]
     pub fn with_value(mut self, value: Option<Object>) -> Self {
-        self.value = value;
+        self.value = value.map(Arc::new);
         self
     }
 
     #[must_use]
-    pub fn with_source(mut self, source: Option<Object>) -> Self {
+    pub fn with_source(self, source: Option<Object>) -> Self {
+        self.with_shared_source(source.map(Arc::new))
+    }
+
+    #[must_use]
+    pub(crate) fn with_shared_source(mut self, source: Option<Arc<Object>>) -> Self {
         self.source = source;
         self
     }
@@ -90,15 +101,15 @@ impl Evidence {
     }
 
     pub fn path(&self) -> Option<&SHACLPath> {
-        self.path.as_ref()
+        self.path.as_deref()
     }
 
     pub fn value(&self) -> Option<&Object> {
-        self.value.as_ref()
+        self.value.as_deref()
     }
 
     pub fn source(&self) -> Option<&Object> {
-        self.source.as_ref()
+        self.source.as_deref()
     }
 
     pub fn kind(&self) -> EvidenceKind {

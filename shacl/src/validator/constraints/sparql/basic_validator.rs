@@ -137,7 +137,7 @@ impl<RDF: QueryRDF + NeighsRDF + Debug + 'static> BasicSparqlValidator<RDF> for 
 
             let mut any_violation = false;
             for sol in solutions.iter() {
-                value_nodes.check_stop()?;
+                value_nodes.check_limits(shape, &outcome)?;
                 // A binding of ?failure = true signals a constraint failure
                 if let Some(failure_term) = sol.find_solution("failure")
                     && let Ok(Object::Literal(ConcreteLiteral::BooleanLiteral(true))) =

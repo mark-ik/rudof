@@ -12,6 +12,7 @@ use rudof_rdf::rdf_core::vocabs::RdfVocab;
 use rudof_rdf::rdf_core::{NeighsRDF, SHACLPath};
 use std::collections::HashSet;
 use std::fmt::Debug;
+use std::sync::Arc;
 
 #[cfg(feature = "sparql-constraints")]
 use crate::validator::constraints::BasicSparqlValidator;
@@ -87,7 +88,7 @@ impl Closed {
         let of_shape = report.shape.allowed_properties();
         let rdf_type: S::IRI = RdfVocab::rdf_type().into();
         for (focus, nodes) in value_nodes.iter() {
-            let focus = S::term_as_object(focus)?;
+            let focus = Arc::new(S::term_as_object(focus)?);
             for node in nodes.iter() {
                 let mut found = Vec::new();
                 if S::term_as_subject(node).is_ok() {
@@ -103,7 +104,7 @@ impl Closed {
                     outcome.push_evidence(report.evidence(focus.clone(), Some(S::term_as_object(node)?)));
                 }
                 for (property, value) in found {
-                    value_nodes.check_stop()?;
+                    value_nodes.check_limits(report.shape, &outcome)?;
                     let message = format!("{node} has a value for {property}, which the shape does not allow");
                     let result = report.result(focus.clone(), value, message);
                     outcome.push_violation(result.with_path(Some(SHACLPath::iri(property))));

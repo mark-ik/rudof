@@ -9,33 +9,40 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
+/// A focus node can have very many results of one constraint, which are copied on their way into the
+/// report. So they share what they have in common, as evidences do.
 #[derive(Debug, Clone, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ValidationResult {
     // Required
-    focus_node: Object,
-    constraint_component: Object,
+    focus_node: Arc<Object>,
+    constraint_component: Arc<Object>,
     severity: Severity,
 
     // Optional
-    path: Option<SHACLPath>,
-    value: Option<Object>,
-    source: Option<Object>,
+    path: Option<Arc<SHACLPath>>,
+    value: Option<Arc<Object>>,
+    source: Option<Arc<Object>>,
     /// The constraint the result comes from, serialized as `sh:sourceConstraint`: the node a
     /// `sh:expression` is written on, or the shape a `sh:nodeByExpression` produced.
-    source_constraint: Option<Object>,
+    source_constraint: Option<Arc<Object>>,
     /// Nested results that caused this one, serialized as `sh:detail`
     /// (e.g. the violations that made a value node fail its `sh:node` shape).
     details: Vec<ValidationResult>,
-    message: MessageMap,
+    message: Arc<MessageMap>,
 }
 
 impl ValidationResult {
     /// Creates a new validation result
-    pub fn new(focus_node: Object, constraint_component: Object, severity: Severity) -> Self {
+    pub fn new(
+        focus_node: impl Into<Arc<Object>>,
+        constraint_component: impl Into<Arc<Object>>,
+        severity: Severity,
+    ) -> Self {
         Self {
-            focus_node,
-            constraint_component,
+            focus_node: focus_node.into(),
+            constraint_component: constraint_component.into(),
             severity,
             path: None,
             value: None,
@@ -53,24 +60,34 @@ impl ValidationResult {
     }
 
     #[must_use]
-    pub fn with_path(mut self, path: Option<SHACLPath>) -> Self {
+    pub fn with_path(self, path: Option<SHACLPath>) -> Self {
+        self.with_shared_path(path.map(Arc::new))
+    }
+
+    #[must_use]
+    pub(crate) fn with_shared_path(mut self, path: Option<Arc<SHACLPath>>) -> Self {
         self.path = path;
         self
     }
 
     #[must_use]
     pub fn with_value(mut self, value: Option<Object>) -> Self {
-        self.value = value;
+        self.value = value.map(Arc::new);
         self
     }
     #[must_use]
-    pub fn with_source(mut self, source: Option<Object>) -> Self {
+    pub fn with_source(self, source: Option<Object>) -> Self {
+        self.with_shared_source(source.map(Arc::new))
+    }
+
+    #[must_use]
+    pub(crate) fn with_shared_source(mut self, source: Option<Arc<Object>>) -> Self {
         self.source = source;
         self
     }
     #[must_use]
     pub fn with_source_constraint(mut self, source_constraint: Option<Object>) -> Self {
-        self.source_constraint = source_constraint;
+        self.source_constraint = source_constraint.map(Arc::new);
         self
     }
     #[must_use]
@@ -86,8 +103,8 @@ impl ValidationResult {
         self
     }
     #[must_use]
-    pub fn with_message(mut self, message: MessageMap) -> Self {
-        self.message = message;
+    pub fn with_message(mut self, message: impl Into<Arc<MessageMap>>) -> Self {
+        self.message = message.into();
         self
     }
 
@@ -104,19 +121,19 @@ impl ValidationResult {
     }
 
     pub fn source(&self) -> Option<&Object> {
-        self.source.as_ref()
+        self.source.as_deref()
     }
 
     pub fn source_constraint(&self) -> Option<&Object> {
-        self.source_constraint.as_ref()
+        self.source_constraint.as_deref()
     }
 
     pub fn value(&self) -> Option<&Object> {
-        self.value.as_ref()
+        self.value.as_deref()
     }
 
     pub fn path(&self) -> Option<&SHACLPath> {
-        self.path.as_ref()
+        self.path.as_deref()
     }
 
     pub fn focus_node(&self) -> &Object {
@@ -197,14 +214,14 @@ impl ValidationResult {
             .add_triple(
                 report_node.clone(),
                 ShaclVocab::sh_focus_node(),
-                self.focus_node.clone(),
+                self.focus_node().clone(),
             )
             .map_err(error_mapper::<RDF>("Error adding focus node to validation result"))?;
         writer
             .add_triple(
                 report_node.clone(),
                 ShaclVocab::sh_source_constraint_component(),
-                self.constraint_component.clone(),
+                self.constraint_component().clone(),
             )
             .map_err(error_mapper::<RDF>(
                 "Error adding source constraint component to validation result",
@@ -221,14 +238,14 @@ impl ValidationResult {
                 .map_err(error_mapper::<RDF>("Error result message to validation result"))?;
         }
 
-        if let Some(source) = &self.source {
+        if let Some(source) = self.source() {
             let term: RDF::Term = source.clone().into();
             writer
                 .add_triple(report_node.clone(), ShaclVocab::sh_source_shape(), term)
                 .map_err(error_mapper::<RDF>("Error adding source to validation result"))?;
         }
 
-        if let Some(source_constraint) = &self.source_constraint {
+        if let Some(source_constraint) = self.source_constraint() {
             let term: RDF::Term = source_constraint.clone().into();
             writer
                 .add_triple(report_node.clone(), ShaclVocab::sh_source_constraint(), term)
@@ -237,7 +254,7 @@ impl ValidationResult {
                 ))?;
         }
 
-        if let Some(path) = &self.path {
+        if let Some(path) = self.path() {
             // rudof_rdf writes a SHACL path without a check, in about 410 KiB at the depth limit in a debug build
             let result_path = crate::with_stack(|| writer.add_shacl_path(path))
                 .map_err(error_mapper::<RDF>("Error serializing result path"))?;
@@ -246,7 +263,7 @@ impl ValidationResult {
                 .map_err(error_mapper::<RDF>("Error adding result path to validation result"))?;
         }
 
-        if let Some(value) = &self.value {
+        if let Some(value) = self.value() {
             let term: RDF::Term = value.clone().into();
             writer
                 .add_triple(report_node.clone(), ShaclVocab::sh_value(), term)
@@ -309,5 +326,31 @@ impl Hash for ValidationResult {
         self.value.hash(state);
         self.source.hash(state);
         self.details.hash(state);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_shares_its_parts() {
+        let object = |local: &str| Object::iri(IriS::new_unchecked(&format!("http://example.org/{local}")));
+        let result = ValidationResult::new(object("node"), object("component"), Severity::Violation)
+            .with_path(Some(SHACLPath::iri(IriS::new_unchecked("http://example.org/p"))))
+            .with_value(Some(object("value")))
+            .with_source(Some(object("shape")))
+            .with_source_constraint(Some(object("constraint")))
+            .with_message(MessageMap::from("text".to_owned()));
+        let copy = result.clone();
+        assert_eq!(result, copy);
+        let same = |a: Option<&Object>, b: Option<&Object>| std::ptr::eq(a.unwrap(), b.unwrap());
+        assert!(std::ptr::eq(result.focus_node(), copy.focus_node()));
+        assert!(std::ptr::eq(result.constraint_component(), copy.constraint_component()));
+        assert!(std::ptr::eq(result.path().unwrap(), copy.path().unwrap()));
+        assert!(same(result.value(), copy.value()));
+        assert!(same(result.source(), copy.source()));
+        assert!(same(result.source_constraint(), copy.source_constraint()));
+        assert!(std::ptr::eq(result.message(), copy.message()));
     }
 }
