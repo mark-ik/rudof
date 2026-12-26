@@ -80,6 +80,9 @@ Oldest first. None has an upstream source.
 | 7a5b2da9 | ShEx: a shape can lead back to itself through two `NOT`s. The inner one was settled before the cycle was, so that other nodes got a wrong yes. |
 | 5e4b8658 | ShExC and shape maps: a name can begin with a letter that is not ASCII, as in `:Überschrift`. This ended the program. |
 | 3c6a1e33 | ShEx: a shape that extends an `OR` without members, which only ShExJ can have, fails. This ended the program. |
+| 4e28783e | A new blank node of the graph in memory has a random name. The names were numbers, so that a new one could be a node that the graph has: `_:a` is number 10. |
+| 3e651080 | SHACL: a caller can stop a validation (`NativeEngine::with_stop`). Every rule asks for each value of a node. |
+| fe769ffa | SHACL: results share what they have in common, and `max_results` ends a single constraint of a single node too. |
 
 The rows from ca050284 to 7bdb923a close the gap to the SHACL 1.2 drafts, as they
 are in `w3c/data-shapes` at e79670af (November 2026).
